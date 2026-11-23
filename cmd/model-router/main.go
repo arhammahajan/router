@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/arhammahajan/model-router/internal/cliproxy"
 	"github.com/arhammahajan/model-router/internal/config"
 	"github.com/arhammahajan/model-router/internal/discovery"
 	"github.com/arhammahajan/model-router/internal/redact"
@@ -248,6 +249,23 @@ func run(args []string) int {
 	defer signal.Stop(ch)
 	sigCtx, sigStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer sigStop()
+	// CLIProxyAPI embedded lifecycle (SDK worker): starts the in-process
+	// proxy only when [cliproxyapi] config_path is set; Disabled and
+	// External modes validate and return nil. Discovery needs no extra
+	// worker: config synthesizes cfg.Catalog for [cliproxyapi] so the
+	// existing catalog worker below covers the proxy automatically.
+	clipMgr := cliproxy.New(clipSettings(cfg))
+	if err := clipMgr.Start(sigCtx); err != nil {
+		fmt.Fprintf(os.Stderr, "model-router: cliproxy: %v\n", sanitizeErr(cfg, err))
+		return 1
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := clipMgr.Shutdown(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "model-router: cliproxy shutdown: %v\n", sanitizeErr(cfg, err))
+		}
+	}()
 	// Cache load happens before the first probe under a 2s handoff
 	// deadline; on cancel/timeout the load is skipped with an empty seed.
 	if store != nil {
@@ -309,6 +327,16 @@ func runOnlineCheck(cfg *config.Config, catWorker *discovery.Worker, llamaWorker
 		cancel()
 	}
 	return nil
+}
+
+// clipSettings translates the optional [cliproxyapi] table (parsed and
+// owned by internal/config) into the SDK-lifecycle settings. A nil table
+// means Disabled: no embedded service, no behavior change.
+func clipSettings(cfg *config.Config) cliproxy.Settings {
+	if cfg == nil || cfg.CLIProxyAPI == nil {
+		return cliproxy.Settings{}
+	}
+	return cliproxy.FromFields(cfg.CLIProxyAPI.BaseURL, cfg.CLIProxyAPI.APIKey, cfg.CLIProxyAPI.ConfigPath)
 }
 
 // sanitizeErr redacts a runtime check failure with the app-owned secret
