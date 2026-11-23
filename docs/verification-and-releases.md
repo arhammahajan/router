@@ -60,6 +60,15 @@ Tool-result regression tests pin exact content preservation, which covers empty 
 
 Python remains the production baseline. The Go conformance set documents review fixes for large-integer preservation, header isolation, gzip handling, sanitized errors, retry exhaustion, and unaffordable `Retry-After` values. Baseline verification checked Python validation, translation, retry, and `count_tokens` behavior with `env -u MODEL_ROUTER_API_KEY -u MODEL_ROUTER_API_KEYS`. This documentation makes no claims about live-router credentials or logs.
 
+## Toolchain notes
+
+The model-router root module and its CLIProxyAPI v8 SDK dependency require
+Go 1.26.10 or later. Building the `opencode-go-cliproxyapi` shared library
+requires CGO (`-buildmode=c-shared`). The release archives use CGO-disabled
+builds and can connect to an external CLIProxyAPI service. To load the
+OpenCode plugin in embedded mode, build model-router with `CGO_ENABLED=1`
+and install the plugin binary in CLIProxyAPI's configured plugin directory.
+
 ## Development release archives
 
 Build development archives separately from deployment:
