@@ -62,11 +62,12 @@ Python remains the production baseline. The Go conformance set documents review 
 
 ## Toolchain notes
 
-The model-router root module builds with Go 1.24. Building CLIProxyAPI
-from source requires Go 1.26.10, and building the
-`opencode-go-cliproxyapi` plugin shared library requires Go 1.26.7+ with
-CGO enabled (`-buildmode=c-shared`). Use a newer toolchain only for those
-upstream builds; the router itself stays on its root-module toolchain.
+The model-router root module and its CLIProxyAPI v8 SDK dependency require
+Go 1.26.10 or later. Building the `opencode-go-cliproxyapi` shared library
+requires CGO (`-buildmode=c-shared`). The release archives use CGO-disabled
+builds and can connect to an external CLIProxyAPI service. To load the
+OpenCode plugin in embedded mode, build model-router with `CGO_ENABLED=1`
+and install the plugin binary in CLIProxyAPI's configured plugin directory.
 
 ## Development release archives
 

@@ -1,9 +1,11 @@
 # Install and roll back model-router-go
 
 These development archives contain a standalone Go executable, a dummy-key
-configuration example, this guide, and bundled upstream notices. Linux and macOS builds target amd64 and
+router and CLIProxyAPI configuration examples, this guide, and bundled upstream notices. Linux and macOS builds target amd64 and
 arm64 with CGO disabled. Windows is not declared supported: the discovery cache
-requires Unix file ownership and no-follow semantics.
+requires Unix file ownership and no-follow semantics. To load dynamic plugins
+in embedded mode, build model-router with CGO enabled. CGO-disabled archives
+connect to a separately running CLIProxyAPI instance for OpenCode plugin access.
 
 Cross-compilation proves a target builds; only an archive tested on its target
 platform has runtime smoke evidence. These artifacts do not establish complete

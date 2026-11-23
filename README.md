@@ -2,7 +2,7 @@
 
 `model-router` is a Go gateway for OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, and local llama.cpp models. It forwards same-dialect requests natively and translates across all twelve cross-dialect pairs.
 
-The repository builds with Go 1.24 at the root module. It uses `github.com/pelletier/go-toml/v2 v2.2.4` for TOML configuration parsing and the Go standard library for everything else.
+The repository builds with Go 1.26.10 or later. It embeds the CLIProxyAPI v8 SDK for optional proxy startup and uses `github.com/pelletier/go-toml/v2` for TOML configuration parsing.
 
 The previous Python implementation lives in [model-router-legacy](https://github.com/arhammahajan/model-router-legacy) and remains the production baseline while milestones 4 through 6 are in progress.
 
