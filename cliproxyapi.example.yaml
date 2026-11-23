@@ -21,10 +21,12 @@ server:
   port: 8317
 
 # Client authentication for the proxy API. model-router presents one of these
-# keys as its `[cliproxyapi] api_key`. Secrets come from the environment.
+# keys as its `[cliproxyapi] api_key`. Replace this dummy value in both files.
+# CLIProxyAPI access keys are literal YAML strings. The OpenCode plugin below
+# supports environment references for its own upstream keys.
 access:
   api-keys:
-    - "${CLIPROXYAPI_API_KEY}"
+    - "replace-this-proxy-key"
 
 # Standard dynamic library plugins are trusted in-process code.
 plugins:

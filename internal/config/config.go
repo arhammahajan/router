@@ -532,6 +532,13 @@ func buildConfig(doc map[string]any) (*Config, error) {
 	if cfg.CLIProxyAPI != nil && cfg.Catalog != nil {
 		return nil, fmt.Errorf("cliproxyapi and catalog cannot be combined in this build; use one discovery source")
 	}
+	if cfg.CLIProxyAPI != nil {
+		var err error
+		cfg.Catalog, err = cfg.CLIProxyAPI.catalog(cfg.Providers)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// llama (after providers: explicit server names must not collide)
 	if raw, ok := doc["llama_cpp"]; ok {
 		tab, ok := asTable(raw)

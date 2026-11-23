@@ -1,28 +1,8 @@
 // Package config cliproxyapi support: the optional [cliproxyapi] table that
 // wraps an upstream CLIProxyAPI OpenAI-compatible endpoint.
 //
-// Contract (agreed across workers):
-//
-//	[cliproxyapi]
-//	base_url = "http://127.0.0.1:8317/v1"
-//	api_key = "${CLIPROXYAPI_API_KEY}"
-//	config_path = "" (optional path to the embedded SDK YAML config owned by
-//	the SDK-lifecycle worker)
-//
-// Design: one generated trusted provider named "cliproxyapi" using the
-// OpenAI Chat dialect. Proxy /v1/models IDs are routed as opaque IDs
-// (including slash-prefixed IDs such as opencode-go/...): no upstream
-// dialect is guessed, and no OpenCode-native routing is hardcoded. Explicit
-// [[models]] dialect overrides keep selecting the protocol-translation
-// bridges, and [llama_cpp] local behavior is untouched.
-//
-// Reuse note: proxy discovery reuses the catalog route layer
-// ([]router.CatalogEntry staged via Registry.CommitCatalog) instead of a
-// separate router backend. The proxy /v1/models row shape matches the
-// catalog row shape (string or {"id","metadata"}), the single trusted
-// provider supplies the dialect, and precedence (explicit > llama >
-// catalog/proxy) is unchanged. A separate backend would duplicate the
-// immutable-snapshot merge for no new semantics.
+// One generated provider and catalog use the existing translation and discovery
+// pipelines. CLIProxyAPI owns the upstream credentials and model routing.
 package config
 
 import (
@@ -43,7 +23,7 @@ const DefaultCLIProxyAPIBaseURL = "http://127.0.0.1:8317/v1"
 // normalized OpenAI-compatible base (no trailing slash, no userinfo/query
 // /fragment). APIKey is resolved but raw (stripped at use; "" means
 // unauthenticated). ConfigPath is the optional embedded SDK YAML config
-// path owned by the SDK-lifecycle worker; model-router never reads it here.
+// path loaded by the embedded service at startup.
 type CLIProxyAPIConfig struct {
 	BaseURL    string
 	APIKey     string
@@ -115,4 +95,17 @@ func fillCLIProxyAPI(tab map[string]any) (*CLIProxyAPIConfig, error) {
 		configPath = strings.TrimSpace(s)
 	}
 	return &CLIProxyAPIConfig{BaseURL: base, APIKey: key, ConfigPath: configPath}, nil
+}
+
+// catalog supplies trusted discovery settings for the existing catalog worker.
+func (c *CLIProxyAPIConfig) catalog(providers map[string]*Provider) (*Catalog, error) {
+	headers := map[string]any{}
+	if key := strings.TrimSpace(c.APIKey); key != "" {
+		headers["Authorization"] = "Bearer " + key
+	}
+	return fillCatalog(map[string]any{
+		"url":     c.BaseURL + "/models",
+		"headers": headers,
+		"rules":   []any{map[string]any{"match": "^", "provider": CLIProxyAPIProviderName}},
+	}, providers)
 }
