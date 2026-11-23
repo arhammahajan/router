@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/arhammahajan/model-router/internal/cliproxy"
 	"github.com/arhammahajan/model-router/internal/config"
 	"github.com/arhammahajan/model-router/internal/discovery"
 	"github.com/arhammahajan/model-router/internal/redact"
@@ -248,6 +249,34 @@ func run(args []string) int {
 	defer signal.Stop(ch)
 	sigCtx, sigStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer sigStop()
+	// Start the optional embedded proxy before discovery.
+	clipMgr := cliproxy.New(clipSettings(cfg))
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := clipMgr.Shutdown(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "model-router: cliproxy shutdown: %v\n", sanitizeErr(cfg, err))
+		}
+	}()
+	// Keep the proxy available while the router drains active requests.
+	// The deferred Shutdown cancels it after serve returns.
+	if err := clipMgr.Start(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "model-router: cliproxy: %v\n", sanitizeErr(cfg, err))
+		return 1
+	}
+	proxyExit := make(chan error, 1)
+	if clipMgr.Mode() == cliproxy.Embedded {
+		go func() {
+			err := clipMgr.Wait()
+			proxyExit <- err
+			if sigCtx.Err() == nil {
+				select {
+				case ch <- syscall.SIGTERM:
+				default:
+				}
+			}
+		}()
+	}
 	// Cache load happens before the first probe under a 2s handoff
 	// deadline; on cancel/timeout the load is skipped with an empty seed.
 	if store != nil {
@@ -286,7 +315,16 @@ func run(args []string) int {
 	if llamaWorker != nil {
 		llamaWorker.Start(sigCtx)
 	}
-	return serve(ln, srv, catWorker, llamaWorker, store, drainTimeout, ch)
+	code := serve(ln, srv, catWorker, llamaWorker, store, drainTimeout, ch)
+	select {
+	case <-proxyExit:
+		if sigCtx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "model-router: embedded proxy stopped unexpectedly")
+			return 1
+		}
+	default:
+	}
+	return code
 }
 
 // runOnlineCheck performs exactly one bounded attempt per configured
@@ -309,6 +347,16 @@ func runOnlineCheck(cfg *config.Config, catWorker *discovery.Worker, llamaWorker
 		cancel()
 	}
 	return nil
+}
+
+// clipSettings translates the optional [cliproxyapi] table (parsed and
+// owned by internal/config) into the SDK-lifecycle settings. A nil table
+// means Disabled: no embedded service, no behavior change.
+func clipSettings(cfg *config.Config) cliproxy.Settings {
+	if cfg == nil || cfg.CLIProxyAPI == nil {
+		return cliproxy.Settings{}
+	}
+	return cliproxy.FromFields(cfg.CLIProxyAPI.BaseURL, cfg.CLIProxyAPI.APIKey, cfg.CLIProxyAPI.ConfigPath)
 }
 
 // sanitizeErr redacts a runtime check failure with the app-owned secret
