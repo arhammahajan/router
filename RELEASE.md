@@ -19,8 +19,11 @@ Extract the archive into a fresh directory. Then run:
 ./model-router-go --config config.example.toml --validate-config --offline
 ```
 
-The example has dummy credentials and local placeholder upstreams. Replace the
-keys, URLs, and model IDs in a separate private configuration before serving.
+The example holds dummy ingress credentials and points at a local CLIProxyAPI
+listener. Replace the keys and URLs in a separate private configuration before
+serving. Upstream AI/OAuth credentials live only in the CLIProxyAPI YAML
+file and environment (see `cliproxyapi.example.yaml`), never in the router
+configuration.
 For environment credentials, replace `api_key` with `api_key_env`; never publish
 your private configuration or credential files in an archive.
 
