@@ -1,0 +1,80 @@
+{
+  "providers": {
+    "openai": {
+      "keys": [
+        {
+          "id": "openai-default",
+          "name": "openai-default",
+          "value": "env.OPENAI_API_KEY",
+          "models": ["*"],
+          "weight": 1.0
+        }
+      ],
+      "network_config": {
+        "default_request_timeout_in_seconds": 300,
+        "max_retries": 0
+      },
+      "concurrency_and_buffer_size": {
+        "concurrency": 1000,
+        "buffer_size": 5000
+      }
+    },
+    "anthropic": {
+      "keys": [
+        {
+          "id": "anthropic-default",
+          "name": "anthropic-default",
+          "value": "env.ANTHROPIC_API_KEY",
+          "models": ["*"],
+          "weight": 1.0
+        }
+      ],
+      "network_config": {
+        "default_request_timeout_in_seconds": 300,
+        "max_retries": 0
+      },
+      "concurrency_and_buffer_size": {
+        "concurrency": 1000,
+        "buffer_size": 5000
+      }
+    },
+    "gemini": {
+      "keys": [
+        {
+          "id": "gemini-default",
+          "name": "gemini-default",
+          "value": "env.GEMINI_API_KEY",
+          "models": ["*"],
+          "weight": 1.0
+        }
+      ],
+      "network_config": {
+        "default_request_timeout_in_seconds": 300,
+        "max_retries": 0
+      },
+      "concurrency_and_buffer_size": {
+        "concurrency": 1000,
+        "buffer_size": 5000
+      }
+    },
+    "opencode-go": {
+      "keys": [
+        {
+          "id": "opencode-go-default",
+          "name": "opencode-go-default",
+          "value": "env.OPENCODE_GO_API_KEY",
+          "models": ["*"],
+          "weight": 1.0
+        }
+      ],
+      "network_config": {
+        "default_request_timeout_in_seconds": 300,
+        "max_retries": 0
+      },
+      "concurrency_and_buffer_size": {
+        "concurrency": 1000,
+        "buffer_size": 5000
+      }
+    }
+  }
+}
