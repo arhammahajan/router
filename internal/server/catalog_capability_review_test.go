@@ -168,7 +168,10 @@ values = ["low"]
 func TestCatalogCapReviewListingTTLFollowsReview(t *testing.T) {
 	p := writeStaticCfg(t, capRevTOML())
 	cfg := mustLoad(t, p)
-	reg := router.NewRegistry(cfg)
+	// Pin the clock 1 hour after the bundled opencode-go-v1 review retrieved_at
+	// (2026-10-25T19:45:18Z = 1792957518) so freshness is hermetic.
+	fc := &router.FakeClock{Mono: 1000, Wall: 1792957518 + 3600}
+	reg := router.NewRegistryWithClock(cfg, fc)
 	publishCapRevRows(t, reg)
 	s := NewWithRegistry(cfg, reg)
 	byID := capRevRows(t, s)
@@ -193,6 +196,13 @@ func TestCatalogCapReviewListingTTLFollowsReview(t *testing.T) {
 	}
 	if rowRouter(t, byID2["glm-5.3-flash"])["tools"].(map[string]any)["supported"].(map[string]any)["value"] != true {
 		t.Fatal("failed probe must retain review facts")
+	}
+	// Advancing past stale_after_seconds (2592000s = 30d) flips stale to true.
+	fc.Advance(2592000)
+	byID3 := capRevRows(t, s2)
+	gr3 := rowRouter(t, byID3["glm-5.3-flash"])["sources"].(map[string]any)["go.review"].(map[string]any)
+	if gr3["stale"] != true {
+		t.Fatalf("review past TTL must be stale: %v", gr3)
 	}
 }
 
