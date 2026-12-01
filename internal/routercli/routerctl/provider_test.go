@@ -69,8 +69,8 @@ probe_timeout = 0.2
 	if err != nil {
 		t.Fatalf("FetchProviders: %v", err)
 	}
-	if len(items) != 3 {
-		t.Fatalf("expected 3 built-in providers, got %d: %+v", len(items), items)
+	if len(items) != 4 {
+		t.Fatalf("expected 4 built-in providers, got %d: %+v", len(items), items)
 	}
 
 	raw, err := json.Marshal(items)
@@ -89,6 +89,11 @@ probe_timeout = 0.2
 	cpa := byName["cliproxyapi"]
 	if cpa.Enabled || cpa.Status != "disabled" {
 		t.Fatalf("cliproxyapi should be disabled: %+v", cpa)
+	}
+
+	bf := byName["bifrost"]
+	if bf.Enabled || bf.Status != "disabled" {
+		t.Fatalf("bifrost should be disabled: %+v", bf)
 	}
 
 	llama := byName["llama_cpp"]
@@ -147,7 +152,84 @@ passthrough = true
 	if _, err := FetchProvider(context.Background(), opts, "llama.cpp"); err != nil {
 		t.Fatalf("FetchProvider(llama.cpp) alias failed: %v", err)
 	}
+	if _, err := FetchProvider(context.Background(), opts, "bf"); err != nil {
+		t.Fatalf("FetchProvider(bf) alias failed: %v", err)
+	}
 	if _, err := FetchProvider(context.Background(), opts, "opencode"); err == nil {
 		t.Fatal("expected error for non-builtin provider")
+	}
+}
+
+func TestFetchProviderBifrostExternalAndEmbedded(t *testing.T) {
+	diagSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/diagnostics" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"providers":1,"provider_details":[{"name":"bifrost","reachability":"available"}]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer diagSrv.Close()
+
+	bfURL, err := url.Parse(diagSrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bfPort, _ := strconv.Atoi(bfURL.Port())
+
+	extCfg := writeProviderTestConfig(t, fmt.Sprintf(`
+[server]
+auth_mode = "none"
+
+[providers.bifrost]
+base_url = "http://127.0.0.1:%d/v1"
+api_key = "bifrost-secret"
+passthrough = true
+`, bfPort))
+
+	extOpts := Options{
+		Router:       routerenv.RouterSettings{URL: diagSrv.URL},
+		RouterConfig: extCfg,
+	}
+	extInfo, err := FetchProvider(context.Background(), extOpts, "bf")
+	if err != nil {
+		t.Fatalf("FetchProvider(bf): %v", err)
+	}
+	if extInfo.Name != "bifrost" || !extInfo.Enabled || extInfo.Status != "available" || extInfo.Port != bfPort || extInfo.Mode != "external" || !extInfo.APIKeyConfigured {
+		t.Fatalf("bifrost external provider wrong: %+v", extInfo)
+	}
+	if len(extInfo.SupportedDialects) != 3 {
+		t.Fatalf("expected 3 supported dialects, got %+v", extInfo.SupportedDialects)
+	}
+	raw, err := json.Marshal(extInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "bifrost-secret") {
+		t.Fatalf("bifrost api_key leaked in ProviderInfo: %s", raw)
+	}
+
+	embCfg := writeProviderTestConfig(t, fmt.Sprintf(`
+[server]
+auth_mode = "none"
+
+[providers.bifrost]
+base_url = "http://127.0.0.1:%d/v1"
+config_path = "/tmp/bifrost.json"
+`, bfPort))
+
+	embOpts := Options{
+		Router:       routerenv.RouterSettings{URL: "http://127.0.0.1:1"},
+		RouterConfig: embCfg,
+	}
+	embInfo, err := FetchProvider(context.Background(), embOpts, "bifrost")
+	if err != nil {
+		t.Fatalf("FetchProvider(bifrost) embedded: %v", err)
+	}
+	if embInfo.Name != "bifrost" || !embInfo.Enabled || embInfo.Mode != "embedded" || embInfo.Status != "reachable" {
+		t.Fatalf("bifrost embedded provider wrong: %+v", embInfo)
+	}
+	if len(embInfo.SupportedDialects) != 1 || embInfo.SupportedDialects[0] != "openai-chat" {
+		t.Fatalf("expected default openai-chat dialect, got %+v", embInfo.SupportedDialects)
 	}
 }

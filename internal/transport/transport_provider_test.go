@@ -147,6 +147,71 @@ func TestAuthHeadersCLIProxyAPIMultiDialect(t *testing.T) {
 	}
 }
 
+func TestAuthHeadersBifrostMultiDialect(t *testing.T) {
+	supported := []string{
+		config.DialectOpenAIChat,
+		config.DialectOpenAIResponses,
+		config.DialectAnthropic,
+	}
+
+	p := &config.Provider{
+		Name:              provider.BifrostProviderName,
+		Kind:              provider.KindBifrost,
+		DefaultDialect:    config.DialectOpenAIChat,
+		SupportedDialects: supported,
+		BaseURL:           "http://127.0.0.1:8080/v1",
+		APIKey:            "bf-secret",
+	}
+
+	for _, dest := range []string{config.DialectOpenAIChat, config.DialectOpenAIResponses} {
+		got := AuthHeaders(p, dest)
+		if len(got) != 1 || got["Authorization"] != "Bearer bf-secret" {
+			t.Fatalf("bifrost dest=%s: got %v, want Authorization=Bearer bf-secret", dest, got)
+		}
+		out := OutboundHeaders(http.Header{}, p, "chat", dest, "", false)
+		if out["Authorization"] != "Bearer bf-secret" {
+			t.Fatalf("bifrost OutboundHeaders dest=%s: got %v", dest, out)
+		}
+		if _, ok := out["X-Api-Key"]; ok {
+			t.Fatalf("bifrost OutboundHeaders dest=%s must not set X-Api-Key: %v", dest, out)
+		}
+	}
+
+	got := AuthHeaders(p, config.DialectAnthropic)
+	if len(got) != 1 || got["x-api-key"] != "bf-secret" {
+		t.Fatalf("bifrost dest=anthropic: got %v, want x-api-key=bf-secret", got)
+	}
+	out := OutboundHeaders(http.Header{}, p, "messages", config.DialectAnthropic, "", false)
+	if out["X-Api-Key"] != "bf-secret" {
+		t.Fatalf("bifrost OutboundHeaders dest=anthropic: got %v", out)
+	}
+	if _, ok := out["Authorization"]; ok {
+		t.Fatalf("bifrost OutboundHeaders dest=anthropic must not set Authorization: %v", out)
+	}
+
+	// Explicit AuthHeader="bearer" override stays Bearer even on anthropic.
+	pBearer := &config.Provider{
+		Name:              provider.BifrostProviderName,
+		Kind:              provider.KindBifrost,
+		DefaultDialect:    config.DialectOpenAIChat,
+		SupportedDialects: supported,
+		BaseURL:           "http://127.0.0.1:8080/v1",
+		APIKey:            "bf-secret",
+		AuthHeader:        "bearer",
+	}
+	gotOverride := AuthHeaders(pBearer, config.DialectAnthropic)
+	if len(gotOverride) != 1 || gotOverride["Authorization"] != "Bearer bf-secret" {
+		t.Fatalf("bifrost bearer override dest=anthropic: got %v, want Authorization=Bearer bf-secret", gotOverride)
+	}
+	outOverride := OutboundHeaders(http.Header{}, pBearer, "messages", config.DialectAnthropic, "", false)
+	if outOverride["Authorization"] != "Bearer bf-secret" {
+		t.Fatalf("bifrost OutboundHeaders bearer override dest=anthropic: got %v", outOverride)
+	}
+	if _, ok := outOverride["X-Api-Key"]; ok {
+		t.Fatalf("bifrost OutboundHeaders bearer override must not set X-Api-Key: %v", outOverride)
+	}
+}
+
 func TestAuthHeadersLlamaCppAndStrataMultiDialect(t *testing.T) {
 	supported := []string{config.DialectOpenAIChat, config.DialectAnthropic}
 	for _, kind := range []string{provider.KindLlamaCpp, provider.KindStrata} {
@@ -190,7 +255,7 @@ func TestAuthHeadersLlamaCppAndStrataMultiDialect(t *testing.T) {
 
 func TestCountTokensDisabledForChatDefaultMultiDialect(t *testing.T) {
 	tr := true
-	for _, kind := range []string{provider.KindCLIProxyAPI, provider.KindLlamaCpp, provider.KindStrata} {
+	for _, kind := range []string{provider.KindCLIProxyAPI, provider.KindBifrost, provider.KindLlamaCpp, provider.KindStrata} {
 		p := &config.Provider{
 			Name:              kind,
 			Kind:              kind,
@@ -227,5 +292,28 @@ func TestGenerationEndpointDelegatesToProviderPlugin(t *testing.T) {
 		if _, rerr := GenerationEndpoint(p, "bogus"); rerr == nil || rerr.Status != 500 {
 			t.Fatalf("%s bogus dialect must return RouterError 500, got %v", kind, rerr)
 		}
+	}
+
+	// Bifrost uses /anthropic/v1/messages and /genai/v1beta paths.
+	bf := &config.Provider{
+		Name:           provider.BifrostProviderName,
+		Kind:           provider.KindBifrost,
+		DefaultDialect: config.DialectOpenAIChat,
+		BaseURL:        "http://127.0.0.1:8080/v1",
+	}
+	if got, rerr := GenerationEndpoint(bf, ""); rerr != nil || got != "http://127.0.0.1:8080/v1/chat/completions" {
+		t.Fatalf("bifrost default endpoint = %q err=%v", got, rerr)
+	}
+	if got, rerr := GenerationEndpoint(bf, config.DialectOpenAIResponses); rerr != nil || got != "http://127.0.0.1:8080/v1/responses" {
+		t.Fatalf("bifrost responses endpoint = %q err=%v", got, rerr)
+	}
+	if got, rerr := GenerationEndpoint(bf, config.DialectAnthropic); rerr != nil || got != "http://127.0.0.1:8080/anthropic/v1/messages" {
+		t.Fatalf("bifrost anthropic endpoint = %q err=%v", got, rerr)
+	}
+	if got, rerr := GenerationEndpoint(bf, config.DialectGemini); rerr != nil || got != "http://127.0.0.1:8080/genai/v1beta" {
+		t.Fatalf("bifrost gemini endpoint = %q err=%v", got, rerr)
+	}
+	if _, rerr := GenerationEndpoint(bf, "bogus"); rerr == nil || rerr.Status != 500 {
+		t.Fatalf("bifrost bogus dialect must return RouterError 500, got %v", rerr)
 	}
 }

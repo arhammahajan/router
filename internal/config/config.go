@@ -26,7 +26,6 @@ import (
 	"strings"
 
 	"github.com/arhammahajan/router/internal/capability"
-	"github.com/arhammahajan/router/internal/endpoint"
 	"github.com/arhammahajan/router/internal/provider"
 )
 
@@ -137,10 +136,14 @@ type Config struct {
 	Retry     Retry
 	Providers map[string]*Provider
 	Models    []Model
-	// CLIProxyAPI is nil when [cliproxyapi] is absent: no proxy discovery.
+	// CLIProxyAPI is nil when [providers.cliproxyapi] is absent: no proxy discovery.
 	// When present, a single trusted provider named "cliproxyapi" (OpenAI
 	// Chat dialect) is generated; proxy /v1/models IDs route as opaque IDs.
 	CLIProxyAPI *CLIProxyAPIConfig
+	// Bifrost is nil when [providers.bifrost] is absent: no Bifrost discovery.
+	// When present, a single trusted provider named "bifrost" (OpenAI Chat
+	// dialect) is generated; gateway /v1/models IDs route as opaque IDs.
+	Bifrost *BifrostConfig
 	// Catalog is nil when [catalog] is absent: no worker, no overhead.
 	Catalog *Catalog
 	// Llama is nil when [llama_cpp] is absent: no worker, no overhead.
@@ -317,7 +320,7 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 		}
 	}
 	cfg.Retry = r
-	// providers (common parse + plugin dispatch for generic, cliproxyapi, llama_cpp, strata)
+	// providers (common parse + plugin dispatch for generic, cliproxyapi, bifrost, llama_cpp, strata)
 	var localFleets []localFleetParse
 	if raw, ok := doc["providers"]; ok {
 		tab, ok := asTable(raw)
@@ -350,6 +353,9 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 			}
 			if res.CLIProxy != nil {
 				cfg.CLIProxyAPI = res.CLIProxy
+			}
+			if res.Bifrost != nil {
+				cfg.Bifrost = res.Bifrost
 			}
 			if len(res.LocalServers) > 0 {
 				localFleets = append(localFleets, localFleetParse{tableName: name, result: res})
@@ -394,12 +400,25 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 		}
 		cfg.Catalog = cat
 	}
+	if cfg.CLIProxyAPI != nil && cfg.Bifrost != nil {
+		return nil, fmt.Errorf("providers.cliproxyapi and providers.bifrost cannot be combined in this build; use one discovery source")
+	}
 	if cfg.CLIProxyAPI != nil && cfg.Catalog != nil {
 		return nil, fmt.Errorf("providers.cliproxyapi and [catalog] cannot be combined in this build; use one discovery source")
+	}
+	if cfg.Bifrost != nil && cfg.Catalog != nil {
+		return nil, fmt.Errorf("providers.bifrost and [catalog] cannot be combined in this build; use one discovery source")
 	}
 	if cfg.CLIProxyAPI != nil {
 		var err error
 		cfg.Catalog, err = cliProxyCatalog(cfg.CLIProxyAPI, cfg.Providers)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Bifrost != nil {
+		var err error
+		cfg.Catalog, err = bifrostCatalog(cfg.Bifrost, cfg.Providers)
 		if err != nil {
 			return nil, err
 		}
@@ -470,6 +489,8 @@ func migrationHint(table string) string {
 	switch table {
 	case "cliproxyapi":
 		return "move [cliproxyapi] to [providers.cliproxyapi]"
+	case "bifrost":
+		return "move [bifrost] to [providers.bifrost]"
 	case "llama_cpp":
 		return "move [llama_cpp] to [providers.llama_cpp]"
 	default:
@@ -757,9 +778,10 @@ func validateRouteDialectAliases(doc map[string]any, cfg *Config) error {
 			}
 			dests[m.EffectiveDialect(p)] = true
 		}
+		plug := provider.ForKind(p.Kind)
 		for dest := range dests {
-			want, err1 := endpoint.GenerationEndpoint(p.BaseURL, dest)
-			got, err2 := endpoint.GenerationEndpoint(aliasNormalized, dest)
+			want, err1 := plug.GenerationEndpoint(p.BaseURL, dest)
+			got, err2 := plug.GenerationEndpoint(aliasNormalized, dest)
 			if err1 != nil || err2 != nil || want != got {
 				where := "providers." + name
 				return fmt.Errorf("%s.litellm_kwargs.api_base: redundant alias must match base_url for every effective route destination; remove the alias or make it equivalent for all actual destinations", where)
