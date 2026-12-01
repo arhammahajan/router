@@ -5,7 +5,7 @@
 # routerd's TOML. routerd points at this proxy via its
 # `[providers.cliproxyapi]` section (`base_url`, `api_key`, optional `config_path`).
 #
-# Plugin binary installation (Go 1.26.7+, CGO enabled for c-shared builds):
+# Plugin binary installation (Go 1.26.10+, CGO enabled for c-shared builds):
 #   go build -tags debug -buildmode=c-shared \
 #     -o plugins/linux/amd64/opencode-go-cliproxyapi.so .
 # Place the built library under <cliproxyapi_root>/plugins/<os>/<arch>/, e.g.
