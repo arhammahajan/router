@@ -121,14 +121,8 @@ func runBuild(args []string) error {
 	for _, target := range targets {
 		expected[fmt.Sprintf("routerd-%s-%s.tar.gz", *version, strings.ReplaceAll(target, "/", "-"))] = true
 	}
-	entries, err := os.ReadDir(out)
-	if err != nil {
+	if err := validateAndCleanOutDir(out, expected); err != nil {
 		return err
-	}
-	for _, entry := range entries {
-		if !expected[entry.Name()] {
-			return fmt.Errorf("output directory %s contains another release or target set (%s); use an empty directory", out, entry.Name())
-		}
 	}
 
 	goroot, err := runCmd(root, baseEnv, *goBin, "env", "GOROOT")
@@ -252,6 +246,13 @@ func runBuild(args []string) error {
 		return err
 	}
 
+	// Remove any prior metadata before publishing archives so an interrupted
+	// overwrite never leaves stale checksums/manifest paired with new archives.
+	for _, meta := range []string{"manifest.json", "SHA256SUMS"} {
+		if err := os.Remove(filepath.Join(out, meta)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	for _, item := range manifest.Artifacts {
 		if err := os.Rename(filepath.Join(staging, item.File), filepath.Join(out, item.File)); err != nil {
 			return err
@@ -262,6 +263,25 @@ func runBuild(args []string) error {
 	}
 	if err := os.Rename(filepath.Join(staging, "manifest.json"), filepath.Join(out, "manifest.json")); err != nil {
 		return err
+	}
+	return nil
+}
+
+func validateAndCleanOutDir(out string, expected map[string]bool) error {
+	entries, err := os.ReadDir(out)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), ".release-") {
+			if err := os.RemoveAll(filepath.Join(out, entry.Name())); err != nil {
+				return err
+			}
+			continue
+		}
+		if !expected[entry.Name()] {
+			return fmt.Errorf("output directory %s contains another release or target set (%s); use an empty directory", out, entry.Name())
+		}
 	}
 	return nil
 }

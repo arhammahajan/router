@@ -106,3 +106,38 @@ func TestBuildNotices(t *testing.T) {
 		t.Fatal("expected error when linked module has no license file")
 	}
 }
+
+func TestValidateAndCleanOutDir(t *testing.T) {
+	out := t.TempDir()
+	expected := map[string]bool{
+		"manifest.json":                    true,
+		"SHA256SUMS":                       true,
+		"routerd-0.1.0-linux-amd64.tar.gz": true,
+	}
+
+	staleDir := filepath.Join(out, ".release-123456")
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleDir, "partial"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "manifest.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := validateAndCleanOutDir(out, expected); err != nil {
+		t.Fatalf("validateAndCleanOutDir failed with stale staging dir: %v", err)
+	}
+	if _, err := os.Stat(staleDir); !os.IsNotExist(err) {
+		t.Fatalf("expected stale staging dir to be removed, stat err = %v", err)
+	}
+
+	// Unexpected files must still be rejected.
+	if err := os.WriteFile(filepath.Join(out, "routerd-0.0.9-linux-amd64.tar.gz"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAndCleanOutDir(out, expected); err == nil {
+		t.Fatal("expected error for unexpected release artifact in out dir")
+	}
+}
