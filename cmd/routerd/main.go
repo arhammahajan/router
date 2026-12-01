@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/arhammahajan/router/internal/bifrost"
 	"github.com/arhammahajan/router/internal/cliproxy"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/discovery"
@@ -274,11 +275,36 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "routerd: cliproxy: %v\n", sanitizeErr(cfg, err))
 		return 1
 	}
+	bfMgr := bifrost.New(bifrostSettings(cfg))
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := bfMgr.Shutdown(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "routerd: bifrost shutdown: %v\n", sanitizeErr(cfg, err))
+		}
+	}()
+	if err := bfMgr.Start(sigCtx); err != nil {
+		fmt.Fprintf(os.Stderr, "routerd: bifrost: %v\n", sanitizeErr(cfg, err))
+		return 1
+	}
 	proxyExit := make(chan error, 1)
 	if clipMgr.Mode() == cliproxy.Embedded {
 		go func() {
 			err := clipMgr.Wait()
 			proxyExit <- err
+			if sigCtx.Err() == nil {
+				select {
+				case ch <- syscall.SIGTERM:
+				default:
+				}
+			}
+		}()
+	}
+	bifrostExit := make(chan error, 1)
+	if bfMgr.Mode() == bifrost.Embedded {
+		go func() {
+			err := bfMgr.Wait()
+			bifrostExit <- err
 			if sigCtx.Err() == nil {
 				select {
 				case ch <- syscall.SIGTERM:
@@ -336,6 +362,15 @@ func run(args []string) int {
 			}
 			return 1
 		}
+	case err := <-bifrostExit:
+		if sigCtx.Err() == nil {
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "routerd: embedded bifrost stopped unexpectedly: %v\n", sanitizeErr(cfg, err))
+			} else {
+				fmt.Fprintln(os.Stderr, "routerd: embedded bifrost stopped unexpectedly")
+			}
+			return 1
+		}
 	default:
 	}
 	return code
@@ -369,6 +404,14 @@ func clipSettings(cfg *config.Config) cliproxy.Settings {
 		return cliproxy.Settings{}
 	}
 	return cliproxy.FromFields(cfg.CLIProxyAPI.BaseURL, cfg.CLIProxyAPI.APIKey, cfg.CLIProxyAPI.ConfigPath)
+}
+
+// bifrostSettings maps optional config to the embedded Bifrost SDK lifecycle.
+func bifrostSettings(cfg *config.Config) bifrost.Settings {
+	if cfg == nil || cfg.Bifrost == nil {
+		return bifrost.Settings{}
+	}
+	return bifrost.FromFields(cfg.Bifrost.BaseURL, cfg.Bifrost.APIKey, cfg.Bifrost.ConfigPath)
 }
 
 // sanitizeErr redacts a runtime check failure with the app-owned secret

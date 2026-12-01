@@ -949,3 +949,22 @@ func TestEmbeddedBindFailureReportsPromptly(t *testing.T) {
 		t.Fatalf("Shutdown() after failed Start = %v, want nil", shutErr)
 	}
 }
+
+func TestExampleJSONConfigLoads(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "dummy-openai-key")
+	t.Setenv("ANTHROPIC_API_KEY", "dummy-anthropic-key")
+	t.Setenv("GEMINI_API_KEY", "dummy-gemini-key")
+	t.Setenv("OPENCODE_GO_API_KEY", "dummy-opencode-key")
+
+	acc, err := loadAccount(filepath.Join("..", "..", "bifrost.example.json"))
+	if err != nil {
+		t.Fatalf("loadAccount(bifrost.example.json) = %v", err)
+	}
+	provs, err := acc.GetConfiguredProviders()
+	if err != nil {
+		t.Fatalf("GetConfiguredProviders = %v", err)
+	}
+	if len(provs) != 4 {
+		t.Fatalf("example providers = %v, want 4", provs)
+	}
+}
