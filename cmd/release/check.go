@@ -142,27 +142,13 @@ func runCheck(args []string) error {
 		return err
 	}
 
-	port, err := pickFreeLoopbackPort()
-	if err != nil {
-		return err
-	}
-
-	proc := exec.Command(binary, "--config", smokeConfig, "--host", "127.0.0.1", "--port", fmt.Sprintf("%d", port))
-	proc.Dir = home
-	proc.Env = env
-	if err := proc.Start(); err != nil {
-		return fmt.Errorf("start archive server: %w", err)
-	}
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- proc.Wait() }()
-
 	client := &http.Client{
 		Timeout: time.Second,
 		Transport: &http.Transport{
 			Proxy: nil,
 		},
 	}
-	getJSON := func(reqPath string, authenticated bool) (int, map[string]any, error) {
+	getJSON := func(port int, reqPath string, authenticated bool) (int, map[string]any, error) {
 		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", port, reqPath), nil)
 		if err != nil {
 			return 0, nil, err
@@ -186,39 +172,81 @@ func runCheck(args []string) error {
 		return resp.StatusCode, decoded, nil
 	}
 
-	var checkErr error
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		select {
-		case err := <-waitCh:
-			return fmt.Errorf("archive server exited before readiness: %v", err)
-		default:
+	const maxStartAttempts = 3
+	var (
+		port     int
+		proc     *exec.Cmd
+		waitCh   chan error
+		checkErr error
+	)
+	for attempt := 1; attempt <= maxStartAttempts; attempt++ {
+		var err error
+		port, err = pickFreeLoopbackPort()
+		if err != nil {
+			return err
 		}
-		status, ready, err := getJSON("/readyz", false)
-		if err == nil && status == http.StatusOK && ready["status"] == "ready" {
+
+		var stderr bytes.Buffer
+		proc = exec.Command(binary, "--config", smokeConfig, "--host", "127.0.0.1", "--port", fmt.Sprintf("%d", port))
+		proc.Dir = home
+		proc.Env = env
+		proc.Stderr = &stderr
+		if err := proc.Start(); err != nil {
+			return fmt.Errorf("start archive server: %w", err)
+		}
+		waitCh = make(chan error, 1)
+		go func(c *exec.Cmd, ch chan error) { ch <- c.Wait() }(proc, waitCh)
+
+		ready := false
+		bindConflict := false
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			select {
+			case err := <-waitCh:
+				errText := strings.TrimSpace(stderr.String())
+				if attempt < maxStartAttempts && isBindInUse(errText) {
+					bindConflict = true
+					break
+				}
+				if errText != "" {
+					return fmt.Errorf("archive server exited before readiness: %v (stderr: %s)", err, errText)
+				}
+				return fmt.Errorf("archive server exited before readiness: %v", err)
+			default:
+			}
+			if bindConflict {
+				break
+			}
+			status, body, err := getJSON(port, "/readyz", false)
+			if err == nil && status == http.StatusOK && body["status"] == "ready" {
+				ready = true
+				break
+			}
+			if time.Now().After(deadline) {
+				checkErr = fmt.Errorf("archive server did not become ready")
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if ready || checkErr != nil {
 			break
 		}
-		if time.Now().After(deadline) {
-			checkErr = fmt.Errorf("archive server did not become ready")
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
 	}
 
 	if checkErr == nil {
-		status, index, err := getJSON("/", false)
+		status, index, err := getJSON(port, "/", false)
 		if err != nil || status != http.StatusOK || index["version"] != *version {
 			checkErr = fmt.Errorf("HTTP index and CLI release versions disagree (status=%d, err=%v)", status, err)
 		}
 	}
 	if checkErr == nil {
-		status, _, err := getJSON("/v1/models", false)
+		status, _, err := getJSON(port, "/v1/models", false)
 		if err != nil || status != http.StatusUnauthorized {
 			checkErr = fmt.Errorf("archive model listing bypassed authentication (status=%d, err=%v)", status, err)
 		}
 	}
 	if checkErr == nil {
-		status, models, err := getJSON("/v1/models", true)
+		status, models, err := getJSON(port, "/v1/models", true)
 		if err != nil || status != http.StatusOK {
 			checkErr = fmt.Errorf("archive model listing failed (status=%d, err=%v)", status, err)
 		} else {
@@ -351,4 +379,8 @@ func pickFreeLoopbackPort() (int, error) {
 	}
 	defer ln.Close()
 	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+func isBindInUse(stderr string) bool {
+	return strings.Contains(strings.ToLower(stderr), "address already in use")
 }
