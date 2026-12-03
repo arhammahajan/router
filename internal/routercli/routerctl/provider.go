@@ -1,8 +1,8 @@
 // General, thin built-in provider inspection for the router CLI.
 //
-// Lists the built-in router providers (cliproxyapi, llama_cpp, strata) and
-// reports per-provider status, HTTP server host/port, and shared config fields.
-// Credentials and raw header values are never exposed.
+// Lists the built-in router providers (cliproxyapi, bifrost, llama_cpp, strata)
+// and reports per-provider status, HTTP server host/port, and shared config
+// fields. Credentials and raw header values are never exposed.
 package routerctl
 
 import (
@@ -50,12 +50,14 @@ type ProviderInfo struct {
 	Servers             []ProviderEndpoint `json:"servers,omitempty"`
 }
 
-// NormalizeProviderName maps common user-facing aliases (cpa, llama.cpp, llama)
-// to canonical built-in provider names.
+// NormalizeProviderName maps common user-facing aliases (cpa, bf, llama.cpp,
+// llama) to canonical built-in provider names.
 func NormalizeProviderName(name string) string {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "cpa", "cliproxyapi":
 		return provider.KindCLIProxyAPI
+	case "bf", "bifrost":
+		return provider.KindBifrost
 	case "llama.cpp", "llama_cpp", "llama":
 		return provider.KindLlamaCpp
 	case "strata":
@@ -65,9 +67,9 @@ func NormalizeProviderName(name string) string {
 	}
 }
 
-// FetchProviders returns the built-in router providers (cliproxyapi, llama_cpp,
-// strata) with their enabled state, HTTP server endpoint/port, shared fields,
-// and live per-provider status.
+// FetchProviders returns the built-in router providers (cliproxyapi, bifrost,
+// llama_cpp, strata) with their enabled state, HTTP server endpoint/port,
+// shared fields, and live per-provider status.
 func FetchProviders(ctx context.Context, opts Options) ([]ProviderInfo, error) {
 	var cfg *config.Config
 	if strings.TrimSpace(opts.RouterConfig) != "" {
@@ -86,6 +88,8 @@ func FetchProviders(ctx context.Context, opts Options) ([]ProviderInfo, error) {
 		switch kind {
 		case provider.KindCLIProxyAPI:
 			items = append(items, buildCLIProxyInfo(ctx, cfg, diagStatus))
+		case provider.KindBifrost:
+			items = append(items, buildBifrostInfo(ctx, cfg, diagStatus))
 		case provider.KindLlamaCpp:
 			items = append(items, buildLocalFleetInfo(ctx, provider.KindLlamaCpp, cfg, diagStatus))
 		case provider.KindStrata:
@@ -132,6 +136,36 @@ func buildCLIProxyInfo(ctx context.Context, cfg *config.Config, diag map[string]
 		info.Mode = "external"
 	}
 	applyCommonSpec(&info, p, cfg.CLIProxyAPI.ProbeTimeout)
+	if st, ok := diag[p.Name]; ok && st != "" {
+		info.Status = st
+	} else {
+		info.Status = probeEndpointStatus(ctx, info.Host, info.Port, info.ProbeTimeoutSeconds)
+	}
+	return info
+}
+
+func buildBifrostInfo(ctx context.Context, cfg *config.Config, diag map[string]string) ProviderInfo {
+	info := ProviderInfo{
+		Name:              provider.KindBifrost,
+		Enabled:           false,
+		Status:            "disabled",
+		DefaultDialect:    provider.DialectOpenAIChat,
+		SupportedDialects: []string{provider.DialectOpenAIChat, provider.DialectOpenAIResponses, provider.DialectAnthropic},
+	}
+	if cfg == nil || cfg.Bifrost == nil {
+		return info
+	}
+	p := cfg.Providers[provider.BifrostProviderName]
+	if p == nil {
+		p = cfg.Bifrost.Provider()
+	}
+	info.Enabled = true
+	if strings.TrimSpace(cfg.Bifrost.ConfigPath) != "" {
+		info.Mode = "embedded"
+	} else {
+		info.Mode = "external"
+	}
+	applyCommonSpec(&info, p, cfg.Bifrost.ProbeTimeout)
 	if st, ok := diag[p.Name]; ok && st != "" {
 		info.Status = st
 	} else {

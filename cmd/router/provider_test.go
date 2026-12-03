@@ -31,6 +31,22 @@ func TestProvidersCommandTableAndJSON(t *testing.T) {
 			APIKeyConfigured:  true,
 		},
 		{
+			Name:              "bifrost",
+			Enabled:           true,
+			Status:            "available",
+			Mode:              "external",
+			BaseURL:           "http://127.0.0.1:8080/v1",
+			Scheme:            "http",
+			Host:              "127.0.0.1",
+			Port:              8080,
+			DefaultDialect:    "openai-chat",
+			SupportedDialects: []string{"openai-chat", "openai-responses", "anthropic"},
+			Compatibility:     "strict",
+			TimeoutSeconds:    600,
+			AuthHeader:        "auto",
+			APIKeyConfigured:  true,
+		},
+		{
 			Name:              "llama_cpp",
 			Enabled:           true,
 			Status:            "unreachable",
@@ -65,6 +81,8 @@ func TestProvidersCommandTableAndJSON(t *testing.T) {
 		!strings.Contains(stdout, "DIALECTS") ||
 		!strings.Contains(stdout, "COMPAT") ||
 		!strings.Contains(stdout, "127.0.0.1:8317") ||
+		!strings.Contains(stdout, "bifrost") ||
+		!strings.Contains(stdout, "127.0.0.1:8080") ||
 		!strings.Contains(stdout, "127.0.0.1:9931") ||
 		!strings.Contains(stdout, "disabled") {
 		t.Fatalf("providers = (%d, %q)", code, stdout)
@@ -75,7 +93,7 @@ func TestProvidersCommandTableAndJSON(t *testing.T) {
 		t.Fatalf("providers --json = %d", code)
 	}
 	var decoded []routerctl.ProviderInfo
-	if err := json.Unmarshal([]byte(stdout), &decoded); err != nil || len(decoded) != 3 {
+	if err := json.Unmarshal([]byte(stdout), &decoded); err != nil || len(decoded) != 4 {
 		t.Fatalf("providers --json decode err=%v len=%d", err, len(decoded))
 	}
 

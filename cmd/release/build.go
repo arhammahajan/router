@@ -150,6 +150,10 @@ func runBuild(args []string) error {
 	if err != nil {
 		return err
 	}
+	exampleBifrostConfig, err := os.ReadFile(filepath.Join(root, "bifrost.example.json"))
+	if err != nil {
+		return err
+	}
 	releaseReadme, err := os.ReadFile(filepath.Join(root, "RELEASE.md"))
 	if err != nil {
 		return err
@@ -211,6 +215,7 @@ func runBuild(args []string) error {
 			"routerd":                  {Data: binaryBytes, Mode: 0o755},
 			"config.example.toml":      {Data: exampleConfig, Mode: 0o600},
 			"cliproxyapi.example.yaml": {Data: exampleProxyConfig, Mode: 0o600},
+			"bifrost.example.json":     {Data: exampleBifrostConfig, Mode: 0o600},
 			"README.md":                {Data: releaseReadme, Mode: 0o644},
 			"THIRD_PARTY_NOTICES":      {Data: notices, Mode: 0o644},
 		})

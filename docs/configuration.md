@@ -143,15 +143,63 @@ OpenCode coding tool and is unaffected by this upstream change. The
 historical capability provenance only; it carries no credentials and never
 contacts `opencode.ai`.
 
+## Bifrost upstream
+
+Alternatively, model-router can front a Bifrost gateway under
+`[providers.bifrost]`. As with CLIProxyAPI, upstream provider credentials live
+only in the Bifrost JSON configuration and environment (via `env.*`
+references), never in the router TOML.
+
+```toml
+[providers.bifrost]
+base_url = "http://127.0.0.1:8080/v1"
+# api_key = "replace-this-bifrost-key"
+# api_key_env = "BIFROST_API_KEY"  # alternative: read the key from env
+# config_path = "/path/to/bifrost.json"  # optional embedded pure-Go SDK mode
+# passthrough = true  # forward Chat, Responses, and Anthropic natively
+```
+
+`[providers.bifrost]` accepts all shared `[providers.<name>]` common fields
+(`base_url`, `api_key`, `api_key_env`, `api_key_file`, `auth_header`, `headers`,
+`compatibility`, `timeout`) plus these Bifrost-specific keys:
+
+| Key | Description |
+| --- | --- |
+| `base_url` | Bifrost gateway base URL. Defaults to `http://127.0.0.1:8080/v1`. |
+| `api_key`, `api_key_env`, `api_key_file` | Optional gateway access key supplied inline, from an environment variable, or from a file. |
+| `auth_header` | Optional custom upstream authentication header name. When omitted, follows the effective egress dialect (`Authorization: Bearer` for OpenAI, `x-api-key` for Anthropic, `x-goog-api-key` for Gemini). |
+| `headers` | Trusted static headers sent on Bifrost discovery probes and generation requests. |
+| `compatibility` | Translation compatibility mode, either `strict` (default) or `lossy`. |
+| `timeout` | Generation request timeout in seconds. Defaults to `600` (`600s`). Separate from `probe_timeout`. |
+| `config_path` | Optional path to a Bifrost JSON configuration file. When set, model-router runs the Bifrost Go SDK (`github.com/maximhq/bifrost/core`) embedded in-process in pure Go (no CGO required); when omitted, it dials a separately running `bifrost-http` gateway. |
+| `passthrough` | When `true`, natively forwards OpenAI Chat, OpenAI Responses, and Anthropic Messages requests to Bifrost — routing Anthropic Messages to `/anthropic/v1/messages` — while Gemini ingress and explicit `[[models]]` overrides still translate. Defaults to `false` (all non-Chat dialects translate through OpenAI Chat). |
+| `refresh_seconds` | Periodic model discovery interval in seconds. Defaults to `30.0`. Setting `0` runs only the initial startup fetch. |
+| `probe_timeout` | Discovery probe timeout in seconds for fetching `{base_url}/models`. Defaults to `30.0`. Separate from the generation `timeout`. |
+
+`[providers.bifrost]` is mutually exclusive with `[providers.cliproxyapi]` and
+`[catalog]`. A top-level `[bifrost]` table is rejected at startup with a
+migration hint to move it under `[providers.bifrost]`.
+
+External mode: start `bifrost-http` separately (see
+[bifrost.example.json](../bifrost.example.json) for the Bifrost `providers`
+JSON layout using `env.*` references), then start model-router with
+`[providers.bifrost]`. Embedded mode: set `config_path` and model-router starts
+the pure-Go Bifrost SDK in-process without needing a separate gateway process
+or CGO. The configured `base_url` must match the listener address and include
+`/v1`. `--check-readiness` queries the configured Bifrost endpoint without
+starting an embedded listener. Run the service before using an online readiness
+check.
+
 ## Providers
 
 All upstream integrations use the unified `[providers.<name>]` table schema:
 
 - `[providers.cliproxyapi]` — built-in CLIProxyAPI proxy provider (see [CLIProxyAPI upstream](#cliproxyapi-upstream-default)).
+- `[providers.bifrost]` — built-in Bifrost gateway provider (see [Bifrost upstream](#bifrost-upstream)).
 - `[providers.llama_cpp]` and `[providers.strata]` — built-in local discovery fleets (see [Local llama.cpp and Strata discovery](#local-llamacpp-and-strata-discovery)).
 - `[providers.<name>]` — custom direct providers for non-proxy upstreams and local fixtures.
 
-Top-level `[cliproxyapi]` and `[llama_cpp]` tables are rejected at startup with
+Top-level `[cliproxyapi]`, `[bifrost]`, and `[llama_cpp]` tables are rejected at startup with
 a migration hint to move them under `[providers.*]`.
 
 ### Shared common fields
@@ -160,12 +208,12 @@ Every `[providers.<name>]` table (built-in or custom) accepts these common field
 
 | Key | Description |
 | --- | --- |
-| `base_url` | Upstream base URL. Required for custom providers; optional for `[providers.cliproxyapi]` (defaults to `http://127.0.0.1:8317/v1`), `[providers.llama_cpp]`, and `[providers.strata]` (cannot be combined with `servers` or `ports`). |
+| `base_url` | Upstream base URL. Required for custom providers; optional for `[providers.cliproxyapi]` (defaults to `http://127.0.0.1:8317/v1`), `[providers.bifrost]` (defaults to `http://127.0.0.1:8080/v1`), `[providers.llama_cpp]`, and `[providers.strata]` (cannot be combined with `servers` or `ports`). |
 | `api_key`, `api_key_env`, `api_key_file` | Upstream credential supplied inline, from an environment variable, or from a file. At most one form may be set per provider. |
 | `auth_header` | Optional override for the upstream authentication header name (for example `bearer`, `x-api-key`, `api-key`, `x-goog-api-key`, or a custom header token). When omitted, the default auth header follows the effective egress dialect (`x-api-key` for `anthropic`, `x-goog-api-key` for `gemini`, and `Authorization: Bearer` for OpenAI dialects). |
 | `headers` | Trusted static headers sent to the upstream provider. |
 | `compatibility` | Translation compatibility mode, either `strict` (default) or `lossy`. Custom providers also accept the legacy `drop_params = true` alias for `lossy`. |
-| `timeout` | Upstream generation request timeout in seconds. Defaults to `600` (`600s`). For discovery-backed providers (`cliproxyapi`, `llama_cpp`, `strata`), `timeout` bounds generation requests while `probe_timeout` separately bounds discovery probes. |
+| `timeout` | Upstream generation request timeout in seconds. Defaults to `600` (`600s`). For discovery-backed providers (`cliproxyapi`, `bifrost`, `llama_cpp`, `strata`), `timeout` bounds generation requests while `probe_timeout` separately bounds discovery probes. |
 
 ### Custom provider fields
 

@@ -1,6 +1,6 @@
 // Package provider defines the unified provider specification, plugin
 // interface, and built-in provider implementations (generic, cliproxyapi,
-// llama_cpp, strata, and runtime-only unobserved).
+// bifrost, llama_cpp, strata, and runtime-only unobserved).
 //
 // It sits below internal/config and may only import the standard library plus
 // internal/capability, internal/catalog, internal/endpoint, and
@@ -41,6 +41,10 @@ const (
 	CLIProxyAPIProviderName          = "cliproxyapi"
 	DefaultCLIProxyAPIRefreshSeconds = 30.0
 	DefaultCLIProxyAPIProbeTimeout   = 30.0
+	DefaultBifrostBaseURL            = "http://127.0.0.1:8080/v1"
+	BifrostProviderName              = "bifrost"
+	DefaultBifrostRefreshSeconds     = 30.0
+	DefaultBifrostProbeTimeout       = 30.0
 	DefaultLlamaURL                  = "http://127.0.0.1:9931"
 	DefaultLlamaProbeTimeout         = 2.0
 	DefaultLlamaRefresh              = 30.0
@@ -55,13 +59,14 @@ const (
 	KindLlamaCpp    = "llama_cpp"
 	KindStrata      = "strata"
 	KindCLIProxyAPI = "cliproxyapi"
+	KindBifrost     = "bifrost"
 	KindUnobserved  = "unobserved"
 )
 
 // BuiltinProviders returns the canonical list of built-in provider plugin
 // names exposed by the router substrate.
 func BuiltinProviders() []string {
-	return []string{KindCLIProxyAPI, KindLlamaCpp, KindStrata}
+	return []string{KindCLIProxyAPI, KindBifrost, KindLlamaCpp, KindStrata}
 }
 
 // Spec is the runtime provider configuration shared across config, router,
@@ -225,12 +230,58 @@ func (c *CLIProxySpec) Provider() *Spec {
 	}
 }
 
+// BifrostSpec is the validated [providers.bifrost] configuration.
+type BifrostSpec struct {
+	BaseURL          string
+	APIKey           string
+	ConfigPath       string
+	Lossy            bool
+	Passthrough      bool
+	CompatibilityRaw string
+	RefreshSeconds   float64
+	ProbeTimeout     float64
+	AuthHeader       string
+	Headers          map[string]string
+	Timeout          float64
+}
+
+// Provider builds the runtime Spec for this Bifrost configuration.
+func (b *BifrostSpec) Provider() *Spec {
+	if b == nil {
+		return nil
+	}
+	timeout := b.Timeout
+	if timeout <= 0 {
+		timeout = DefaultProviderTimeout
+	}
+	supported := []string{DialectOpenAIChat}
+	if b.Passthrough {
+		supported = []string{DialectOpenAIChat, DialectOpenAIResponses, DialectAnthropic}
+	}
+	return &Spec{
+		Name:              BifrostProviderName,
+		Kind:              KindBifrost,
+		DefaultDialect:    DialectOpenAIChat,
+		SupportedDialects: supported,
+		BaseURL:           b.BaseURL,
+		APIKey:            b.APIKey,
+		AuthHeader:        b.AuthHeader,
+		Headers:           CopyHeaders(b.Headers),
+		Timeout:           timeout,
+		Lossy:             b.Lossy,
+		LitellmProvider:   "openai",
+		CompatibilityRaw:  b.CompatibilityRaw,
+	}
+}
+
 // ParseResult is returned by Plugin.ParseConfig.
 type ParseResult struct {
-	// Provider is set for single/static providers (generic, cliproxyapi).
+	// Provider is set for single/static providers (generic, cliproxyapi, bifrost).
 	Provider *Spec
 	// CLIProxy is set for [providers.cliproxyapi].
 	CLIProxy *CLIProxySpec
+	// Bifrost is set for [providers.bifrost].
+	Bifrost *BifrostSpec
 	// LocalServers and fleet timing/metadata are set for [providers.llama_cpp]
 	// and [providers.strata]. Parent keys "llama_cpp" and "strata" are never
 	// inserted into static Providers.
@@ -260,6 +311,7 @@ type Plugin interface {
 var (
 	genericPlugin     = &GenericPlugin{}
 	cliproxyapiPlugin = &CLIProxyAPIPlugin{}
+	bifrostPlugin     = &BifrostPlugin{}
 	llamaCppPlugin    = &LlamaCppPlugin{}
 	strataPlugin      = &StrataPlugin{}
 	unobservedPlugin  = &UnobservedPlugin{}
@@ -271,6 +323,8 @@ func ForKind(kind string) Plugin {
 	switch kind {
 	case KindCLIProxyAPI:
 		return cliproxyapiPlugin
+	case KindBifrost:
+		return bifrostPlugin
 	case KindLlamaCpp:
 		return llamaCppPlugin
 	case KindStrata:
@@ -287,6 +341,8 @@ func ForConfigName(name string) Plugin {
 	switch name {
 	case CLIProxyAPIProviderName:
 		return cliproxyapiPlugin
+	case BifrostProviderName:
+		return bifrostPlugin
 	case KindLlamaCpp:
 		return llamaCppPlugin
 	case KindStrata:

@@ -97,8 +97,18 @@ func TestDefaultAuthHeaders(t *testing.T) {
 }
 
 func TestForKindAndForConfigName(t *testing.T) {
+	wantBuiltins := []string{provider.KindCLIProxyAPI, provider.KindBifrost, provider.KindLlamaCpp, provider.KindStrata}
+	if got := provider.BuiltinProviders(); !reflect.DeepEqual(got, wantBuiltins) {
+		t.Fatalf("BuiltinProviders() = %v, want %v", got, wantBuiltins)
+	}
 	if got := provider.ForConfigName("cliproxyapi").Kind(); got != provider.KindCLIProxyAPI {
 		t.Fatalf("ForConfigName(cliproxyapi) = %q", got)
+	}
+	if got := provider.ForConfigName("bifrost").Kind(); got != provider.KindBifrost {
+		t.Fatalf("ForConfigName(bifrost) = %q", got)
+	}
+	if got := provider.ForKind(provider.KindBifrost).Kind(); got != provider.KindBifrost {
+		t.Fatalf("ForKind(bifrost) = %q", got)
 	}
 	if got := provider.ForConfigName("llama_cpp").Kind(); got != provider.KindLlamaCpp {
 		t.Fatalf("ForConfigName(llama_cpp) = %q", got)
@@ -117,6 +127,9 @@ func TestForKindAndForConfigName(t *testing.T) {
 	}
 	if provider.ForKind(provider.KindLlamaCpp).RefusesUnobservedReasoning() {
 		t.Fatal("llama_cpp must not refuse unobserved reasoning")
+	}
+	if provider.ForKind(provider.KindBifrost).RefusesUnobservedReasoning() {
+		t.Fatal("bifrost must not refuse unobserved reasoning")
 	}
 }
 
@@ -260,6 +273,161 @@ func TestCLIProxyAPIPluginParse(t *testing.T) {
 	}
 	if res.CLIProxy.ConfigPath != "/etc/cliproxy.yaml" || res.CLIProxy.RefreshSeconds != 45 || res.CLIProxy.ProbeTimeout != 15 {
 		t.Fatalf("CLIProxy fields wrong: %+v", res.CLIProxy)
+	}
+}
+
+func TestBifrostPluginParseAndHooks(t *testing.T) {
+	plug := provider.ForConfigName("bifrost")
+
+	// Defaults when table is empty.
+	defCommon, err := provider.ParseCommonConfig("bifrost", map[string]any{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defRes, err := plug.ParseConfig(defCommon, map[string]any{}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defRes.Bifrost == nil || defRes.Provider == nil {
+		t.Fatalf("expected both Bifrost and Provider: %+v", defRes)
+	}
+	if defRes.Bifrost.BaseURL != provider.DefaultBifrostBaseURL ||
+		defRes.Bifrost.RefreshSeconds != provider.DefaultBifrostRefreshSeconds ||
+		defRes.Bifrost.ProbeTimeout != provider.DefaultBifrostProbeTimeout ||
+		defRes.Bifrost.Timeout != provider.DefaultProviderTimeout {
+		t.Fatalf("Bifrost defaults wrong: %+v", defRes.Bifrost)
+	}
+	if defRes.Provider.Name != provider.BifrostProviderName ||
+		defRes.Provider.Kind != provider.KindBifrost ||
+		defRes.Provider.DefaultDialect != provider.DialectOpenAIChat ||
+		defRes.Provider.LitellmProvider != "openai" {
+		t.Fatalf("Bifrost Provider spec wrong: %+v", defRes.Provider)
+	}
+	if want := []string{provider.DialectOpenAIChat}; !reflect.DeepEqual(defRes.Provider.SupportedDialects, want) {
+		t.Fatalf("default SupportedDialects = %v, want %v", defRes.Provider.SupportedDialects, want)
+	}
+
+	// Explicit fields including passthrough.
+	raw := map[string]any{
+		"passthrough":     true,
+		"refresh_seconds": int64(45),
+		"probe_timeout":   int64(15),
+		"config_path":     " /etc/bifrost.json ",
+		"timeout":         int64(180),
+	}
+	common, err := provider.ParseCommonConfig("bifrost", raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := plug.ParseConfig(common, raw, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Bifrost == nil || res.Provider == nil {
+		t.Fatalf("expected both Bifrost and Provider: %+v", res)
+	}
+	if res.Provider.AuthHeader != "" {
+		t.Fatalf("AuthHeader must stay empty, got %q", res.Provider.AuthHeader)
+	}
+	wantDialects := []string{provider.DialectOpenAIChat, provider.DialectOpenAIResponses, provider.DialectAnthropic}
+	if !reflect.DeepEqual(res.Provider.SupportedDialects, wantDialects) {
+		t.Fatalf("SupportedDialects = %v, want %v", res.Provider.SupportedDialects, wantDialects)
+	}
+	if res.Bifrost.ConfigPath != "/etc/bifrost.json" || res.Bifrost.RefreshSeconds != 45 || res.Bifrost.ProbeTimeout != 15 || res.Bifrost.Timeout != 180 {
+		t.Fatalf("Bifrost fields wrong: %+v", res.Bifrost)
+	}
+
+	// Unknown key rejected.
+	badRaw := map[string]any{"unknown_field": true}
+	badCommon, err := provider.ParseCommonConfig("bifrost", badRaw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plug.ParseConfig(badCommon, badRaw, "", nil); err == nil {
+		t.Fatal("unknown key must fail")
+	}
+
+	// PrepareNativeBody is a no-op; ApplyCapabilities is a no-op; EffortScope matches CLIProxyAPI.
+	body := []byte(`{"model":"openai/gpt-4o","messages":[{"role":"user","content":"hi"}]}`)
+	if out, changed := plug.PrepareNativeBody(provider.DialectOpenAIChat, body); changed || string(out) != string(body) {
+		t.Fatalf("bifrost PrepareNativeBody must be no-op: changed=%v out=%s", changed, out)
+	}
+	if sc := plug.EffortScope(provider.DialectOpenAIChat); sc != protocol.OrdinaryRoute() {
+		t.Fatalf("EffortScope(openai-chat) = %+v", sc)
+	}
+	if sc := plug.EffortScope(provider.DialectOpenAIResponses); sc != protocol.OrdinaryResponsesRoute() {
+		t.Fatalf("EffortScope(openai-responses) = %+v", sc)
+	}
+	if sc := plug.EffortScope(provider.DialectAnthropic); sc != protocol.CompatAnthropicRoute() {
+		t.Fatalf("EffortScope(anthropic) = %+v", sc)
+	}
+	if sc := plug.EffortScope(provider.DialectGemini); sc != protocol.OrdinaryGeminiRoute() {
+		t.Fatalf("EffortScope(gemini) = %+v", sc)
+	}
+	c := capability.Empty(provider.DialectOpenAIChat)
+	plug.ApplyCapabilities(&c, 1000)
+	if v, ok := c.Get("reasoning.effort.supported"); ok && !v.IsNull() {
+		t.Fatalf("bifrost ApplyCapabilities must be no-op")
+	}
+}
+
+func TestBifrostPluginGenerationEndpoint(t *testing.T) {
+	plug := provider.ForKind(provider.KindBifrost)
+	cases := []struct {
+		name    string
+		baseURL string
+		dialect string
+		want    string
+	}{
+		// OpenAI Chat
+		{"chat /v1", "http://127.0.0.1:8080/v1", provider.DialectOpenAIChat, "http://127.0.0.1:8080/v1/chat/completions"},
+		{"chat /v1/", "http://127.0.0.1:8080/v1/", provider.DialectOpenAIChat, "http://127.0.0.1:8080/v1/chat/completions"},
+		{"chat bare", "http://127.0.0.1:8080", provider.DialectOpenAIChat, "http://127.0.0.1:8080/chat/completions"},
+		{"chat already suffixed", "http://127.0.0.1:8080/v1/chat/completions", provider.DialectOpenAIChat, "http://127.0.0.1:8080/v1/chat/completions"},
+
+		// OpenAI Responses
+		{"responses /v1", "http://127.0.0.1:8080/v1", provider.DialectOpenAIResponses, "http://127.0.0.1:8080/v1/responses"},
+		{"responses /v1/", "http://127.0.0.1:8080/v1/", provider.DialectOpenAIResponses, "http://127.0.0.1:8080/v1/responses"},
+		{"responses bare", "http://127.0.0.1:8080", provider.DialectOpenAIResponses, "http://127.0.0.1:8080/responses"},
+		{"responses already suffixed", "http://127.0.0.1:8080/v1/responses", provider.DialectOpenAIResponses, "http://127.0.0.1:8080/v1/responses"},
+
+		// Anthropic (/anthropic/v1/messages)
+		{"anthropic /v1", "http://127.0.0.1:8080/v1", provider.DialectAnthropic, "http://127.0.0.1:8080/anthropic/v1/messages"},
+		{"anthropic /v1/", "http://127.0.0.1:8080/v1/", provider.DialectAnthropic, "http://127.0.0.1:8080/anthropic/v1/messages"},
+		{"anthropic bare", "http://127.0.0.1:8080", provider.DialectAnthropic, "http://127.0.0.1:8080/anthropic/v1/messages"},
+		{"anthropic /anthropic", "http://127.0.0.1:8080/anthropic", provider.DialectAnthropic, "http://127.0.0.1:8080/anthropic/v1/messages"},
+		{"anthropic /anthropic/", "http://127.0.0.1:8080/anthropic/", provider.DialectAnthropic, "http://127.0.0.1:8080/anthropic/v1/messages"},
+		{"anthropic /anthropic/v1", "http://127.0.0.1:8080/anthropic/v1", provider.DialectAnthropic, "http://127.0.0.1:8080/anthropic/v1/messages"},
+		{"anthropic /anthropic/v1/messages", "http://127.0.0.1:8080/anthropic/v1/messages", provider.DialectAnthropic, "http://127.0.0.1:8080/anthropic/v1/messages"},
+		{"anthropic /v1/messages", "http://127.0.0.1:8080/v1/messages", provider.DialectAnthropic, "http://127.0.0.1:8080/v1/messages"},
+		{"anthropic prefix /v1", "http://127.0.0.1:8080/gw/v1", provider.DialectAnthropic, "http://127.0.0.1:8080/gw/anthropic/v1/messages"},
+
+		// Gemini (/genai/v1beta)
+		{"gemini /v1", "http://127.0.0.1:8080/v1", provider.DialectGemini, "http://127.0.0.1:8080/genai/v1beta"},
+		{"gemini /v1/", "http://127.0.0.1:8080/v1/", provider.DialectGemini, "http://127.0.0.1:8080/genai/v1beta"},
+		{"gemini bare", "http://127.0.0.1:8080", provider.DialectGemini, "http://127.0.0.1:8080/genai/v1beta"},
+		{"gemini /genai", "http://127.0.0.1:8080/genai", provider.DialectGemini, "http://127.0.0.1:8080/genai/v1beta"},
+		{"gemini /genai/", "http://127.0.0.1:8080/genai/", provider.DialectGemini, "http://127.0.0.1:8080/genai/v1beta"},
+		{"gemini /genai/v1", "http://127.0.0.1:8080/genai/v1", provider.DialectGemini, "http://127.0.0.1:8080/genai/v1"},
+		{"gemini /genai/v1beta", "http://127.0.0.1:8080/genai/v1beta", provider.DialectGemini, "http://127.0.0.1:8080/genai/v1beta"},
+		{"gemini /v1beta", "http://127.0.0.1:8080/v1beta", provider.DialectGemini, "http://127.0.0.1:8080/v1beta"},
+		{"gemini prefix /v1", "http://127.0.0.1:8080/gw/v1", provider.DialectGemini, "http://127.0.0.1:8080/gw/genai/v1beta"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := plug.GenerationEndpoint(tc.baseURL, tc.dialect)
+			if err != nil {
+				t.Fatalf("GenerationEndpoint(%q, %q) unexpected error: %v", tc.baseURL, tc.dialect, err)
+			}
+			if got != tc.want {
+				t.Fatalf("GenerationEndpoint(%q, %q) = %q, want %q", tc.baseURL, tc.dialect, got, tc.want)
+			}
+		})
+	}
+
+	if _, err := plug.GenerationEndpoint("http://127.0.0.1:8080/v1", "unknown"); err == nil {
+		t.Fatal("unknown dialect must return error")
 	}
 }
 
