@@ -87,8 +87,13 @@ func (s Settings) Validate() error {
 		}
 		parsedBase = u
 	}
-	if path != "" && key == "" && parsedBase != nil && !isLoopbackHost(parsedBase.Hostname()) {
-		return fmt.Errorf("bifrost: 'api_key' is required when 'config_path' is set with a non-loopback 'base_url'")
+	if path != "" && parsedBase != nil {
+		if parsedBase.Scheme != "http" {
+			return fmt.Errorf("bifrost: 'base_url' must use http:// in embedded mode ('config_path' set)")
+		}
+		if key == "" && !isLoopbackHost(parsedBase.Hostname()) {
+			return fmt.Errorf("bifrost: 'api_key' is required when 'config_path' is set with a non-loopback 'base_url'")
+		}
 	}
 	// Existence and readability of config_path are checked at build time so
 	// Validate stays free of I/O.

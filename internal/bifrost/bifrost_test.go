@@ -91,6 +91,9 @@ func TestSettingsValidate(t *testing.T) {
 		{"embedded missing base rejected", FromFields("", secret, "bifrost.json"), true},
 		{"embedded with base ok", FromFields("http://127.0.0.1:8080/v1", secret, "bifrost.json"), false},
 		{"embedded bad base rejected", FromFields("ftp://x/", secret, "bifrost.json"), true},
+		{"embedded https loopback rejected", FromFields("https://127.0.0.1:8080/v1", secret, "bifrost.json"), true},
+		{"embedded uppercase https rejected", FromFields("HTTPS://127.0.0.1:8080/v1", secret, "bifrost.json"), true},
+		{"embedded https keyless rejected", FromFields("https://127.0.0.1:8080/v1", "", "bifrost.json"), true},
 		{"embedded loopback ipv4 keyless ok", FromFields("http://127.0.0.1:8080/v1", "", "bifrost.json"), false},
 		{"embedded loopback ipv4 alt keyless ok", FromFields("http://127.0.0.2:8080/v1", "", "bifrost.json"), false},
 		{"embedded loopback ipv6 keyless ok", FromFields("http://[::1]:8080/v1", "", "bifrost.json"), false},
@@ -401,6 +404,25 @@ func TestBuildSDKServiceRejectsKeylessNonLoopback(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "api_key") || !strings.Contains(err.Error(), "non-loopback") {
 			t.Fatalf("buildSDKService(%q) error = %v, want non-loopback api_key error", baseURL, err)
+		}
+	}
+}
+
+func TestBuildSDKServiceRejectsHTTPS(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "empty.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"providers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, baseURL := range []string{
+		"https://127.0.0.1:8080/v1",
+		"HTTPS://127.0.0.1:8080/v1",
+	} {
+		_, err := buildSDKService(FromFields(baseURL, "secret", cfgPath))
+		if err == nil {
+			t.Fatalf("buildSDKService(%q) = nil, want error", baseURL)
+		}
+		if !strings.Contains(err.Error(), "http://") {
+			t.Fatalf("buildSDKService(%q) error = %v, want http:// scheme error", baseURL, err)
 		}
 	}
 }

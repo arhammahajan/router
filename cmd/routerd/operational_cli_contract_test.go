@@ -424,4 +424,10 @@ max_attempts = 1
 	if code, out := opsCapture(t, []string{"--config", keyedCfg, "--validate-config"}); code != 0 {
 		t.Fatalf("keyed non-loopback embedded bifrost must exit 0, got %d stdout=%q", code, out)
 	}
+
+	// HTTPS base_url in embedded mode must exit 2 during --validate-config.
+	httpsCfg := writeBifrostCfg("https.toml", "base_url = \"https://127.0.0.1:8080/v1\"\napi_key = \"secret-key\"\nconfig_path = \"/tmp/bifrost.json\"\n")
+	if code, out := opsCapture(t, []string{"--config", httpsCfg, "--validate-config"}); code != 2 {
+		t.Fatalf("https embedded bifrost must exit 2, got %d stdout=%q", code, out)
+	}
 }

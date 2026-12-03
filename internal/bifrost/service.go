@@ -105,14 +105,13 @@ func parseEndpointSettings(baseURL string) (listenAddr, basePath, rootPath, host
 	if err != nil || u.Host == "" {
 		return "", "", "", "", fmt.Errorf("bifrost: could not build embedded service: invalid base_url")
 	}
+	if u.Scheme != "http" {
+		return "", "", "", "", fmt.Errorf("bifrost: 'base_url' must use http:// in embedded mode ('config_path' set)")
+	}
 	hostname = u.Hostname()
 	host := u.Host
 	if u.Port() == "" {
-		port := "80"
-		if u.Scheme == "https" {
-			port = "443"
-		}
-		host = net.JoinHostPort(hostname, port)
+		host = net.JoinHostPort(hostname, "80")
 	}
 	basePath = strings.TrimRight(u.Path, "/")
 	rootPath = strings.TrimSuffix(basePath, "/v1")
