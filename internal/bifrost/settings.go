@@ -2,6 +2,7 @@ package bifrost
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strings"
 )
@@ -78,10 +79,16 @@ func (s Settings) Validate() error {
 	if path != "" && base == "" {
 		return fmt.Errorf("bifrost: 'base_url' is required when 'config_path' is set")
 	}
+	var parsedBase *url.URL
 	if base != "" {
-		if err := checkBaseURL(base); err != nil {
+		u, err := checkBaseURL(base)
+		if err != nil {
 			return err
 		}
+		parsedBase = u
+	}
+	if path != "" && key == "" && parsedBase != nil && !isLoopbackHost(parsedBase.Hostname()) {
+		return fmt.Errorf("bifrost: 'api_key' is required when 'config_path' is set with a non-loopback 'base_url'")
 	}
 	// Existence and readability of config_path are checked at build time so
 	// Validate stays free of I/O.
@@ -90,16 +97,27 @@ func (s Settings) Validate() error {
 
 // checkBaseURL mirrors the router's bare-origin policy: http(s), no userinfo,
 // query, or fragment.
-func checkBaseURL(s string) error {
+func checkBaseURL(s string) (*url.URL, error) {
 	u, err := url.Parse(s)
 	if err != nil {
-		return fmt.Errorf("bifrost: 'base_url' must start with http:// or https://")
+		return nil, fmt.Errorf("bifrost: 'base_url' must start with http:// or https://")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("bifrost: 'base_url' must start with http:// or https://")
+		return nil, fmt.Errorf("bifrost: 'base_url' must start with http:// or https://")
 	}
 	if u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
-		return fmt.Errorf("bifrost: 'base_url' must be a bare http(s) origin/path without userinfo, query or fragment")
+		return nil, fmt.Errorf("bifrost: 'base_url' must be a bare http(s) origin/path without userinfo, query or fragment")
 	}
-	return nil
+	return u, nil
+}
+
+// isLoopbackHost reports whether host is a literal loopback IP (127.0.0.0/8 or
+// ::1) or "localhost", without performing DNS I/O.
+func isLoopbackHost(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if h == "localhost" {
+		return true
+	}
+	addr, err := netip.ParseAddr(h)
+	return err == nil && addr.IsLoopback()
 }

@@ -68,11 +68,15 @@ type embeddedService struct {
 // buildSDKService loads the Bifrost JSON configuration, initializes the pure-Go
 // Bifrost SDK client, and prepares the in-process HTTP server.
 func buildSDKService(s Settings) (service, error) {
-	acc, err := loadAccount(s.ConfigPath)
+	listenAddr, basePath, rootPath, hostname, err := parseEndpointSettings(s.BaseURL)
 	if err != nil {
 		return nil, err
 	}
-	listenAddr, basePath, rootPath, err := parseEndpointSettings(s.BaseURL)
+	apiKey := strings.TrimSpace(s.APIKey)
+	if apiKey == "" && !isLoopbackHost(hostname) {
+		return nil, fmt.Errorf("bifrost: 'api_key' is required when 'config_path' is set with a non-loopback 'base_url'")
+	}
+	acc, err := loadAccount(s.ConfigPath)
 	if err != nil {
 		return nil, err
 	}
@@ -91,27 +95,28 @@ func buildSDKService(s Settings) (service, error) {
 		listenAddr:      listenAddr,
 		basePath:        basePath,
 		rootPath:        rootPath,
-		apiKey:          s.APIKey,
+		apiKey:          apiKey,
 		srvShutdownDone: make(chan struct{}),
 	}, nil
 }
 
-func parseEndpointSettings(baseURL string) (listenAddr, basePath, rootPath string, err error) {
+func parseEndpointSettings(baseURL string) (listenAddr, basePath, rootPath, hostname string, err error) {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || u.Host == "" {
-		return "", "", "", fmt.Errorf("bifrost: could not build embedded service: invalid base_url")
+		return "", "", "", "", fmt.Errorf("bifrost: could not build embedded service: invalid base_url")
 	}
+	hostname = u.Hostname()
 	host := u.Host
 	if u.Port() == "" {
 		port := "80"
 		if u.Scheme == "https" {
 			port = "443"
 		}
-		host = net.JoinHostPort(u.Hostname(), port)
+		host = net.JoinHostPort(hostname, port)
 	}
 	basePath = strings.TrimRight(u.Path, "/")
 	rootPath = strings.TrimSuffix(basePath, "/v1")
-	return host, basePath, rootPath, nil
+	return host, basePath, rootPath, hostname, nil
 }
 
 // Run binds the TCP listener synchronously and serves until ctx is canceled or

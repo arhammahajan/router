@@ -185,6 +185,10 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "routerd: server.bearer_session_compat requires unauthenticated client access\n")
 		return 2
 	}
+	if err := bifrostSettings(cfg).Validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "routerd: %v\n", sanitizeErr(cfg, err))
+		return 2
+	}
 	if *verbose {
 		fmt.Fprintf(os.Stderr, "routerd: debug config_loaded providers=%d configured_models=%d catalog=%t llama=%t cache=%t\n",
 			len(cfg.Providers), len(cfg.Models), cfg.Catalog != nil, cfg.Llama != nil, cfg.DiscoveryCache != nil)
