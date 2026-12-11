@@ -164,6 +164,18 @@ func New(cfg *config.Config) *Snapshot {
 			}
 		}
 	}
+	// Bifrost mode: ensure the generated trusted provider is present even for
+	// programmatic configs that set Bifrost without pre-injecting it into
+	// Providers. Validated file configs already inject it during buildConfig,
+	// so this is a no-op there. Presence before any discovery publication
+	// keeps dynamic bifrost/<provider>/<model> routing usable immediately.
+	if cfg.Bifrost != nil {
+		if _, ok := s.providers[config.BifrostProviderName]; !ok {
+			if p := cfg.BifrostProvider(); p != nil {
+				s.providers[p.Name] = copyProvider(p)
+			}
+		}
+	}
 	for _, m := range cfg.Models {
 		cp := copyModel(m)
 		pos := len(s.models)

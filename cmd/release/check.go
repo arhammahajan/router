@@ -28,6 +28,7 @@ var allowedArchiveFiles = map[string]bool{
 	"routerd":                  true,
 	"config.example.toml":      true,
 	"cliproxyapi.example.yaml": true,
+	"bifrost.example.json":     true,
 	"README.md":                true,
 	"THIRD_PARTY_NOTICES":      true,
 }

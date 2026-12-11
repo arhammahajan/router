@@ -51,6 +51,13 @@ func cacheSecrets(cfg *config.Config) []string {
 		}
 		addURLSecrets(&out, cfg.CLIProxyAPI.BaseURL)
 	}
+	if cfg.Bifrost != nil {
+		add(cfg.Bifrost.APIKey)
+		for _, v := range cfg.Bifrost.Headers {
+			add(v)
+		}
+		addURLSecrets(&out, cfg.Bifrost.BaseURL)
+	}
 	if cfg.Catalog != nil {
 		for _, v := range cfg.Catalog.Headers {
 			add(v)

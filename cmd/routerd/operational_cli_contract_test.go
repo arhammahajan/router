@@ -389,3 +389,45 @@ func TestOpsLlamaOneBoundedAttemptPerServer(t *testing.T) {
 		t.Fatalf("llama readiness must be health+models+props (3): %d", hits.Load())
 	}
 }
+
+func TestOpsValidateBifrostEmbeddedNonLoopbackRequiresKey(t *testing.T) {
+	opsEnv(t)
+	writeBifrostCfg := func(name, extra string) string {
+		path := filepath.Join(t.TempDir(), name)
+		body := fmt.Sprintf(`[server]
+auth_mode = "none"
+allow_dynamic_routes = false
+[retry]
+max_attempts = 1
+[providers.bifrost]
+%s`, extra)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	// Keyless non-loopback in embedded mode must exit 2 during --validate-config.
+	badCfg := writeBifrostCfg("bad.toml", "base_url = \"http://0.0.0.0:8080/v1\"\nconfig_path = \"/tmp/bifrost.json\"\n")
+	if code, out := opsCapture(t, []string{"--config", badCfg, "--validate-config"}); code != 2 {
+		t.Fatalf("keyless non-loopback embedded bifrost must exit 2, got %d stdout=%q", code, out)
+	}
+
+	// Keyless loopback in embedded mode must pass validation.
+	loopbackCfg := writeBifrostCfg("loopback.toml", "base_url = \"http://127.0.0.1:8080/v1\"\nconfig_path = \"/tmp/bifrost.json\"\n")
+	if code, out := opsCapture(t, []string{"--config", loopbackCfg, "--validate-config"}); code != 0 {
+		t.Fatalf("keyless loopback embedded bifrost must exit 0, got %d stdout=%q", code, out)
+	}
+
+	// Keyed non-loopback in embedded mode must pass validation.
+	keyedCfg := writeBifrostCfg("keyed.toml", "base_url = \"http://0.0.0.0:8080/v1\"\napi_key = \"secret-key\"\nconfig_path = \"/tmp/bifrost.json\"\n")
+	if code, out := opsCapture(t, []string{"--config", keyedCfg, "--validate-config"}); code != 0 {
+		t.Fatalf("keyed non-loopback embedded bifrost must exit 0, got %d stdout=%q", code, out)
+	}
+
+	// HTTPS base_url in embedded mode must exit 2 during --validate-config.
+	httpsCfg := writeBifrostCfg("https.toml", "base_url = \"https://127.0.0.1:8080/v1\"\napi_key = \"secret-key\"\nconfig_path = \"/tmp/bifrost.json\"\n")
+	if code, out := opsCapture(t, []string{"--config", httpsCfg, "--validate-config"}); code != 2 {
+		t.Fatalf("https embedded bifrost must exit 2, got %d stdout=%q", code, out)
+	}
+}

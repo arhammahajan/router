@@ -64,6 +64,11 @@ func ConfigSecrets(cfg *Config) []string {
 		collectURL(cfg.CLIProxyAPI.BaseURL)
 		collectMap(cfg.CLIProxyAPI.Headers, true)
 	}
+	if cfg.Bifrost != nil {
+		add(cfg.Bifrost.APIKey)
+		collectURL(cfg.Bifrost.BaseURL)
+		collectMap(cfg.Bifrost.Headers, true)
+	}
 	if cfg.Catalog != nil {
 		collectURL(cfg.Catalog.URL)
 		collectMap(cfg.Catalog.Headers, true)

@@ -39,6 +39,7 @@ func TestWriteDeterministicTarGzAndVerify(t *testing.T) {
 		"routerd":                  {Data: []byte("bin"), Mode: 0o755},
 		"config.example.toml":      {Data: []byte("cfg"), Mode: 0o600},
 		"cliproxyapi.example.yaml": {Data: []byte("yaml"), Mode: 0o600},
+		"bifrost.example.json":     {Data: []byte("{}\n"), Mode: 0o600},
 		"README.md":                {Data: []byte("readme"), Mode: 0o644},
 		"THIRD_PARTY_NOTICES":      {Data: []byte("notices"), Mode: 0o644},
 	}
