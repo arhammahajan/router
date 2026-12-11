@@ -196,7 +196,7 @@ All upstream integrations use the unified `[providers.<name>]` table schema:
 
 - `[providers.cliproxyapi]` — built-in CLIProxyAPI proxy provider (see [CLIProxyAPI upstream](#cliproxyapi-upstream-default)).
 - `[providers.bifrost]` — built-in Bifrost gateway provider (see [Bifrost upstream](#bifrost-upstream)).
-- `[providers.llama_cpp]` and `[providers.strata]` — built-in local discovery fleets (see [Local llama.cpp and Strata discovery](#local-llamacpp-and-strata-discovery)).
+- `[providers.llama_cpp]`, `[providers.strata]`, and `[providers.basalt]` — built-in local discovery fleets (see [Local llama.cpp, Strata, and Basalt discovery](#local-llamacpp-strata-and-basalt-discovery)).
 - `[providers.<name>]` — custom direct providers for non-proxy upstreams and local fixtures.
 
 Top-level `[cliproxyapi]`, `[bifrost]`, and `[llama_cpp]` tables are rejected at startup with
@@ -208,12 +208,12 @@ Every `[providers.<name>]` table (built-in or custom) accepts these common field
 
 | Key | Description |
 | --- | --- |
-| `base_url` | Upstream base URL. Required for custom providers; optional for `[providers.cliproxyapi]` (defaults to `http://127.0.0.1:8317/v1`), `[providers.bifrost]` (defaults to `http://127.0.0.1:8080/v1`), `[providers.llama_cpp]`, and `[providers.strata]` (cannot be combined with `servers` or `ports`). |
+| `base_url` | Upstream base URL. Required for custom providers; optional for `[providers.cliproxyapi]` (defaults to `http://127.0.0.1:8317/v1`), `[providers.bifrost]` (defaults to `http://127.0.0.1:8080/v1`), `[providers.llama_cpp]`, `[providers.strata]`, and `[providers.basalt]` (cannot be combined with `servers` or `ports`). |
 | `api_key`, `api_key_env`, `api_key_file` | Upstream credential supplied inline, from an environment variable, or from a file. At most one form may be set per provider. |
 | `auth_header` | Optional override for the upstream authentication header name (for example `bearer`, `x-api-key`, `api-key`, `x-goog-api-key`, or a custom header token). When omitted, the default auth header follows the effective egress dialect (`x-api-key` for `anthropic`, `x-goog-api-key` for `gemini`, and `Authorization: Bearer` for OpenAI dialects). |
 | `headers` | Trusted static headers sent to the upstream provider. |
 | `compatibility` | Translation compatibility mode, either `strict` (default) or `lossy`. Custom providers also accept the legacy `drop_params = true` alias for `lossy`. |
-| `timeout` | Upstream generation request timeout in seconds. Defaults to `600` (`600s`). For discovery-backed providers (`cliproxyapi`, `bifrost`, `llama_cpp`, `strata`), `timeout` bounds generation requests while `probe_timeout` separately bounds discovery probes. |
+| `timeout` | Upstream generation request timeout in seconds. Defaults to `600` (`600s`). For discovery-backed providers (`cliproxyapi`, `bifrost`, `llama_cpp`, `strata`, `basalt`), `timeout` bounds generation requests while `probe_timeout` separately bounds discovery probes. |
 
 ### Custom provider fields
 
@@ -360,45 +360,46 @@ When `metadata_source = "opencode-go-v1"` is configured, the router applies revi
 - `--validate-config` remains offline. `--check-readiness` makes one bounded attempt per configured discovery source.
 - On shutdown, the server closes admission, cancels and joins the catalog worker, drains active requests within the 10-second bound, and closes idle upstream pools.
 
-## Local llama.cpp and Strata discovery
+## Local llama.cpp, Strata, and Basalt discovery
 
-Configure local llama.cpp discovery in `[providers.llama_cpp]` and Strata
-discovery in `[providers.strata]`. Both tables share the same schema and can
-coexist in one config. Local-only configurations need no custom
-`[providers.<name>]` entries.
+Configure local llama.cpp discovery in `[providers.llama_cpp]`, Strata
+discovery in `[providers.strata]`, and Basalt discovery in `[providers.basalt]`.
+All three tables share the same schema and can coexist in one config. Local-only
+configurations need no custom `[providers.<name>]` entries.
 
-`[providers.llama_cpp]` defaults `prefix` to `"llama/"` and falls back to the
-`LLAMA_SERVER_URL` environment variable (and then `http://127.0.0.1:9931`) when
-`base_url`, `servers`, and `ports` are all omitted. `[providers.strata]`
-defaults `prefix` to `"strata/"` and falls back directly to
-`http://127.0.0.1:9931` when no server address is given.
+`[providers.llama_cpp]` falls back to the `LLAMA_SERVER_URL` environment
+variable (and then `http://127.0.0.1:9931`) when `base_url`, `servers`, and
+`ports` are all omitted. `[providers.strata]` falls back directly to
+`http://127.0.0.1:9931`, and `[providers.basalt]` falls back to
+`BASALT_SERVER_URL` (and then `http://127.0.0.1:8080`) when no server address is
+given.
 
 | Key | Description |
 | --- | --- |
 | `base_url` | Single local server URL. Cannot be combined with `servers` or `ports`. |
 | `servers`, `ports` | Configured local servers and ports to probe. Each server entry accepts `url`, `name`, `headers`, `auth_header`, `timeout`, `api_key`, `api_key_env`, and `api_key_file`. |
 | `headers`, `auth_header`, `api_key`, `api_key_env`, `api_key_file` | Trusted fleet-wide headers, auth header override, and credentials applied to all probes and generation requests unless overridden per server. |
-| `prefix` | Optional prefix added to discovered model names. Defaults to `"llama/"` for `llama_cpp` and `"strata/"` for `strata`. |
-| `aliases` | Optional boolean exposing unprefixed aliases for discovered models. Defaults to `false`. |
+| `prefix` | Optional prefix added to discovered model names. Defaults to `""` (empty) for `llama_cpp`, `strata`, and `basalt`. |
+| `aliases` | Optional boolean exposing unprefixed aliases for discovered models. Defaults to `true`. |
 | `compatibility` | Translation compatibility mode, either `strict` (default) or `lossy`. |
 | `timeout` | Generation request timeout in seconds for generated providers (also overridable per server). Defaults to `600` (`600s`). Separate from `probe_timeout`. |
 | `probe_timeout` | Discovery probe timeout in seconds (whole-probe bound per server). Defaults to `2.0` (`2.0s`). |
 | `refresh_seconds` | Periodic refresh interval in seconds. Defaults to `30.0`. Setting `0` runs only the initial startup probe. |
 | `context_fallback` | Context window published when discovery has no value. If omitted, an unobserved context window stays unknown. |
-| `[providers.llama_cpp.limit_overrides.<upstream-model-id>]`, `[providers.strata.limit_overrides.<upstream-model-id>]` | Overrides reported limits for an exact upstream model ID before the router applies a prefix or alias. |
+| `[providers.llama_cpp.limit_overrides.<upstream-model-id>]`, `[providers.strata.limit_overrides.<upstream-model-id>]`, `[providers.basalt.limit_overrides.<upstream-model-id>]` | Overrides reported limits for an exact upstream model ID before the router applies a prefix or alias. |
 
 ### Probes and generated providers
 
 - The router probes each server at `/health`, `/v1/models`, and optional `/props?autoload=false`.
 - Every valid model ID is eligible regardless of load status.
 - Canonical rows precede aliases within each server. Aliases resolve without adding listing rows.
-- Route precedence puts explicit `[[models]]` reservations first, llama.cpp/Strata routes second, and catalog routes third.
-- Generated providers use trusted configuration, support OpenAI Chat (default) and Anthropic Messages natively, and default to a 600-second generation `timeout`. The discovery `probe_timeout` (default `2.0s`) is separate from the generation `timeout`.
+- Route precedence puts explicit `[[models]]` reservations first, llama.cpp/Strata/Basalt routes second, and catalog routes third.
+- Generated providers use trusted configuration, support OpenAI Chat (default) and Anthropic Messages natively (plus OpenAI Responses on Basalt), and default to a 600-second generation `timeout`. The discovery `probe_timeout` (default `2.0s`) is separate from the generation `timeout`.
 - Trusted server headers override fleet-wide headers case-insensitively and apply to generation requests as well as probes.
 - A first failed probe does not activate dynamic routing. A successful probe returning an empty model list does activate it.
 - Later probe failures retain existing routes while excluding the unreachable provider from readiness.
 
-### Metadata observations and Strata detection
+### Metadata observations and engine detection
 
 - Listings preserve row display metadata while replacing `metadata.router` with trusted reported or inferred observations and operator overrides.
 - Valid architecture lists, partial input modality flags, template tool and effort reports, sampling defaults, and reported limits retain their provenance.
@@ -407,7 +408,7 @@ defaults `prefix` to `"strata/"` and falls back directly to
 - Output defaults retain zero or the `unlimited` and `until_context` markers. Positive `fit-ctx` arguments retain constraint evidence.
 - Failed refreshes retain the last observations and their original timestamp. Restored route-only cache entries remain unobserved until a successful probe completes.
 - Listings record whether each limit value came from observation, `context_fallback`, or `limit_overrides`. Both `context_fallback` and `limit_overrides` affect published capability facts.
-- Server engine identity is distinct from per-model observations. A live probe identifies Strata from the first build-info token and otherwise defaults to `llama.cpp`. Router and swap modes can use that engine identity while continuing to ignore global model-property evidence.
+- Server engine identity is distinct from per-model observations. A live probe identifies Strata (`strata`/`polystrata`) or Basalt (`basalt`) from the first build-info token and otherwise defaults to `llama.cpp`. Router and swap modes can use that engine identity while continuing to ignore global model-property evidence.
 
 ### Reasoning effort mapper
 
@@ -415,8 +416,8 @@ defaults `prefix` to `"strata/"` and falls back directly to
 - Recognized levels supply a default thinking budget. Setting `reasoning_effort` to `none` defaults `enable_thinking = false` inside `chat_template_kwargs`.
 - Explicit native values win, including `null` budgets. The router treats a `null` `chat_template_kwargs` value as absent and leaves other non-object `chat_template_kwargs` values untouched.
 - The router consumes unknown, `max`, `null`, and non-string effort values without adding validation or loss headers.
-- Strata and ordinary native providers retain raw passthrough.
-- Responses named effort routed to known local runtimes uses the same literal mapper and existing capability policy before I/O. `llama.cpp` emits budgets or disables thinking, while Strata emits the literal effort.
+- Strata, Basalt, and ordinary native providers retain raw passthrough.
+- Responses named effort routed to known local runtimes uses the same literal mapper and existing capability policy before I/O. `llama.cpp` emits budgets or disables thinking, while Strata and Basalt emit the literal effort.
 - Published mapper facts record the configured or inferred enum values or native shape with distinct provenance. They do not claim that the model supports reasoning, and they do not invent budget support or defaults.
 - Cache-only runtimes stay unknown until a live probe succeeds. Native requests pass through, translated effort stays refused, and mapper facts remain absent.
 

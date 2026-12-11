@@ -97,7 +97,7 @@ func TestDefaultAuthHeaders(t *testing.T) {
 }
 
 func TestForKindAndForConfigName(t *testing.T) {
-	wantBuiltins := []string{provider.KindCLIProxyAPI, provider.KindBifrost, provider.KindLlamaCpp, provider.KindStrata}
+	wantBuiltins := []string{provider.KindCLIProxyAPI, provider.KindBifrost, provider.KindLlamaCpp, provider.KindStrata, provider.KindBasalt}
 	if got := provider.BuiltinProviders(); !reflect.DeepEqual(got, wantBuiltins) {
 		t.Fatalf("BuiltinProviders() = %v, want %v", got, wantBuiltins)
 	}
@@ -116,6 +116,12 @@ func TestForKindAndForConfigName(t *testing.T) {
 	if got := provider.ForConfigName("strata").Kind(); got != provider.KindStrata {
 		t.Fatalf("ForConfigName(strata) = %q", got)
 	}
+	if got := provider.ForConfigName("basalt").Kind(); got != provider.KindBasalt {
+		t.Fatalf("ForConfigName(basalt) = %q", got)
+	}
+	if got := provider.ForKind(provider.KindBasalt).Kind(); got != provider.KindBasalt {
+		t.Fatalf("ForKind(basalt) = %q", got)
+	}
 	if got := provider.ForConfigName("openai").Kind(); got != provider.KindGeneric {
 		t.Fatalf("ForConfigName(openai) = %q", got)
 	}
@@ -127,6 +133,9 @@ func TestForKindAndForConfigName(t *testing.T) {
 	}
 	if provider.ForKind(provider.KindLlamaCpp).RefusesUnobservedReasoning() {
 		t.Fatal("llama_cpp must not refuse unobserved reasoning")
+	}
+	if provider.ForKind(provider.KindBasalt).RefusesUnobservedReasoning() {
+		t.Fatal("basalt must not refuse unobserved reasoning")
 	}
 	if provider.ForKind(provider.KindBifrost).RefusesUnobservedReasoning() {
 		t.Fatal("bifrost must not refuse unobserved reasoning")
@@ -200,6 +209,38 @@ func TestLlamaCppAndStrataPluginParseAndHooks(t *testing.T) {
 		t.Fatalf("strata server wrong: %+v", ss)
 	}
 
+	// basalt defaults: prefix="", aliases=true, basalt- generated name, DefaultBasaltURL and BASALT_SERVER_URL fallback.
+	bCommon, err := provider.ParseCommonConfig("basalt", map[string]any{}, noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bRes, err := provider.ForConfigName("basalt").ParseConfig(bCommon, map[string]any{}, "", noEnv)
+	if err != nil {
+		t.Fatalf("basalt ParseConfig: %v", err)
+	}
+	if len(bRes.LocalServers) != 1 {
+		t.Fatalf("basalt servers = %+v", bRes.LocalServers)
+	}
+	bs := bRes.LocalServers[0]
+	if bs.Kind != provider.KindBasalt || bs.URL != provider.DefaultBasaltURL || bs.BaseURL != provider.DefaultBasaltURL+"/v1" || bs.Prefix != "" || !bs.ExposeAliases || !strings.HasPrefix(bs.Name, "basalt-") {
+		t.Fatalf("basalt server wrong: %+v", bs)
+	}
+
+	withBasaltEnv := func(k string) (string, bool) {
+		if k == "BASALT_SERVER_URL" {
+			return "http://127.0.0.1:8181/v1", true
+		}
+		return "", false
+	}
+	bEnvCommon, err := provider.ParseCommonConfig("basalt", map[string]any{}, withBasaltEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bEnvRes, err := provider.ForConfigName("basalt").ParseConfig(bEnvCommon, map[string]any{}, "", withBasaltEnv)
+	if err != nil || len(bEnvRes.LocalServers) != 1 || bEnvRes.LocalServers[0].URL != "http://127.0.0.1:8181" {
+		t.Fatalf("basalt BASALT_SERVER_URL fallback wrong: res=%+v err=%v", bEnvRes, err)
+	}
+
 	// PrepareNativeBody: llama_cpp transforms openai-chat only, NOT anthropic; strata is no-op.
 	chatBody := []byte(`{"model":"m","reasoning_effort":"low","messages":[{"role":"user","content":"hi"}]}`)
 	outChat, changed := provider.ForKind(provider.KindLlamaCpp).PrepareNativeBody(provider.DialectOpenAIChat, chatBody)
@@ -214,6 +255,10 @@ func TestLlamaCppAndStrataPluginParseAndHooks(t *testing.T) {
 	if changedStrata {
 		t.Fatal("strata PrepareNativeBody must be no-op")
 	}
+	outBasalt, changedBasalt := provider.ForKind(provider.KindBasalt).PrepareNativeBody(provider.DialectOpenAIChat, chatBody)
+	if changedBasalt || string(outBasalt) != string(chatBody) {
+		t.Fatalf("basalt PrepareNativeBody must be no-op: changed=%v", changedBasalt)
+	}
 
 	// EffortScope & ApplyCapabilities.
 	if sc := provider.ForKind(provider.KindLlamaCpp).EffortScope(provider.DialectOpenAIChat); sc != protocol.LocalRoute(capability.RuntimeLlamaCpp) {
@@ -221,6 +266,12 @@ func TestLlamaCppAndStrataPluginParseAndHooks(t *testing.T) {
 	}
 	if sc := provider.ForKind(provider.KindStrata).EffortScope(provider.DialectOpenAIChat); sc != protocol.LocalRoute(capability.RuntimeStrata) {
 		t.Fatalf("strata EffortScope = %+v", sc)
+	}
+	if sc := provider.ForKind(provider.KindBasalt).EffortScope(provider.DialectOpenAIChat); sc != protocol.LocalRoute(capability.RuntimeBasalt) {
+		t.Fatalf("basalt EffortScope = %+v", sc)
+	}
+	if sc := provider.ForKind(provider.KindBasalt).EffortScope(provider.DialectOpenAIResponses); sc != protocol.LocalResponsesRoute(capability.RuntimeBasalt) {
+		t.Fatalf("basalt EffortScope(responses) = %+v", sc)
 	}
 	if sc := provider.ForKind(provider.KindUnobserved).EffortScope(provider.DialectOpenAIChat); sc != protocol.LocalRoute(capability.RuntimeUnobserved) {
 		t.Fatalf("unobserved EffortScope = %+v", sc)
@@ -238,6 +289,14 @@ func TestLlamaCppAndStrataPluginParseAndHooks(t *testing.T) {
 	provider.ForKind(provider.KindStrata).ApplyCapabilities(&cStrata, 1000)
 	if v, ok := cStrata.Get("reasoning.toggle.supported"); !ok || v.IsNull() {
 		t.Fatalf("strata ApplyCapabilities did not set reasoning.toggle.supported")
+	}
+	cBasalt := capability.Empty(provider.DialectOpenAIChat)
+	provider.ForKind(provider.KindBasalt).ApplyCapabilities(&cBasalt, 1000)
+	if v, ok := cBasalt.Get("reasoning.toggle.supported"); !ok || v.IsNull() {
+		t.Fatalf("basalt ApplyCapabilities did not set reasoning.toggle.supported")
+	}
+	if v, ok := cBasalt.Get("reasoning.effort.values"); !ok || v.IsNull() {
+		t.Fatalf("basalt ApplyCapabilities did not set reasoning.effort.values")
 	}
 	cUnobs := capability.Empty(provider.DialectOpenAIChat)
 	provider.ForKind(provider.KindUnobserved).ApplyCapabilities(&cUnobs, 1000)

@@ -41,16 +41,21 @@ context_fallback = 32768
 [providers.strata]
 servers = [{ url = "http://127.0.0.1:9932", name = "strata-1" }]
 prefix = "strata/"
+
+[providers.basalt]
+servers = [{ url = "http://127.0.0.1:8080", name = "basalt-1" }]
+prefix = "basalt/"
 `)
 	reg := NewRegistry(cfg)
 
 	// RestoreCached: llama_cpp stays KindUnobserved (openai-chat only), while
-	// explicitly configured [providers.strata] binds KindStrata (openai-chat +
-	// anthropic) and RuntimeStrata immediately before any live probe.
+	// explicitly configured [providers.strata] and [providers.basalt] bind
+	// their respective kinds and runtimes immediately before any live probe.
 	err := reg.RestoreCached(DiscoveryInventory{
 		Llama: map[string]LlamaInventory{
 			"llama-1":  {SucceededAt: 100, Entries: []LlamaEntry{{Name: "llama/m1", Upstream: "m1"}}},
 			"strata-1": {SucceededAt: 100, Entries: []LlamaEntry{{Name: "strata/s1", Upstream: "s1"}}},
+			"basalt-1": {SucceededAt: 100, Entries: []LlamaEntry{{Name: "basalt/b1", Upstream: "b1"}}},
 		},
 	})
 	if err != nil {
@@ -86,6 +91,20 @@ prefix = "strata/"
 		t.Fatalf("restored strata runtime = %v, want strata", got)
 	}
 
+	_, bp, bf := snap.Resolve("basalt/b1")
+	if bf != Found {
+		t.Fatalf("resolve basalt/b1: %v", bf)
+	}
+	if bp.Kind != provider.KindBasalt {
+		t.Fatalf("restored basalt kind = %q, want %q", bp.Kind, provider.KindBasalt)
+	}
+	if want := []string{config.DialectOpenAIChat, config.DialectOpenAIResponses, config.DialectAnthropic}; !reflect.DeepEqual(bp.SupportedDialects, want) {
+		t.Fatalf("restored basalt supported_dialects = %v, want %v", bp.SupportedDialects, want)
+	}
+	if got := snap.LlamaRuntime("basalt-1"); got != capability.RuntimeBasalt {
+		t.Fatalf("restored basalt runtime = %v, want basalt", got)
+	}
+
 	// Per-server limit policy isolation: llama-1 has context_fallback=32768;
 	// strata-1 has no limit policy and must not inherit llama-1's fallback.
 	if got := limVal(t, snap.CanonicalBase("llama/m1", "openai-chat"), "context_window"); got["value"] != float64(32768) || got["kind"] != "fallback" {
@@ -102,6 +121,7 @@ prefix = "strata/"
 		Layer: LlamaLayer{Servers: map[string]LlamaServerSnapshot{
 			"llama-1":  {State: LlamaReachable, Runtime: capability.RuntimeLlamaCpp, Entries: []LlamaEntry{{Name: "llama/m1", Upstream: "m1", Obs: obs}}},
 			"strata-1": {State: LlamaReachable, Runtime: capability.RuntimeStrata, Entries: []LlamaEntry{{Name: "strata/s1", Upstream: "s1", Obs: obs}}},
+			"basalt-1": {State: LlamaReachable, Runtime: capability.RuntimeBasalt, Entries: []LlamaEntry{{Name: "basalt/b1", Upstream: "b1", Obs: obs}}},
 		}},
 	}); err != nil {
 		t.Fatalf("CommitLlama: %v", err)
@@ -127,6 +147,7 @@ prefix = "strata/"
 		Layer: LlamaLayer{Servers: map[string]LlamaServerSnapshot{
 			"llama-1":  {State: LlamaReachable, Runtime: capability.RuntimeStrata, Entries: []LlamaEntry{{Name: "llama/m1", Upstream: "m1", Obs: obs}}},
 			"strata-1": {State: LlamaReachable, Runtime: capability.RuntimeStrata, Entries: []LlamaEntry{{Name: "strata/s1", Upstream: "s1", Obs: obs}}},
+			"basalt-1": {State: LlamaReachable, Runtime: capability.RuntimeBasalt, Entries: []LlamaEntry{{Name: "basalt/b1", Upstream: "b1", Obs: obs}}},
 		}},
 	}); err != nil {
 		t.Fatalf("CommitLlama strata promotion: %v", err)
@@ -135,5 +156,22 @@ prefix = "strata/"
 	_, lp, _ = snap.Resolve("llama/m1")
 	if lp.Kind != provider.KindStrata {
 		t.Fatalf("promoted llama_cpp kind = %q, want %q", lp.Kind, provider.KindStrata)
+	}
+
+	// Live /props probe on llama_cpp discovering Basalt promotes Kind to KindBasalt.
+	if err := reg.CommitLlama(LlamaAttempt{
+		AtWall: 220,
+		Layer: LlamaLayer{Servers: map[string]LlamaServerSnapshot{
+			"llama-1":  {State: LlamaReachable, Runtime: capability.RuntimeBasalt, Entries: []LlamaEntry{{Name: "llama/m1", Upstream: "m1", Obs: obs}}},
+			"strata-1": {State: LlamaReachable, Runtime: capability.RuntimeStrata, Entries: []LlamaEntry{{Name: "strata/s1", Upstream: "s1", Obs: obs}}},
+			"basalt-1": {State: LlamaReachable, Runtime: capability.RuntimeBasalt, Entries: []LlamaEntry{{Name: "basalt/b1", Upstream: "b1", Obs: obs}}},
+		}},
+	}); err != nil {
+		t.Fatalf("CommitLlama basalt promotion: %v", err)
+	}
+	snap = reg.Current()
+	_, lp, _ = snap.Resolve("llama/m1")
+	if lp.Kind != provider.KindBasalt {
+		t.Fatalf("promoted llama_cpp to basalt kind = %q, want %q", lp.Kind, provider.KindBasalt)
 	}
 }

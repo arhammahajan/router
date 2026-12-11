@@ -34,11 +34,13 @@ const (
 	RuntimeLlamaCpp
 	// RuntimeStrata is a live-probed Strata/polyStrata server.
 	RuntimeStrata
+	// RuntimeBasalt is a live-probed Basalt server.
+	RuntimeBasalt
 )
 
 // Valid reports whether the runtime is a closed kind member.
 func (r LocalRuntime) Valid() bool {
-	return r == RuntimeUnobserved || r == RuntimeLlamaCpp || r == RuntimeStrata
+	return r == RuntimeUnobserved || r == RuntimeLlamaCpp || r == RuntimeStrata || r == RuntimeBasalt
 }
 
 // LocalEngine derives the server runtime from raw server props on a live
@@ -60,6 +62,9 @@ func LocalEngine(props map[string]any) LocalRuntime {
 	}
 	if first == "strata" || first == "polystrata" {
 		return RuntimeStrata
+	}
+	if first == "basalt" {
+		return RuntimeBasalt
 	}
 	return RuntimeLlamaCpp
 }
@@ -92,6 +97,12 @@ func LlamaEffortValues() []string {
 // (reviewed against 0.1.45). Other accepted spellings are aliases.
 func StrataEffortValues() []string {
 	return []string{"none", "low", "medium", "high"}
+}
+
+// BasaltEffortValues is the inferred effort enum for Basalt routes: the
+// canonical native levels in Basalt's serve/frontend.py EFFORT table.
+func BasaltEffortValues() []string {
+	return []string{"none", "minimal", "low", "medium", "high", "max"}
 }
 
 // LlamaMapKind is the pure literal mapper result: Absent (no control or
@@ -134,6 +145,8 @@ const (
 	llamaThinkingVerif  = "router request mapping, not an upstream report"
 	strataCompatSource  = "strata.compat"
 	strataCompatVerif   = "PolyStrata 0.1.45 serve/frontend.py effort_kwargs; identified by /props.build_info"
+	basaltCompatSource  = "basalt.compat"
+	basaltCompatVerif   = "Basalt serve/frontend.py effort_kwargs; identified by /props.build_info"
 )
 
 // ApplyLlamaMapper layers the runtime mapper facts onto a private base
@@ -164,24 +177,30 @@ func ApplyLlamaMapper(c *Contract, rt LocalRuntime, wall float64) {
 		}
 		noteMapperSource(c, llamaThinkingSource, llamaThinkingVerif, wall)
 	case RuntimeStrata:
-		putMapper(c, "reasoning.effort.supported", BoolValue(true), strataCompatSource, "supported", KindInferred)
-		if v, ok := StringListValue(StrataEffortValues()); ok {
-			putMapper(c, "reasoning.effort.values", v, strataCompatSource, "values", KindInferred)
-		}
-		if np, ok := NewNativeParam("openai-chat", "reasoning_effort", nil); ok {
-			putMapper(c, "reasoning.effort.native_parameter", NativeValue(np), strataCompatSource, "native_parameter", KindInferred)
-		}
-		putMapper(c, "reasoning.toggle.supported", BoolValue(true), strataCompatSource, "none", KindInferred)
-		off := StringScalar("none")
-		if np, ok := NewNativeParam("openai-chat", "reasoning_effort",
-			map[string]NativeScalar{"off": off}); ok {
-			putMapper(c, "reasoning.toggle.native_parameter", NativeValue(np), strataCompatSource, "none", KindInferred)
-		}
-		noteMapperSource(c, strataCompatSource, strataCompatVerif, wall)
+		applyCompatMapper(c, StrataEffortValues(), strataCompatSource, strataCompatVerif, wall)
+	case RuntimeBasalt:
+		applyCompatMapper(c, BasaltEffortValues(), basaltCompatSource, basaltCompatVerif, wall)
 	default:
 		// Unobserved and unknown: no mapper facts. Static shadows, losing
 		// rows and restored servers keep their observed/empty base.
 	}
+}
+
+func applyCompatMapper(c *Contract, values []string, source, verif string, wall float64) {
+	putMapper(c, "reasoning.effort.supported", BoolValue(true), source, "supported", KindInferred)
+	if v, ok := StringListValue(values); ok {
+		putMapper(c, "reasoning.effort.values", v, source, "values", KindInferred)
+	}
+	if np, ok := NewNativeParam("openai-chat", "reasoning_effort", nil); ok {
+		putMapper(c, "reasoning.effort.native_parameter", NativeValue(np), source, "native_parameter", KindInferred)
+	}
+	putMapper(c, "reasoning.toggle.supported", BoolValue(true), source, "none", KindInferred)
+	off := StringScalar("none")
+	if np, ok := NewNativeParam("openai-chat", "reasoning_effort",
+		map[string]NativeScalar{"off": off}); ok {
+		putMapper(c, "reasoning.toggle.native_parameter", NativeValue(np), source, "none", KindInferred)
+	}
+	noteMapperSource(c, source, verif, wall)
 }
 
 // putMapper stores one mapper leaf with conflict evidence preserved: an

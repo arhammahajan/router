@@ -71,13 +71,14 @@ func (*LlamaCppPlugin) ApplyCapabilities(c *capability.Contract, wall float64) {
 	capability.ApplyLlamaMapper(c, capability.RuntimeLlamaCpp, wall)
 }
 
-// --- shared local fleet config parser (used by llama_cpp and strata) ---
+// --- shared local fleet config parser (used by llama_cpp, strata, and basalt) ---
 
 type localFleetOpts struct {
 	kind          string
 	namePrefix    string
 	defaultPrefix string
 	envFallback   string
+	defaultURL    string
 }
 
 func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]any, env func(string) (string, bool)) (*ParseResult, error) {
@@ -324,8 +325,12 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			}
 		}
 		if len(entries) == 0 {
+			defURL := opts.defaultURL
+			if defURL == "" {
+				defURL = DefaultLlamaURL
+			}
 			entries = append(entries, entry{
-				probeURL:   DefaultLlamaURL,
+				probeURL:   defURL,
 				key:        common.APIKey,
 				authHeader: common.AuthHeader,
 				timeout:    genTimeout,
@@ -347,6 +352,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 	taken := map[string]bool{
 		KindLlamaCpp: true,
 		KindStrata:   true,
+		KindBasalt:   true,
 	}
 	explicitIdx := map[string]int{}
 	seenURL := map[string]bool{}
@@ -359,7 +365,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			if strings.Contains(name, "/") {
 				return nil, fmt.Errorf("%s.name: explicit server names must not contain '/'", entryWhere)
 			}
-			if name == KindLlamaCpp || name == KindStrata {
+			if name == KindLlamaCpp || name == KindStrata || name == KindBasalt {
 				return nil, fmt.Errorf("%s.name: provider name %q is reserved; choose a unique server name or omit it", entryWhere, name)
 			}
 			if prev, dup := explicitIdx[name]; dup {

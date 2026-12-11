@@ -20,6 +20,7 @@ func TestCoexistingLlamaCppAndStrataDiscoveryAndCacheRoundTrip(t *testing.T) {
 	var mu sync.Mutex
 	var strataAuthHeader string
 	var llamaAuthHeader string
+	var basaltAuthHeader string
 
 	llamaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -57,6 +58,23 @@ func TestCoexistingLlamaCppAndStrataDiscoveryAndCacheRoundTrip(t *testing.T) {
 	}))
 	defer strataSrv.Close()
 
+	basaltSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		basaltAuthHeader = r.Header.Get("Authorization")
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/health":
+			_, _ = w.Write([]byte(`{"status":"ok","service":"basalt"}`))
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"Qwen4-35B-A3B","owned_by":"basalt","meta":{"n_ctx":131072},"architecture":{"input_modalities":["text"],"output_modalities":["text"]}}]}`))
+		case "/props":
+			_, _ = w.Write([]byte(`{"default_generation_settings":{"n_ctx":131072},"chat_template_caps":{"supports_reasoning_effort":true,"supports_tool_calls":true},"build_info":"basalt 0.7.2"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer basaltSrv.Close()
+
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -85,6 +103,13 @@ auth_header = "x-api-key"
 context_fallback = 16384
 servers = [{ url = "` + strataSrv.URL + `", name = "strata-node" }]
 
+[providers.basalt]
+prefix = "basalt/"
+aliases = true
+probe_timeout = 2.0
+api_key = "basalt-probe-secret"
+servers = [{ url = "` + basaltSrv.URL + `", name = "basalt-node" }]
+
 [discovery_cache]
 path = "` + cachePath + `"
 `
@@ -108,13 +133,16 @@ path = "` + cachePath + `"
 	}
 
 	mu.Lock()
-	gotLlamaAuth, gotStrataAuth := llamaAuthHeader, strataAuthHeader
+	gotLlamaAuth, gotStrataAuth, gotBasaltAuth := llamaAuthHeader, strataAuthHeader, basaltAuthHeader
 	mu.Unlock()
 	if gotLlamaAuth != "Bearer llama-probe-secret" {
 		t.Fatalf("llama probe Authorization = %q, want Bearer llama-probe-secret", gotLlamaAuth)
 	}
 	if gotStrataAuth != "strata-probe-secret" {
 		t.Fatalf("strata probe x-api-key = %q, want strata-probe-secret", gotStrataAuth)
+	}
+	if gotBasaltAuth != "Bearer basalt-probe-secret" {
+		t.Fatalf("basalt probe Authorization = %q, want Bearer basalt-probe-secret", gotBasaltAuth)
 	}
 
 	snap := reg.Current()
@@ -134,6 +162,13 @@ path = "` + cachePath + `"
 	}
 	if got := snap.LlamaRuntime("strata-node"); got != capability.RuntimeStrata {
 		t.Fatalf("strata runtime = %v, want strata", got)
+	}
+	// basalt route resolves with KindBasalt and RuntimeBasalt.
+	if m, p, f := snap.Resolve("basalt/Qwen4-35B-A3B"); f != router.Found || m.Upstream != "Qwen4-35B-A3B" || p.Kind != provider.KindBasalt {
+		t.Fatalf("basalt canonical resolve: m=%+v p=%+v f=%v", m, p, f)
+	}
+	if got := snap.LlamaRuntime("basalt-node"); got != capability.RuntimeBasalt {
+		t.Fatalf("basalt runtime = %v, want basalt", got)
 	}
 
 	// Save discovery cache and restore into a fresh registry.
@@ -165,6 +200,13 @@ path = "` + cachePath + `"
 	}
 	if got := snap2.LlamaRuntime("strata-node"); got != capability.RuntimeStrata {
 		t.Fatalf("restored strata runtime = %v, want strata", got)
+	}
+	// Restored basalt server binds KindBasalt + RuntimeBasalt immediately.
+	if _, p, f := snap2.Resolve("basalt/Qwen4-35B-A3B"); f != router.Found || p.Kind != provider.KindBasalt {
+		t.Fatalf("restored basalt resolve: p=%+v f=%v", p, f)
+	}
+	if got := snap2.LlamaRuntime("basalt-node"); got != capability.RuntimeBasalt {
+		t.Fatalf("restored basalt runtime = %v, want basalt", got)
 	}
 
 	// Identity rotates when per-server settings change.

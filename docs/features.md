@@ -63,6 +63,6 @@ per-harness model lists.
 
 - Expose model-specific thinking/reasoning toggles, supported effort levels, and
   context window limits derived from router capability metadata.
-- Track live `llama.cpp` and Strata servers in real time so loaded local models
+- Track live `llama.cpp`, Strata, and Basalt servers in real time so loaded local models
   appear with their actual model display name and dynamically updated context
   size as slots or models change.

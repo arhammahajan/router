@@ -1,7 +1,7 @@
 // Auto-discovers models from a local litellm-router and registers them
 // as the "router" provider. Replaces a hand-written models.json entry.
 //
-// Includes local llama.cpp and Strata engines discovered by the router.
+// Includes local llama.cpp, Strata, and Basalt engines discovered by the router.
 //
 //   ROUTER_URL      router origin (default http://127.0.0.1:4000)
 //   ROUTER_API_KEY  sent as the API key when the router requires one
@@ -57,12 +57,19 @@ async function discover(signal?: AbortSignal): Promise<any[]> {
     });
     const dialect: string = md.dialect ?? configuredDialect ?? "openai-chat";
     const isLlama = !!md.llama_cpp || !!caps.sources?.["llama.models"] || !!caps.sources?.["llama.props"];
-    const isStrata = md.engine === "strata";
-    const name = m.display_name ?? md.display_name ?? (isLlama && !isStrata ? `${m.id} (llama.cpp)` : m.id);
+    const serverBuild = String(caps.sources?.["llama.props"]?.server_build ?? "").trim().toLowerCase();
+    const isBasalt = md.engine === "basalt" || !!caps.sources?.["basalt.compat"] || /^basalt(\s|$)/.test(serverBuild);
+    const isStrata = md.engine === "strata" || !!caps.sources?.["strata.compat"] || /^(poly)?strata(\s|$)/.test(serverBuild);
+    const baseName = m.display_name ?? md.display_name ?? (isLlama && !isStrata && !isBasalt ? `${m.id} (llama.cpp)` : m.id);
+    const name = isBasalt && !/\(basalt\)$/i.test(baseName)
+      ? `${baseName} (Basalt)`
+      : isStrata && !/\(strata\)$/i.test(baseName)
+        ? `${baseName} (Strata)`
+        : baseName;
 
     const model: any = {
       id: m.id,
-      name: isStrata && !/\(strata\)$/i.test(name) ? `${name} (Strata)` : name,
+      name,
       // Local engines advertise effort controls independently of whether the
       // model reports that it produces reasoning.
       reasoning:

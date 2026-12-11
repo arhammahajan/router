@@ -141,8 +141,11 @@ func (r *Registry) restoreLocked(inv DiscoveryInventory, load string, expired *i
 				cp = append(cp, ec)
 			}
 			rt := capability.RuntimeUnobserved
-			if r.trustedLlama[name].Kind == provider.KindStrata {
+			switch r.trustedLlama[name].Kind {
+			case provider.KindStrata:
 				rt = capability.RuntimeStrata
+			case provider.KindBasalt:
+				rt = capability.RuntimeBasalt
 			}
 			staged.Servers[name] = LlamaServerSnapshot{State: LlamaUnreachableStale,
 				Runtime: rt, Entries: cp}

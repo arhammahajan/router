@@ -503,8 +503,11 @@ func (w *LlamaWorker) probeServer(parent context.Context, srv llamaServer) ([]ro
 	}
 	mode := llamaMode(props, rows)
 	runtime := capability.LocalEngine(props)
-	if srv.kind == provider.KindStrata {
+	switch srv.kind {
+	case provider.KindStrata:
 		runtime = capability.RuntimeStrata
+	case provider.KindBasalt:
+		runtime = capability.RuntimeBasalt
 	}
 	entries := w.mapRows(srv, rows, props, mode)
 	if ctx.Err() != nil {
@@ -778,10 +781,14 @@ func (w *LlamaWorker) seedRetained(inv router.DiscoveryInventory) {
 		w.active[name] = true
 		w.retained[name] = cp
 		// Restored entries carry no engine unless explicitly configured as
-		// [providers.strata]; llama_cpp stays Unobserved until a live probe.
-		if kindByName[name] == provider.KindStrata {
+		// [providers.strata] or [providers.basalt]; llama_cpp stays Unobserved
+		// until a live probe.
+		switch kindByName[name] {
+		case provider.KindStrata:
 			w.retainedRuntime[name] = capability.RuntimeStrata
-		} else {
+		case provider.KindBasalt:
+			w.retainedRuntime[name] = capability.RuntimeBasalt
+		default:
 			w.retainedRuntime[name] = capability.RuntimeUnobserved
 		}
 	}

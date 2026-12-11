@@ -1,6 +1,6 @@
 // General, thin built-in provider inspection for the router CLI.
 //
-// Lists the built-in router providers (cliproxyapi, bifrost, llama_cpp, strata)
+// Lists the built-in router providers (cliproxyapi, bifrost, llama_cpp, strata, basalt)
 // and reports per-provider status, HTTP server host/port, and shared config
 // fields. Credentials and raw header values are never exposed.
 package routerctl
@@ -62,13 +62,15 @@ func NormalizeProviderName(name string) string {
 		return provider.KindLlamaCpp
 	case "strata":
 		return provider.KindStrata
+	case "basalt":
+		return provider.KindBasalt
 	default:
 		return strings.TrimSpace(name)
 	}
 }
 
 // FetchProviders returns the built-in router providers (cliproxyapi, bifrost,
-// llama_cpp, strata) with their enabled state, HTTP server endpoint/port,
+// llama_cpp, strata, basalt) with their enabled state, HTTP server endpoint/port,
 // shared fields, and live per-provider status.
 func FetchProviders(ctx context.Context, opts Options) ([]ProviderInfo, error) {
 	var cfg *config.Config
@@ -94,6 +96,8 @@ func FetchProviders(ctx context.Context, opts Options) ([]ProviderInfo, error) {
 			items = append(items, buildLocalFleetInfo(ctx, provider.KindLlamaCpp, cfg, diagStatus))
 		case provider.KindStrata:
 			items = append(items, buildLocalFleetInfo(ctx, provider.KindStrata, cfg, diagStatus))
+		case provider.KindBasalt:
+			items = append(items, buildLocalFleetInfo(ctx, provider.KindBasalt, cfg, diagStatus))
 		}
 	}
 	return items, nil
@@ -175,12 +179,16 @@ func buildBifrostInfo(ctx context.Context, cfg *config.Config, diag map[string]s
 }
 
 func buildLocalFleetInfo(ctx context.Context, kind string, cfg *config.Config, diag map[string]string) ProviderInfo {
+	supportedDialects := []string{provider.DialectOpenAIChat, provider.DialectAnthropic}
+	if kind == provider.KindBasalt {
+		supportedDialects = []string{provider.DialectOpenAIChat, provider.DialectOpenAIResponses, provider.DialectAnthropic}
+	}
 	info := ProviderInfo{
 		Name:              kind,
 		Enabled:           false,
 		Status:            "disabled",
 		DefaultDialect:    provider.DialectOpenAIChat,
-		SupportedDialects: []string{provider.DialectOpenAIChat, provider.DialectAnthropic},
+		SupportedDialects: supportedDialects,
 	}
 	if cfg == nil || cfg.Llama == nil {
 		return info

@@ -1,6 +1,6 @@
-// Package config local fleet support: [providers.llama_cpp] and
-// [providers.strata] expand into validated local discovery servers merged into
-// Config.Llama.
+// Package config local fleet support: [providers.llama_cpp],
+// [providers.strata], and [providers.basalt] expand into validated local
+// discovery servers merged into Config.Llama.
 package config
 
 import (
@@ -13,6 +13,7 @@ import (
 // Local discovery defaults and bounds re-exported from internal/provider.
 const (
 	DefaultLlamaURL            = provider.DefaultLlamaURL
+	DefaultBasaltURL           = provider.DefaultBasaltURL
 	DefaultLlamaProbeTimeout   = provider.DefaultLlamaProbeTimeout
 	DefaultLlamaRefreshSeconds = provider.DefaultLlamaRefresh
 	MaxLlamaServers            = provider.MaxLlamaServers
@@ -22,10 +23,10 @@ const (
 // LlamaServer is an alias for provider.LocalServer.
 type LlamaServer = provider.LocalServer
 
-// LlamaConfig holds the merged local discovery fleet from [providers.llama_cpp]
-// and/or [providers.strata]. Per-server Kind, Prefix, ExposeAliases,
-// ProbeTimeout, AuthHeader, Timeout, Lossy, ContextFallback, and
-// LimitOverrides allow both fleets to coexist cleanly.
+// LlamaConfig holds the merged local discovery fleet from [providers.llama_cpp],
+// [providers.strata], and/or [providers.basalt]. Per-server Kind, Prefix,
+// ExposeAliases, ProbeTimeout, AuthHeader, Timeout, Lossy, ContextFallback, and
+// LimitOverrides allow fleets to coexist cleanly.
 type LlamaConfig struct {
 	Servers         []LlamaServer
 	Headers         map[string]string // trusted global headers (probe + generation)
@@ -64,11 +65,15 @@ func (l *LlamaConfig) LlamaProviders() map[string]*Provider {
 			compat = l.Compatibility
 			lossy = l.Compatibility == "lossy"
 		}
+		dialects := []string{DialectOpenAIChat, DialectAnthropic}
+		if kind == provider.KindBasalt {
+			dialects = []string{DialectOpenAIChat, DialectOpenAIResponses, DialectAnthropic}
+		}
 		out[s.Name] = &Provider{
 			Name:              s.Name,
 			Kind:              kind,
 			DefaultDialect:    DialectOpenAIChat,
-			SupportedDialects: []string{DialectOpenAIChat, DialectAnthropic},
+			SupportedDialects: dialects,
 			BaseURL:           base,
 			APIKey:            s.APIKey,
 			AuthHeader:        s.AuthHeader,
@@ -103,6 +108,7 @@ func mergeLocalFleets(fleets []localFleetParse, staticProviders map[string]*Prov
 	taken := map[string]bool{
 		provider.KindLlamaCpp: true,
 		provider.KindStrata:   true,
+		provider.KindBasalt:   true,
 	}
 	for name := range staticProviders {
 		taken[name] = true
@@ -151,8 +157,11 @@ func mergeLocalFleets(fleets []localFleetParse, staticProviders map[string]*Prov
 			}
 		}
 		namePrefix := "llama"
-		if f.tableName == provider.KindStrata {
+		switch f.tableName {
+		case provider.KindStrata:
 			namePrefix = "strata"
+		case provider.KindBasalt:
+			namePrefix = "basalt"
 		}
 		for _, s := range f.result.LocalServers {
 			if !s.ExplicitName {

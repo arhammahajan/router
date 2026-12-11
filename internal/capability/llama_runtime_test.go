@@ -34,6 +34,9 @@ func TestLocalEngineIdentification(t *testing.T) {
 			"role": "router", "build_info": "strata fleet",
 			"default_generation_settings": map[string]any{"n_ctx": 5},
 		}, RuntimeStrata},
+		{"basalt bare", map[string]any{"build_info": "basalt"}, RuntimeBasalt},
+		{"basalt versioned", map[string]any{"build_info": "basalt 0.7.2"}, RuntimeBasalt},
+		{"basalt casefold", map[string]any{"build_info": "  Basalt 0.8"}, RuntimeBasalt},
 		{"name heuristic ignored", map[string]any{"build_info": "mystrata"}, RuntimeLlamaCpp},
 	}
 	for _, c := range cases {
@@ -41,7 +44,7 @@ func TestLocalEngineIdentification(t *testing.T) {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)
 		}
 	}
-	if !RuntimeLlamaCpp.Valid() || !RuntimeStrata.Valid() || !RuntimeUnobserved.Valid() {
+	if !RuntimeLlamaCpp.Valid() || !RuntimeStrata.Valid() || !RuntimeBasalt.Valid() || !RuntimeUnobserved.Valid() {
 		t.Fatalf("closed kinds must validate")
 	}
 	if (LocalRuntime(99)).Valid() {
@@ -77,6 +80,10 @@ func TestLlamaBudgetTable(t *testing.T) {
 	svals := StrataEffortValues()
 	if len(svals) != 4 || svals[0] != "none" || svals[3] != "high" {
 		t.Fatalf("strata enum: %v", svals)
+	}
+	bvals := BasaltEffortValues()
+	if len(bvals) != 6 || bvals[0] != "none" || bvals[5] != "max" {
+		t.Fatalf("basalt enum: %v", bvals)
 	}
 }
 
@@ -230,6 +237,51 @@ func TestApplyLlamaMapperStrata(t *testing.T) {
 	}
 }
 
+func TestApplyLlamaMapperBasalt(t *testing.T) {
+	base := Empty("openai-chat")
+	ApplyLlamaMapper(&base, RuntimeBasalt, 1000)
+	w := llamaMapperWire(t, base, "openai-chat")
+	vals := leaf(t, w, "reasoning.effort.values")
+	list, ok := vals["value"].([]any)
+	if !ok || len(list) != 6 {
+		t.Fatalf("basalt values: %v", vals)
+	}
+	var names []string
+	for _, v := range list {
+		names = append(names, v.(string))
+	}
+	if strings.Join(names, ",") != "none,minimal,low,medium,high,max" {
+		t.Fatalf("basalt enum: %v", names)
+	}
+	if leaf(t, w, "reasoning.effort.supported")["kind"] != "inferred" {
+		t.Fatalf("basalt kinds must be inferred")
+	}
+	toggle := leaf(t, w, "reasoning.toggle.supported")
+	if toggle["value"] != true || toggle["kind"] != "inferred" {
+		t.Fatalf("basalt toggle: %v", toggle)
+	}
+	if leaf(t, w, "reasoning.toggle.native_parameter")["value"] == nil {
+		t.Fatalf("basalt toggle native missing")
+	}
+	if leaf(t, w, "reasoning.supported")["value"] != nil {
+		t.Fatalf("basalt must not invent reasoning.supported")
+	}
+	if leaf(t, w, "reasoning.budget.supported")["value"] != nil {
+		t.Fatalf("basalt must not invent budget support")
+	}
+	srcs := w["sources"].(map[string]any)
+	entry, ok := srcs["basalt.compat"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing basalt source")
+	}
+	if entry["verification"] != "Basalt serve/frontend.py effort_kwargs; identified by /props.build_info" {
+		t.Fatalf("basalt verification: %v", entry)
+	}
+	if _, has := entry["retrieved_at"]; has {
+		t.Fatalf("basalt must not fabricate retrieval time: %v", entry)
+	}
+}
+
 func TestApplyLlamaMapperUnobserved(t *testing.T) {
 	base := Empty("openai-chat")
 	ApplyLlamaMapper(&base, RuntimeUnobserved, 1000)
@@ -242,6 +294,9 @@ func TestApplyLlamaMapperUnobserved(t *testing.T) {
 	}
 	if _, has := w["sources"].(map[string]any)["strata.compat"]; has {
 		t.Fatalf("unobserved must publish no strata claims")
+	}
+	if _, has := w["sources"].(map[string]any)["basalt.compat"]; has {
+		t.Fatalf("unobserved must publish no basalt claims")
 	}
 }
 

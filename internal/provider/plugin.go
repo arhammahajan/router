@@ -1,6 +1,6 @@
 // Package provider defines the unified provider specification, plugin
 // interface, and built-in provider implementations (generic, cliproxyapi,
-// bifrost, llama_cpp, strata, and runtime-only unobserved).
+// bifrost, llama_cpp, strata, basalt, and runtime-only unobserved).
 //
 // It sits below internal/config and may only import the standard library plus
 // internal/capability, internal/catalog, internal/endpoint, and
@@ -46,6 +46,7 @@ const (
 	DefaultBifrostRefreshSeconds     = 30.0
 	DefaultBifrostProbeTimeout       = 30.0
 	DefaultLlamaURL                  = "http://127.0.0.1:9931"
+	DefaultBasaltURL                 = "http://127.0.0.1:8080"
 	DefaultLlamaProbeTimeout         = 2.0
 	DefaultLlamaRefresh              = 30.0
 	MaxLlamaServers                  = 16
@@ -58,6 +59,7 @@ const (
 	KindGeneric     = "generic"
 	KindLlamaCpp    = "llama_cpp"
 	KindStrata      = "strata"
+	KindBasalt      = "basalt"
 	KindCLIProxyAPI = "cliproxyapi"
 	KindBifrost     = "bifrost"
 	KindUnobserved  = "unobserved"
@@ -66,7 +68,7 @@ const (
 // BuiltinProviders returns the canonical list of built-in provider plugin
 // names exposed by the router substrate.
 func BuiltinProviders() []string {
-	return []string{KindCLIProxyAPI, KindBifrost, KindLlamaCpp, KindStrata}
+	return []string{KindCLIProxyAPI, KindBifrost, KindLlamaCpp, KindStrata, KindBasalt}
 }
 
 // Spec is the runtime provider configuration shared across config, router,
@@ -164,8 +166,8 @@ type CommonConfig struct {
 	HasTimeout       bool
 }
 
-// LocalServer is one validated local discovery server from [providers.llama_cpp]
-// or [providers.strata].
+// LocalServer is one validated local discovery server from [providers.llama_cpp],
+// [providers.strata], or [providers.basalt].
 type LocalServer struct {
 	Name             string
 	ExplicitName     bool
@@ -177,7 +179,7 @@ type LocalServer struct {
 	Timeout          float64 // generation timeout (default 600.0)
 	ProbeTimeout     float64 // discovery probe timeout (default 2.0)
 	RefreshSeconds   float64 // discovery refresh cadence (default 30.0)
-	Kind             string  // KindLlamaCpp or KindStrata
+	Kind             string  // KindLlamaCpp, KindStrata, or KindBasalt
 	Prefix           string
 	ExposeAliases    bool
 	Lossy            bool
@@ -282,9 +284,9 @@ type ParseResult struct {
 	CLIProxy *CLIProxySpec
 	// Bifrost is set for [providers.bifrost].
 	Bifrost *BifrostSpec
-	// LocalServers and fleet timing/metadata are set for [providers.llama_cpp]
-	// and [providers.strata]. Parent keys "llama_cpp" and "strata" are never
-	// inserted into static Providers.
+	// LocalServers and fleet timing/metadata are set for [providers.llama_cpp],
+	// [providers.strata], and [providers.basalt]. Parent keys "llama_cpp",
+	// "strata", and "basalt" are never inserted into static Providers.
 	LocalServers    []LocalServer
 	Headers         map[string]string
 	RefreshSeconds  float64
@@ -314,6 +316,7 @@ var (
 	bifrostPlugin     = &BifrostPlugin{}
 	llamaCppPlugin    = &LlamaCppPlugin{}
 	strataPlugin      = &StrataPlugin{}
+	basaltPlugin      = &BasaltPlugin{}
 	unobservedPlugin  = &UnobservedPlugin{}
 )
 
@@ -329,6 +332,8 @@ func ForKind(kind string) Plugin {
 		return llamaCppPlugin
 	case KindStrata:
 		return strataPlugin
+	case KindBasalt:
+		return basaltPlugin
 	case KindUnobserved:
 		return unobservedPlugin
 	default:
@@ -347,6 +352,8 @@ func ForConfigName(name string) Plugin {
 		return llamaCppPlugin
 	case KindStrata:
 		return strataPlugin
+	case KindBasalt:
+		return basaltPlugin
 	case KindUnobserved:
 		return unobservedPlugin
 	default:

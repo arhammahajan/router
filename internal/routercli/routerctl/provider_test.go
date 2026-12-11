@@ -59,7 +59,11 @@ prefix = "local/"
 [providers.strata]
 base_url = "http://127.0.0.1:%d"
 probe_timeout = 0.2
-`, livePort, closedPort))
+
+[providers.basalt]
+ports = [%d]
+probe_timeout = 0.3
+`, livePort, closedPort, livePort))
 
 	opts := Options{
 		Router:       routerenv.RouterSettings{URL: "http://127.0.0.1:1"},
@@ -69,8 +73,8 @@ probe_timeout = 0.2
 	if err != nil {
 		t.Fatalf("FetchProviders: %v", err)
 	}
-	if len(items) != 4 {
-		t.Fatalf("expected 4 built-in providers, got %d: %+v", len(items), items)
+	if len(items) != 5 {
+		t.Fatalf("expected 5 built-in providers, got %d: %+v", len(items), items)
 	}
 
 	raw, err := json.Marshal(items)
@@ -104,6 +108,11 @@ probe_timeout = 0.2
 	strata := byName["strata"]
 	if !strata.Enabled || strata.Port != closedPort || strata.Host != "127.0.0.1" || strata.Status != "unreachable" || strata.ProbeTimeoutSeconds != 0.2 {
 		t.Fatalf("strata provider wrong: %+v", strata)
+	}
+
+	basalt := byName["basalt"]
+	if !basalt.Enabled || basalt.Port != livePort || basalt.Host != "127.0.0.1" || basalt.Status != "reachable" || basalt.ProbeTimeoutSeconds != 0.3 || len(basalt.SupportedDialects) != 3 {
+		t.Fatalf("basalt provider wrong: %+v", basalt)
 	}
 }
 
@@ -154,6 +163,9 @@ passthrough = true
 	}
 	if _, err := FetchProvider(context.Background(), opts, "bf"); err != nil {
 		t.Fatalf("FetchProvider(bf) alias failed: %v", err)
+	}
+	if _, err := FetchProvider(context.Background(), opts, "basalt"); err != nil {
+		t.Fatalf("FetchProvider(basalt) failed: %v", err)
 	}
 	if _, err := FetchProvider(context.Background(), opts, "opencode"); err == nil {
 		t.Fatal("expected error for non-builtin provider")
