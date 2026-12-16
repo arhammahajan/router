@@ -108,5 +108,6 @@ Token counting follows strict startup and request rules:
 - Leaving `count_tokens` undeclared on an Anthropic-compatible provider whose base URL is not exactly `https://api.anthropic.com` returns HTTP 400 with no local estimate.
 - The router supports explicit `count_tokens = true` on any Anthropic base URL and automatic detection on `https://api.anthropic.com`.
 - Explicit `count_tokens = false` disables `count_tokens`.
+- Basalt providers serve `count_tokens` natively without a declaration. A route override to a non-Anthropic dialect still returns HTTP 400.
 
 Requests that require unsupported or disabled features receive explicit HTTP 400, 404, or 501 errors, never silent approximation.

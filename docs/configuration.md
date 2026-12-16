@@ -222,7 +222,7 @@ Custom `[providers.<name>]` entries also accept:
 | Key | Description |
 | --- | --- |
 | `dialect` | Upstream protocol dialect. Supported values are `openai-chat`, `openai-responses`, `anthropic`, and `gemini`. All four dialects execute natively. |
-| `count_tokens` | Enables token counting. Supported on Anthropic providers only. |
+| `count_tokens` | Enables token counting. Supported on Anthropic providers only. Basalt providers count tokens without it. |
 
 ### Session affinity
 

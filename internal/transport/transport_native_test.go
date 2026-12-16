@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/provider"
 )
 
 func TestUpstreamURLResponsesAndGeminiBase(t *testing.T) {
@@ -80,6 +81,9 @@ func TestCountTokensEnabled(t *testing.T) {
 		{"absent userinfo", mk(config.DialectAnthropic, "https://user@api.anthropic.com", nil), false},
 		{"absent http", mk(config.DialectAnthropic, "http://api.anthropic.com", nil), false},
 		{"non-anthropic true", mk(config.DialectOpenAIChat, "https://api.anthropic.com", &tr), false},
+		{"basalt", &config.Provider{Kind: provider.KindBasalt, DefaultDialect: config.DialectOpenAIChat}, true},
+		{"basalt explicit false", &config.Provider{Kind: provider.KindBasalt, DefaultDialect: config.DialectOpenAIChat, CountTokens: &fl}, false},
+		{"llama.cpp", &config.Provider{Kind: provider.KindLlamaCpp, DefaultDialect: config.DialectOpenAIChat}, false},
 	}
 	for _, tc := range cases {
 		if got := CountTokensEnabled(tc.p); got != tc.want {

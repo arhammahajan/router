@@ -156,11 +156,16 @@ func CountTokensURL(baseURL string) (string, *protocol.RouterError) {
 	return messages + "/count_tokens", nil
 }
 
-// CountTokensEnabled mirrors the Python baseline: only an Anthropic-protocol
-// provider known or declared to implement the endpoint. An explicit
-// count_tokens setting wins; absent, only the exact first-party host
-// https://api.anthropic.com qualifies (userinfo, ports and look-alikes fail).
+// CountTokensEnabled reports whether p is known or declared to implement the
+// token-count endpoint. Basalt providers serve it natively alongside their
+// OpenAI default dialect. Otherwise only an Anthropic-protocol provider
+// qualifies: an explicit count_tokens setting wins; absent, only the exact
+// first-party host https://api.anthropic.com (userinfo, ports and look-alikes
+// fail).
 func CountTokensEnabled(p *config.Provider) bool {
+	if p != nil && p.Kind == provider.KindBasalt {
+		return p.CountTokens == nil || *p.CountTokens
+	}
 	if p == nil || p.DefaultDialect != config.DialectAnthropic {
 		return false
 	}
