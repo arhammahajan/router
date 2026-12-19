@@ -108,7 +108,7 @@ func normalizeProviderConfig(name string, in providerFileConfig) (*schemas.Provi
 	if in.NetworkConfig != nil {
 		netCfg = *in.NetworkConfig
 		if in.NetworkConfig.ExtraHeaders != nil {
-			netCfg.ExtraHeaders = make(map[string]string, len(in.NetworkConfig.ExtraHeaders))
+			netCfg.ExtraHeaders = make(map[string]schemas.SecretVar, len(in.NetworkConfig.ExtraHeaders))
 			maps.Copy(netCfg.ExtraHeaders, in.NetworkConfig.ExtraHeaders)
 		}
 		if in.NetworkConfig.BetaHeaderOverrides != nil {
@@ -125,11 +125,10 @@ func normalizeProviderConfig(name string, in providerFileConfig) (*schemas.Provi
 		netCfg.BaseURL = resolved
 	}
 	for k, v := range netCfg.ExtraHeaders {
-		resolved, err := expandEnvString(v, fmt.Sprintf("providers.%s.network_config.extra_headers.%s", name, k))
-		if err != nil {
+		if err := resolveSecretVar(&v, fmt.Sprintf("providers.%s.network_config.extra_headers.%s", name, k)); err != nil {
 			return nil, err
 		}
-		netCfg.ExtraHeaders[k] = resolved
+		netCfg.ExtraHeaders[k] = v
 	}
 	if err := resolveSecretVar(netCfg.CACertPEM, fmt.Sprintf("providers.%s.network_config.ca_cert_pem", name)); err != nil {
 		return nil, err

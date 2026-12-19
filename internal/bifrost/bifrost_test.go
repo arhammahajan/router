@@ -494,7 +494,7 @@ func TestLoadAccountEnvAndDefaults(t *testing.T) {
 	if pCfg.NetworkConfig.BaseURL != "http://127.0.0.1:9999" {
 		t.Fatalf("BaseURL = %q", pCfg.NetworkConfig.BaseURL)
 	}
-	if pCfg.NetworkConfig.ExtraHeaders["X-Custom"] != "hdr-val" {
+	if h := pCfg.NetworkConfig.ExtraHeaders["X-Custom"]; h.GetValue() != "hdr-val" {
 		t.Fatalf("ExtraHeaders = %v", pCfg.NetworkConfig.ExtraHeaders)
 	}
 	if pCfg.NetworkConfig.DefaultRequestTimeoutInSeconds != schemas.DefaultRequestTimeoutInSeconds {
