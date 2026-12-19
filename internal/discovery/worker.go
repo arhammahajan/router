@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/router"
 )
@@ -53,6 +54,7 @@ type Worker struct {
 	clock     router.Clock
 	jitter    func(ceil float64) float64
 	sanitize  func(string) string
+	observe   CatalogObserver
 
 	attemptMu sync.Mutex // TryLock: overlapping refreshes return immediately
 	stateMu   sync.Mutex
@@ -79,6 +81,40 @@ func NewCatalogWorker(cat *config.Catalog, providers map[string]*config.Provider
 		stopCh:    make(chan struct{}),
 		loopDone:  make(chan struct{}),
 		wake:      make(chan struct{}, 1),
+	}
+}
+
+// CatalogObserver returns registry observations keyed by exact upstream
+// model ID for routes of one trusted provider. It must be fast and free of
+// network I/O; a nil map means nothing is observed.
+type CatalogObserver struct {
+	Provider string
+	Observe  func() map[string]*capability.CLIProxyModelObs
+}
+
+// SetObserver attaches an observation source. Call it before the first
+// refresh; it is not synchronized with running attempts.
+func (w *Worker) SetObserver(o CatalogObserver) {
+	w.observe = o
+}
+
+// attachObservations decorates successful fetch entries with observations
+// for the observer's provider. Entries of other providers are untouched.
+func (w *Worker) attachObservations(entries []router.CatalogEntry) {
+	if w.observe.Observe == nil || len(entries) == 0 {
+		return
+	}
+	obs := w.observe.Observe()
+	if len(obs) == 0 {
+		return
+	}
+	for i := range entries {
+		if entries[i].Provider != w.observe.Provider {
+			continue
+		}
+		if o, ok := obs[entries[i].Upstream]; ok {
+			entries[i].Obs = o.Clone()
+		}
 	}
 }
 
@@ -137,6 +173,9 @@ func (w *Worker) RefreshOnce(ctx context.Context) bool {
 
 	start := w.clock.Sample()
 	entries, unmapped, err := FetchMapped(reqCtx, w.client, w.cat, w.providers)
+	if err == nil {
+		w.attachObservations(entries)
+	}
 	end := w.clock.Sample()
 
 	select {
@@ -221,6 +260,7 @@ func copyOutEntries(entries []router.CatalogEntry) []router.CatalogEntry {
 		if e.Metadata != nil {
 			cp.Metadata = append([]byte(nil), e.Metadata...)
 		}
+		cp.Obs = e.Obs.Clone()
 		out = append(out, cp)
 	}
 	return out

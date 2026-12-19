@@ -291,6 +291,15 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "routerd: bifrost: %v\n", sanitizeErr(cfg, err))
 		return 1
 	}
+	if catWorker != nil && clipMgr.Mode() == cliproxy.Embedded {
+		// The embedded proxy's in-process model registry knows limits,
+		// modalities, thinking and tool support that its /models listing
+		// omits; attach them to the proxy's catalog routes on each refresh.
+		catWorker.SetObserver(discovery.CatalogObserver{
+			Provider: config.CLIProxyAPIProviderName,
+			Observe:  clipMgr.Observations,
+		})
+	}
 	proxyExit := make(chan error, 1)
 	if clipMgr.Mode() == cliproxy.Embedded {
 		go func() {

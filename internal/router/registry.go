@@ -40,12 +40,16 @@ const (
 
 // CatalogEntry is one mapped catalog route in fetch order. Provider names
 // a trusted configured provider; the payload never supplies endpoints,
-// keys or capabilities. Metadata is the raw row metadata copy.
+// keys or capabilities. Metadata is the raw row metadata copy. Obs is the
+// optional embedded-CLIProxyAPI registry observation (nil means no observed
+// evidence, including cache restores); it is cloned on every ownership
+// boundary.
 type CatalogEntry struct {
 	Name     string
 	Provider string
 	Upstream string
 	Metadata []byte
+	Obs      *capability.CLIProxyModelObs
 }
 
 // LlamaState is the per-server publication state. Reachable (even with a
@@ -515,6 +519,7 @@ func buildSnapshot(static *Snapshot, trusted map[string]*config.Provider, order 
 	}
 	// Catalog below llama: explicit wins, llama wins over catalog.
 	seenCat := map[string]int{}
+	catObs := map[string]*capability.CLIProxyModelObs{}
 	sourceCatalog := map[string]struct{}{}
 	for _, e := range catE {
 		if e.Name == "" {
@@ -534,6 +539,7 @@ func buildSnapshot(static *Snapshot, trusted map[string]*config.Provider, order 
 		if len(e.Metadata) > 0 {
 			m.Metadata = append([]byte(nil), e.Metadata...)
 		}
+		catObs[e.Name] = e.Obs // last value wins, like the row itself
 		if prev, dup := seenCat[e.Name]; dup {
 			s.catalog[prev] = m // last value wins, first position kept
 			continue
@@ -576,6 +582,9 @@ func buildSnapshot(static *Snapshot, trusted map[string]*config.Provider, order 
 		}
 		if catOK {
 			base.NoteCatalogAvailability(float64(catAt))
+			// Live registry facts layer over the bundled review at the
+			// same original wall success time.
+			base.ApplyCLIProxyObs(catObs[m.Name], float64(catAt))
 		}
 		s.catalogCaps[m.Name] = base
 	}
@@ -589,6 +598,7 @@ func copyCatalogEntries(entries []CatalogEntry) []CatalogEntry {
 		if e.Metadata != nil {
 			cp.Metadata = append([]byte(nil), e.Metadata...)
 		}
+		cp.Obs = e.Obs.Clone()
 		out = append(out, cp)
 	}
 	return out

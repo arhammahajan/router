@@ -127,6 +127,19 @@ provider speaks OpenAI Chat on the wire while model-router retains
 cross-dialect translation for all ingress dialects; setting `passthrough = true`
 adds native OpenAI Responses and Anthropic Messages passthrough.
 
+In embedded mode, each discovery refresh also reads the proxy's in-process
+model registry and publishes what it reports under `metadata.router` for the
+proxy's catalog routes: context, input and output limits, input and output
+modalities, thinking effort levels, thinking budgets, whether thinking can be
+turned off, and tool support. These facts carry kind `reported`, a
+`cliproxy.registry.*` source and a `cliproxy` provenance source stamped with
+the catalog success time. Fields the registry does not report stay unknown,
+and capability overrides still apply afterward. Published effort levels also
+gate requests: a level outside the list is dropped with a diagnosed loss
+(refused for strict providers). Registry facts are not cached, so routes
+restored from the discovery cache show availability only until the first live
+refresh. External mode publishes availability only.
+
 External mode: start CLIProxyAPI separately (see
 [cliproxyapi.example.yaml](../cliproxyapi.example.yaml) for the proxy-side
 access key and `plugins.configs.opencode-go-cliproxyapi` setup with secrets
