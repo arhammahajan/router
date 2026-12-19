@@ -1,0 +1,213 @@
+{
+ "data": [
+  {
+   "id": "glm-chat",
+   "object": "model",
+   "owned_by": "router",
+   "metadata": {
+    "router": {
+     "modalities": {
+      "input": {
+       "image": {
+        "kind": "override",
+        "source": "override.modalities.input.image",
+        "value": true
+       }
+      }
+     },
+     "protocols": {
+      "native": {
+       "openai-chat": {
+        "kind": "configured",
+        "source": "routing.dialect",
+        "value": true
+       }
+      },
+      "translated": {
+       "anthropic": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": true
+       },
+       "gemini": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": true
+       },
+       "openai-chat": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": false
+       },
+       "openai-responses": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": true
+       }
+      }
+     },
+     "reasoning": {
+      "effort": {
+       "supported": {
+        "kind": "override",
+        "source": "override.reasoning.effort.supported",
+        "value": true
+       },
+       "values": {
+        "kind": "override",
+        "source": "override.reasoning.effort.values",
+        "value": [
+         "none",
+         "low",
+         "high"
+        ]
+       }
+      },
+      "supported": {
+       "kind": "override",
+       "source": "override.reasoning.supported",
+       "value": true
+      }
+     },
+     "schema_version": 1,
+     "sources": {
+      "override": {
+       "verification": "operator assertion"
+      },
+      "routing": {
+       "verification": "configured transport and adapter paths only"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "gpt-resp",
+   "object": "model",
+   "owned_by": "router",
+   "metadata": {
+    "router": {
+     "protocols": {
+      "native": {
+       "openai-responses": {
+        "kind": "configured",
+        "source": "routing.dialect",
+        "value": true
+       }
+      },
+      "translated": {
+       "anthropic": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": true
+       },
+       "gemini": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": true
+       },
+       "openai-chat": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": true
+       },
+       "openai-responses": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": false
+       }
+      }
+     },
+     "schema_version": 1,
+     "sources": {
+      "routing": {
+       "verification": "configured transport and adapter paths only"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "claude-sonnet-5-5",
+   "object": "model",
+   "owned_by": "router",
+   "metadata": {
+    "router": {
+     "protocols": {
+      "native": {
+       "anthropic": {
+        "kind": "configured",
+        "source": "routing.dialect",
+        "value": true
+       }
+      },
+      "translated": {
+       "anthropic": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": false
+       },
+       "gemini": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": true
+       },
+       "openai-chat": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": true
+       },
+       "openai-responses": {
+        "kind": "configured",
+        "source": "routing.adapters",
+        "value": true
+       }
+      }
+     },
+     "reasoning": {
+      "effort": {
+       "supported": {
+        "kind": "override",
+        "source": "override.reasoning.effort.supported",
+        "value": true
+       },
+       "values": {
+        "kind": "override",
+        "source": "override.reasoning.effort.values",
+        "value": [
+         "low",
+         "medium",
+         "high",
+         "xhigh",
+         "max"
+        ]
+       }
+      },
+      "supported": {
+       "kind": "override",
+       "source": "override.reasoning.supported",
+       "value": true
+      },
+      "toggle": {
+       "supported": {
+        "kind": "override",
+        "source": "override.reasoning.toggle.supported",
+        "value": true
+       }
+      }
+     },
+     "schema_version": 1,
+     "sources": {
+      "override": {
+       "verification": "operator assertion"
+      },
+      "routing": {
+       "verification": "configured transport and adapter paths only"
+      }
+     }
+    }
+   }
+  }
+ ],
+ "object": "list"
+}
