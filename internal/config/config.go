@@ -159,8 +159,8 @@ type Config struct {
 	CapabilityOverrides map[string]capability.Overrides
 	// Search is nil when [search] is absent: no search vertical, no overhead.
 	Search *SearchConfig
-	// Accounting is nil when [accounting] is absent: no usage metering.
-	Accounting *AccountingConfig
+	// Telemetry is nil when [telemetry] is absent: no usage metering or monitor.
+	Telemetry *TelemetryConfig
 	// Aliases is nil when [aliases] is absent or empty: no alias layer.
 	// Aliases point public names at other public route names, optionally
 	// scoped to one ingress dialect; see aliases.go.
@@ -284,7 +284,7 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 	topKeys := map[string]bool{
 		"server": true, "retry": true, "providers": true, "models": true,
 		"catalog": true, "discovery_cache": true, "capabilities": true,
-		"search": true, "accounting": true, "aliases": true,
+		"search": true, "telemetry": true, "aliases": true,
 	}
 	for k := range doc {
 		if !topKeys[k] {
@@ -457,17 +457,17 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 		}
 		cfg.Search = sc
 	}
-	// accounting (optional; absent means disabled).
-	if raw, ok := doc["accounting"]; ok {
+	// telemetry (optional; absent means disabled).
+	if raw, ok := doc["telemetry"]; ok {
 		tab, ok := asTable(raw)
 		if !ok {
-			return nil, fmt.Errorf("accounting: must be a table")
+			return nil, fmt.Errorf("telemetry: must be a table")
 		}
-		ac, err := fillAccounting(tab)
+		tc, err := fillTelemetry(tab, configDir)
 		if err != nil {
 			return nil, err
 		}
-		cfg.Accounting = ac
+		cfg.Telemetry = tc
 	}
 	cfg.modelIndex = map[string]*Model{}
 	for i := range cfg.Models {
@@ -504,8 +504,10 @@ func migrationHint(table string) string {
 		return "move [bifrost] to [providers.bifrost]"
 	case "llama_cpp":
 		return "move [llama_cpp] to [providers.llama_cpp]"
+	case "accounting":
+		return "move [accounting] to [telemetry] (db_path replaces path)"
 	default:
-		return "supported: [server], [retry], [providers.<name>], [[models]], [aliases], [catalog]"
+		return "supported: [server], [retry], [providers.<name>], [[models]], [aliases], [catalog], [telemetry]"
 	}
 }
 

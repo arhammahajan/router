@@ -10,7 +10,7 @@
 //	router providers [--config PATH] [--json]
 //	router validate [--config PATH]
 //	router logs [--follow] [-n LINES]
-//	router usage [--days N] [--by day|model] [--json] [PATH]
+//	router usage [--days N] [--by day|model|provider] [--json] [--import-jsonl FILE] [PATH]
 //	router version | help [topic]
 //
 // Exit codes: 0 success, 1 runtime failure, 2 usage error.
@@ -31,6 +31,7 @@ import (
 	"github.com/arhammahajan/router/internal/routercli/routerctl"
 	usageagg "github.com/arhammahajan/router/internal/routercli/usage"
 	"github.com/arhammahajan/router/internal/server"
+	"github.com/arhammahajan/router/internal/telemetry"
 )
 
 const progName = "router"
@@ -69,7 +70,7 @@ Commands:
   providers [--config PATH] [--json]                       list providers with status, host:port, dialects, and compat
   validate [--config PATH]                                 validate router configuration offline
   logs [--follow] [-n LINES]                               show router logs
-  usage [--days N] [--by day|model] [--json] [PATH]        summarize accounting log usage
+  usage [--days N] [--by day|model|provider] [--json] [--import-jsonl FILE] [PATH]   summarize or import telemetry usage
   version                                                  print version and exit
   help [topic]                                             show help for a command
 
@@ -146,7 +147,7 @@ func topicHelp(topic string) int {
 	case "logs":
 		fmt.Println("router logs [--follow] [-n LINES]")
 	case "usage":
-		fmt.Println("router usage [--days N] [--by day|model] [--json] [PATH]")
+		fmt.Println("router usage [--days N] [--by day|model|provider] [--json] [--import-jsonl FILE] [PATH]")
 	default:
 		return failUsage("unknown help topic: %s", topic)
 	}
@@ -374,21 +375,49 @@ func runLogs(args []string) int {
 }
 
 func defaultUsagePath(paths routerenv.Paths) string {
-	return filepath.Join(paths.StateHome, "router", "accounting.jsonl")
+	dbPath := filepath.Join(paths.StateHome, "router", "telemetry.db")
+	if _, err := os.Stat(dbPath); err == nil {
+		return dbPath
+	}
+	legacy := filepath.Join(paths.StateHome, "router", "accounting.jsonl")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return dbPath
 }
 
 func runUsage(args []string) int {
 	fs := flag.NewFlagSet("router usage", flag.ContinueOnError)
 	days := fs.Int("days", 0, "limit to the last N days (0 = all)")
-	by := fs.String("by", "day", "grouping: day or model")
+	by := fs.String("by", "day", "grouping: day, model, or provider")
 	jsonOut := fs.Bool("json", false, "emit JSON")
+	importJSONL := fs.String("import-jsonl", "", "import legacy accounting JSONL records into the telemetry SQLite DB")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
 		}
 		return 2
 	}
-	if *by != "day" && *by != "model" {
+	if *importJSONL != "" {
+		dbPath := fs.Arg(0)
+		if dbPath == "" {
+			dbPath = filepath.Join(routerDefaultPaths().StateHome, "router", "telemetry.db")
+		}
+		store, err := telemetry.OpenStore(dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: open telemetry db: %v\n", progName, err)
+			return 1
+		}
+		defer store.Close()
+		n, err := store.ImportJSONL(context.Background(), *importJSONL, telemetry.NewPricer(nil))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: import jsonl: %v\n", progName, err)
+			return 1
+		}
+		fmt.Printf("imported %d records from %s into %s\n", n, *importJSONL, dbPath)
+		return 0
+	}
+	if *by != "day" && *by != "model" && *by != "provider" {
 		return failUsage("unknown --by grouping: %s", *by)
 	}
 	path := fs.Arg(0)
@@ -418,6 +447,13 @@ func printRouterStatus(status routerctl.Status) {
 		fmt.Printf("version:  %s\n", status.Version)
 	}
 	fmt.Printf("models:   %d\n", status.Models)
+	if status.TelemetryURL != "" {
+		state := "offline"
+		if status.TelemetryLive {
+			state = "live"
+		}
+		fmt.Printf("telemetry: %s (%s)\n", status.TelemetryURL, state)
+	}
 	if status.DiagnosticsNote != "" {
 		fmt.Printf("diagnostics: %s\n", status.DiagnosticsNote)
 	}

@@ -10,7 +10,9 @@ import (
 	"sync"
 	"time"
 
+	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	sdkcliproxy "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
@@ -27,22 +29,109 @@ type service interface {
 // buildFunc constructs the supervised service for an embedded config path.
 type buildFunc func(configPath string) (service, error)
 
-// buildSDKService is the production builder: YAML loading via the public
-// sdk/config API and Service construction via the public sdk/cliproxy
+// buildWithAuthFunc constructs the supervised service and its optional runtime
+// coreauth.Manager (nil for fake/test builders).
+type buildWithAuthFunc func(configPath string) (service, *coreauth.Manager, error)
+
+// newRoutingSelector mirrors CLIProxyAPI's default routing selector
+// construction from cfg.Routing using only public SDK APIs.
+func newRoutingSelector(cfg *sdkconfig.Config) coreauth.Selector {
+	var strategy string
+	var sessionAffinity bool
+	sessionAffinityTTL := time.Hour
+	sessionAffinitySubagents := true
+	sessionAffinityRebindOn := coreauth.SessionAffinityRebindOnAny
+	var sessionAffinityRebindOnModels []string
+
+	if cfg != nil {
+		switch strings.ToLower(strings.TrimSpace(cfg.Routing.Strategy)) {
+		case "weighted-round-robin", "weightedroundrobin", "wrr":
+			strategy = "weighted-round-robin"
+		case "fill-first", "fillfirst", "ff":
+			strategy = "fill-first"
+		}
+		sessionAffinity = cfg.Routing.SessionAffinity
+		if ttl := strings.TrimSpace(cfg.Routing.SessionAffinityTTL); ttl != "" {
+			if parsed, err := time.ParseDuration(ttl); err == nil && parsed > 0 {
+				if parsed < time.Second {
+					parsed = time.Second
+				}
+				sessionAffinityTTL = parsed
+			}
+		}
+		if sessionAffinity && cfg.Routing.SessionAffinitySubagents != nil {
+			sessionAffinitySubagents = *cfg.Routing.SessionAffinitySubagents
+		}
+		if sessionAffinity {
+			switch strings.ToLower(strings.TrimSpace(cfg.Routing.SessionAffinityRebindOn)) {
+			case coreauth.SessionAffinityRebindOnQuota:
+				sessionAffinityRebindOn = coreauth.SessionAffinityRebindOnQuota
+			case coreauth.SessionAffinityRebindOnNever:
+				sessionAffinityRebindOn = coreauth.SessionAffinityRebindOnNever
+			}
+			sessionAffinityRebindOnModels = coreauth.NormalizeSessionAffinityRebindOnModels(cfg.Routing.SessionAffinityRebindOnModels)
+		}
+	}
+
+	var selector coreauth.Selector
+	switch strategy {
+	case "weighted-round-robin":
+		selector = &coreauth.WeightedRoundRobinSelector{}
+	case "fill-first":
+		selector = &coreauth.FillFirstSelector{}
+	default:
+		selector = &coreauth.RoundRobinSelector{}
+	}
+	if sessionAffinity {
+		subagents := sessionAffinitySubagents
+		selector = coreauth.NewSessionAffinitySelectorWithConfig(coreauth.SessionAffinityConfig{
+			Fallback:         selector,
+			TTL:              sessionAffinityTTL,
+			SubagentAffinity: &subagents,
+			RebindOn:         sessionAffinityRebindOn,
+			RebindOnModels:   sessionAffinityRebindOnModels,
+		})
+	}
+	return selector
+}
+
+// buildSDKServiceWithAuth is the production builder: YAML loading via the
+// public sdk/config API, coreauth.Manager construction via public sdk/auth and
+// sdk/cliproxy/auth APIs, and Service construction via the public sdk/cliproxy
 // Builder API. No upstream internal packages are referenced.
-func buildSDKService(configPath string) (service, error) {
+func buildSDKServiceWithAuth(configPath string, onUsage func(UsageAttribution)) (service, *coreauth.Manager, error) {
 	cfg, err := sdkconfig.LoadConfig(configPath)
 	if err != nil {
-		return nil, fmt.Errorf("cliproxy: could not load embedded configuration: %w", err)
+		return nil, nil, fmt.Errorf("cliproxy: could not load embedded configuration: %w", err)
 	}
-	svc, err := sdkcliproxy.NewBuilder().
+	tokenStore := sdkAuth.GetTokenStore()
+	if dirSetter, ok := tokenStore.(interface{ SetBaseDir(string) }); ok && cfg != nil {
+		dirSetter.SetBaseDir(cfg.AuthDir)
+	}
+	coreMgr := coreauth.NewManager(tokenStore, newRoutingSelector(cfg), nil)
+
+	builder := sdkcliproxy.NewBuilder().
 		WithConfig(cfg).
 		WithConfigPath(configPath).
-		Build()
-	if err != nil {
-		return nil, fmt.Errorf("cliproxy: could not build embedded service: %w", err)
+		WithCoreAuthManager(coreMgr)
+	if provider, ok := tokenStore.(coreauth.CooldownStateStoreProvider); ok {
+		builder = builder.WithCooldownStateStore(provider.CooldownStateStore())
 	}
-	return svc, nil
+
+	svc, err := builder.Build()
+	if err != nil {
+		return nil, nil, fmt.Errorf("cliproxy: could not build embedded service: %w", err)
+	}
+	if onUsage != nil {
+		svc.RegisterUsagePlugin(newUsageAttributionPlugin(onUsage))
+	}
+	return svc, coreMgr, nil
+}
+
+// buildSDKService builds the embedded SDK service without returning the auth manager.
+func buildSDKService(configPath string) (service, error) {
+	svc, _, err := buildSDKServiceWithAuth(configPath, nil)
+	return svc, err
 }
 
 // Option configures a Manager.
@@ -50,7 +139,16 @@ type Option func(*Manager)
 
 // WithBuilder overrides the service constructor (tests).
 func WithBuilder(b buildFunc) Option {
-	return func(m *Manager) { m.build = b }
+	return func(m *Manager) {
+		if b == nil {
+			m.build = nil
+			return
+		}
+		m.build = func(configPath string) (service, *coreauth.Manager, error) {
+			svc, err := b(configPath)
+			return svc, nil, err
+		}
+	}
 }
 
 // WithStartupGrace overrides the synchronous startup check bound (tests).
@@ -68,7 +166,7 @@ func WithStartupGrace(d time.Duration) Option {
 // and broadcast, never consumed by a single reader.
 type Manager struct {
 	settings Settings
-	build    buildFunc
+	build    buildWithAuthFunc
 	grace    time.Duration
 	ready    func(context.Context) error
 
@@ -76,6 +174,8 @@ type Manager struct {
 	started     bool
 	startFailed bool
 	svc         service
+	coreMgr     *coreauth.Manager
+	onUsageAttr func(UsageAttribution)
 	runCancel   context.CancelFunc
 	finished    chan struct{} // closed when Run returns; broadcast to Wait/Shutdown
 	runErr      error
@@ -86,12 +186,39 @@ type Manager struct {
 // New returns a Manager for s. Validation runs at Start so misconfiguration
 // surfaces with the rest of server startup, not at construction.
 func New(s Settings, opts ...Option) *Manager {
-	m := &Manager{settings: s, build: buildSDKService, grace: defaultStartupGrace}
+	m := &Manager{settings: s, grace: defaultStartupGrace}
+	m.build = func(configPath string) (service, *coreauth.Manager, error) {
+		return buildSDKServiceWithAuth(configPath, m.emitUsageAttribution)
+	}
 	for _, o := range opts {
 		o(m)
 	}
 	m.ready = m.probeReady
 	return m
+}
+
+// OnUsageAttribution registers a callback invoked with secret-free usage
+// attribution events emitted by the embedded CLIProxyAPI service. Safe to call
+// before or after Start; passing nil clears the callback.
+func (m *Manager) OnUsageAttribution(fn func(UsageAttribution)) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.onUsageAttr = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) emitUsageAttribution(attr UsageAttribution) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	fn := m.onUsageAttr
+	m.mu.Unlock()
+	if fn != nil {
+		fn(attr)
+	}
 }
 
 // Mode reports the lifecycle mode of the configured settings.
@@ -101,6 +228,9 @@ func (m *Manager) Mode() Mode { return m.settings.Mode() }
 // started in Embedded mode, not failed, not shut down, and Run has not
 // returned yet.
 func (m *Manager) Running() bool {
+	if m == nil {
+		return false
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.svc == nil || m.shutdown != nil || m.startFailed || m.finished == nil {
@@ -111,6 +241,25 @@ func (m *Manager) Running() bool {
 		return false
 	default:
 		return true
+	}
+}
+
+// runningCoreManager returns the retained coreauth.Manager if and only if the
+// embedded service is currently running.
+func (m *Manager) runningCoreManager() *coreauth.Manager {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.svc == nil || m.shutdown != nil || m.startFailed || m.finished == nil || m.coreMgr == nil {
+		return nil
+	}
+	select {
+	case <-m.finished:
+		return nil
+	default:
+		return m.coreMgr
 	}
 }
 
@@ -143,7 +292,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	if m.settings.Mode() != Embedded {
 		return nil
 	}
-	svc, err := m.build(m.settings.ConfigPath)
+	svc, coreMgr, err := m.build(m.settings.ConfigPath)
 	if err != nil {
 		return err
 	}
@@ -162,6 +311,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		return errors.New("cliproxy: manager shut down during startup")
 	}
 	m.svc = svc
+	m.coreMgr = coreMgr
 	m.runCancel = cancel
 	m.finished = finished
 	m.mu.Unlock()
@@ -183,6 +333,7 @@ func (m *Manager) Start(ctx context.Context) error {
 			cancel()
 			m.mu.Lock()
 			m.startFailed = true
+			m.coreMgr = nil
 			err := m.runErr
 			m.mu.Unlock()
 			if ctx.Err() != nil {
@@ -256,6 +407,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	done := make(chan struct{})
 	m.shutdown = done
 	svc := m.svc
+	m.coreMgr = nil
 	cancel := m.runCancel
 	finished := m.finished
 	failed := m.startFailed

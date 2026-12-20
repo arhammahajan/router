@@ -1,0 +1,216 @@
+// Package telemetry provides the router's unified, strictly metadata-only
+// usage store, pricing engine, live event bus, provider-invariant target/quota
+// snapshots, and embedded monitor HTTP server.
+//
+// Privacy invariant: telemetry records NEVER contain prompt text, messages,
+// completions, raw request/response bodies, authorization headers, or raw API
+// keys. Only structural metadata, timings, token counts, costs, error classes,
+// and non-reversible key fingerprints are ever stored or served.
+package telemetry
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Normalized error classes for provider-invariant failure grouping.
+const (
+	ErrClassNone           = ""
+	ErrClassRateLimit      = "rate_limit"
+	ErrClassAuthExpired    = "auth_expired"
+	ErrClassUpstreamReset  = "upstream_reset"
+	ErrClassClientCanceled = "client_canceled"
+	ErrClassTimeout        = "timeout"
+	ErrClassBadRequest     = "bad_request"
+	ErrClassModelNotFound  = "model_not_found"
+	ErrClassOverloaded     = "overloaded"
+	ErrClassServerError    = "server_error"
+)
+
+// RequestRecord is one completed generation stored in SQLite.
+// Strictly metadata-only: never carries prompt text, bodies, headers, or raw secrets.
+type RequestRecord struct {
+	ID               string  `json:"id"`
+	TS               int64   `json:"ts"` // unix milliseconds UTC
+	Model            string  `json:"model"`
+	RequestedModel   string  `json:"requested_model,omitempty"`
+	Provider         string  `json:"provider"`
+	ProviderKind     string  `json:"provider_kind,omitempty"`
+	AccountID        string  `json:"account_id,omitempty"`
+	Ingress          string  `json:"ingress"`
+	Upstream         string  `json:"upstream"`
+	Endpoint         string  `json:"endpoint,omitempty"`
+	Transport        string  `json:"transport,omitempty"` // "http" | "ws"
+	Stream           bool    `json:"stream"`
+	Status           int     `json:"status"`
+	ErrorClass       string  `json:"error_class,omitempty"`
+	ErrorDetail      string  `json:"error_detail,omitempty"`
+	Retries          int     `json:"retries,omitempty"`
+	RetriedOn        string  `json:"retried_on,omitempty"`
+	APIKeyID         string  `json:"api_key_id,omitempty"`    // 12-hex sha256 fingerprint or "anonymous"
+	APIKeyLabel      string  `json:"api_key_label,omitempty"` // friendly label or masked hint
+	ClientName       string  `json:"client_name,omitempty"`   // sanitized UA product/version
+	Effort           string  `json:"effort,omitempty"`
+	ServiceTier      string  `json:"service_tier,omitempty"`
+	RoutingMS        int64   `json:"routing_ms"`
+	ConnectMS        int64   `json:"connect_ms"`
+	TTFTMS           int64   `json:"ttft_ms"`
+	DurationMS       int64   `json:"duration_ms"`
+	InputTokens      int64   `json:"input_tokens"`
+	CacheReadTokens  int64   `json:"cache_read_tokens"`
+	CacheWriteTokens int64   `json:"cache_write_tokens"`
+	OutputTokens     int64   `json:"output_tokens"`
+	ReasoningTokens  int64   `json:"reasoning_tokens"`
+	CostUSD          float64 `json:"cost_usd"`
+}
+
+// TotalTokens returns input + cache_write + output + reasoning (note: input_tokens
+// in OpenAI/Gemini already includes cache_read; we normalize at capture so
+// InputTokens is total input tokens including cache_read, and UncachedInput is
+// max(0, InputTokens - CacheReadTokens)).
+func (r RequestRecord) TotalTokens() int64 {
+	return r.InputTokens + r.CacheWriteTokens + r.OutputTokens + r.ReasoningTokens
+}
+
+// UncachedInputTokens returns non-cached input tokens.
+func (r RequestRecord) UncachedInputTokens() int64 {
+	if r.InputTokens <= r.CacheReadTokens {
+		return 0
+	}
+	return r.InputTokens - r.CacheReadTokens
+}
+
+// OutputTPS computes output tokens per second using generation duration
+// (duration - ttft when streaming and ttft > 0, else total duration).
+func (r RequestRecord) OutputTPS() float64 {
+	totalOut := r.OutputTokens + r.ReasoningTokens
+	if totalOut <= 0 || r.DurationMS <= 0 {
+		return 0
+	}
+	genMS := r.DurationMS
+	if r.Stream && r.TTFTMS > 0 && r.DurationMS > r.TTFTMS {
+		genMS = r.DurationMS - r.TTFTMS
+	}
+	if genMS <= 0 {
+		return 0
+	}
+	return float64(totalOut) / (float64(genMS) / 1000.0)
+}
+
+// TargetSnapshot is one point-in-time health & quota/capacity snapshot for a
+// provider or upstream account. Provider-invariant: works for OAuth quota
+// pools, API-key rate-limit headers, local llama.cpp/strata/basalt slots, and
+// operator budget windows alike.
+type TargetSnapshot struct {
+	ID               int64    `json:"id,omitempty"`
+	TS               int64    `json:"ts"` // unix ms
+	TargetID         string   `json:"target_id"`
+	Provider         string   `json:"provider"`
+	ProviderKind     string   `json:"provider_kind"`
+	Label            string   `json:"label"`
+	Tier             string   `json:"tier,omitempty"`
+	Status           string   `json:"status"` // healthy | degraded | warning | auth_required | unavailable | disabled | idle
+	StatusDetail     string   `json:"status_detail,omitempty"`
+	WindowKind       string   `json:"window_kind,omitempty"` // 5h | daily | weekly | monthly | slots | rpm | budget | ""
+	RemainingPct     *float64 `json:"remaining_pct,omitempty"`
+	SecondaryKind    string   `json:"secondary_kind,omitempty"`
+	SecondaryPct     *float64 `json:"secondary_pct,omitempty"`
+	ResetAt          *int64   `json:"reset_at,omitempty"`
+	SecondaryResetAt *int64   `json:"secondary_reset_at,omitempty"`
+	UsedValue        float64  `json:"used_value,omitempty"`
+	LimitValue       float64  `json:"limit_value,omitempty"`
+	CycleStart       *int64   `json:"cycle_start,omitempty"`
+	MetaJSON         string   `json:"meta_json,omitempty"`
+}
+
+// TargetSettings stores local UI-editable overrides for any target.
+type TargetSettings struct {
+	TargetID       string  `json:"target_id"`
+	Priority       int     `json:"priority"`
+	Disabled       bool    `json:"disabled"`
+	AlertBelowPct  float64 `json:"alert_below_pct"`
+	CustomLabel    string  `json:"custom_label,omitempty"`
+	BudgetWindow   string  `json:"budget_window,omitempty"`
+	BudgetLimitUSD float64 `json:"budget_limit_usd,omitempty"`
+	UpdatedAt      int64   `json:"updated_at"`
+}
+
+// RateLimitObservation captures passive rate-limit metadata extracted from
+// standard upstream HTTP response headers (x-ratelimit-*, anthropic-ratelimit-*).
+type RateLimitObservation struct {
+	Provider          string
+	ObservedAt        time.Time
+	LimitRequests     int64
+	RemainingRequests int64
+	ResetRequestsAt   time.Time
+	LimitTokens       int64
+	RemainingTokens   int64
+	ResetTokensAt     time.Time
+}
+
+// NewRequestID generates a compact sortable request ID like "req_01JC8QR2ZT7".
+func NewRequestID(now time.Time) string {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("req_%x%s", now.UTC().UnixMilli(), strings.ToUpper(hex.EncodeToString(b[:])))
+}
+
+// ClassifyError maps an HTTP status code and optional static failure context
+// into a normalized error class and safe short label.
+func ClassifyError(status int, clientCanceled bool) (class, detail string) {
+	if status < 400 && !clientCanceled {
+		return ErrClassNone, ""
+	}
+	if clientCanceled || status == 499 {
+		return ErrClassClientCanceled, "Client closed request"
+	}
+	switch status {
+	case 400, 422:
+		return ErrClassBadRequest, fmt.Sprintf("Invalid request (HTTP %d)", status)
+	case 401, 403:
+		return ErrClassAuthExpired, fmt.Sprintf("Authentication failed (HTTP %d)", status)
+	case 404:
+		return ErrClassModelNotFound, "Route or model not found"
+	case 408, 504:
+		return ErrClassTimeout, fmt.Sprintf("Upstream timeout (HTTP %d)", status)
+	case 429:
+		return ErrClassRateLimit, "Upstream rate limit"
+	case 502:
+		return ErrClassUpstreamReset, "Upstream connection error"
+	case 503, 529:
+		return ErrClassOverloaded, "Upstream overloaded"
+	default:
+		if status >= 500 {
+			return ErrClassServerError, fmt.Sprintf("Upstream error (HTTP %d)", status)
+		}
+		return ErrClassBadRequest, fmt.Sprintf("Client error (HTTP %d)", status)
+	}
+}
+
+// SanitizeClientName extracts a safe, compact client product token from a
+// User-Agent header (e.g. "codex-cli/0.48.0" -> "codex-cli 0.48.0"), stripping
+// parenthetical OS noise and bounding length so no sensitive tokens leak.
+func SanitizeClientName(ua string) string {
+	ua = strings.TrimSpace(ua)
+	if ua == "" {
+		return ""
+	}
+	// Take the first whitespace-delimited product token.
+	if idx := strings.IndexAny(ua, " \t\r\n("); idx > 0 {
+		ua = ua[:idx]
+	}
+	ua = strings.ReplaceAll(ua, "/", " ")
+	if len(ua) > 48 {
+		ua = ua[:48]
+	}
+	// Strip any control characters.
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r > 0x7e {
+			return -1
+		}
+		return r
+	}, ua)
+}

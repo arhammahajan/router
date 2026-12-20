@@ -511,22 +511,32 @@ Cache restore runs as a single transaction before live probes begin, with a 2-se
 
 `--validate-config` touches neither the cache nor the network. One background writer coalesces saves. Shutdown runs a best-effort flush within the existing 10-second drain budget. Already-issued filesystem calls may finish during drain because kernel file I/O cannot be canceled. A hard exit can leave behind a private temporary file.
 
-## Usage accounting
+## Telemetry and embedded usage monitor
 
-Configure optional JSONL usage metering in `[accounting]`. When this section is omitted, the router creates no recorder and leaves the request path untouched.
+Configure unified SQLite usage telemetry and the optional embedded dot-matrix monitor in `[telemetry]` (which replaces the retired `[accounting]` table). When `[telemetry]` is omitted, the router creates no store, recorder, or extra listener and leaves the request path untouched.
 
 | Key | Description |
 | --- | --- |
-| `path` | Required non-empty output file path. Supports `${ENV}` expansion following the loader's rules. |
-| `max_file_bytes` | Maximum file size in bytes before rotation. Defaults to 104857600, which is 100 MiB. The minimum value is 1 MiB, and smaller values fail startup. |
+| `db_path` | Required non-empty SQLite database path (WAL mode, pure Go). Supports `${ENV}` expansion. |
+| `listen` | Optional separate `host:port` bind address for the embedded monitor UI and JSON/SSE API (for example `"127.0.0.1:4001"`). Omit for headless SQLite recording only. |
+| `admin_key` / `admin_key_env` / `admin_key_file` | Optional admin key protecting the telemetry UI and API. Required when `listen` binds a non-loopback address. |
+| `retention_days` | Prune request and snapshot rows older than `N` days (`0` keeps forever; default `90`). |
+| `snapshot_interval_seconds` | Periodic target health/quota snapshot interval (`0` disables background snapshots; default `300`). |
+| `currency` | Display currency code (`USD`, `EUR`, `GBP`, `INR`, `JPY`, `CNY`, `CAD`, `AUD`, `CHF`, `KRW`, `SGD`; default `USD`). |
+| `backup_dir` | Optional directory for `VACUUM INTO` SQLite backups (defaults to `<db_path dir>/backups`). |
+| `backup_interval_hours` | Automatic periodic backup interval in hours (`0` = manual backups only; default `0`). |
+| `backup_keep` | Number of most recent backup files retained during rotation (default `7`). |
+| `pricing_sync_url` | Optional OpenRouter-compatible pricing catalog URL (`"openrouter"` expands to `https://openrouter.ai/api/v1/models`; default disabled). |
+| `pricing_sync_interval_hours` | Periodic pricing catalog refresh interval in hours when `pricing_sync_url` is set (default `24`). |
+| `[telemetry.key_labels]` | Optional map of router API key (or 12-char SHA-256 fingerprint) to human display label. Raw keys are hashed at load time and never stored in SQLite. |
+| `[telemetry.pricing."<model>"]` | Optional USD per-1M-token overrides (`input`, `output`, `cache_read`, `cache_write`). Precedence: built-in < synced < config < UI/SQLite overrides. |
+| `[telemetry.budgets.<provider>]` | Optional cycle budget (`window = "daily"|"weekly"|"monthly"`, `limit_usd`, `limit_requests`, `limit_tokens`, `priority`) for provider-invariant burn-down tracking. |
 
-When `[accounting]` is configured, the router appends one metadata-only JSONL record per completed Chat generation after the response finishes. Both native and translated paths emit records, and streamed responses write after the terminal chunk.
+Telemetry is strictly metadata-only across all four ingress dialects (OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini) and every configured provider. Records capture route/provider metadata, timings (`routing_ms`, `connect_ms`, `ttft_ms`, `duration_ms`), normalized 5-part token mix (`input`, `cache_read`, `cache_write`, `output`, `reasoning`), normalized error class, API list cost, and non-reversible key fingerprints — never prompts, completions, bodies, or raw credentials.
 
-Each record carries only the fields `ts`, `model`, `provider`, `ingress`, `upstream`, `status`, `input_tokens`, `output_tokens`, `cached_tokens`, `duration_ms`, and `stream`. Records never contain bodies, prompts, headers, session IDs, or identities.
+Built-in provider-invariant `QuotaAdapter`s enrich the Targets view automatically when enabled: embedded CLIProxyAPI surfaces per-account health, cooldowns, passive Codex/Claude/Devin quota windows, and per-account request attribution; local fleets (`llama_cpp`, `strata`, `basalt`) report `/slots` utilization and `/props`/`/health` status; embedded Bifrost surfaces per-upstream key-pool status. When router client API keys are configured alongside `admin_key`, clients can also sign into the monitor with their own API key for a scoped read-only view filtered to their hashed key fingerprint.
 
-Metering is fail-open. The router drops write and rotation errors and never fails a request because of them. Once the file exceeds `max_file_bytes`, the router rotates it to `path.1` and keeps one prior generation.
-
-`router usage` aggregates the JSONL file into per-day and per-model rollups reporting request counts, error counts for status codes of 400 and above, and token sums.
+Recording is async and fail-open: write errors or queue saturation never fail or stall a generation. `router usage` reads `telemetry.db` directly (and remains compatible with legacy `.jsonl` files) with `--by day|model|provider` and `--import-jsonl FILE`.
 
 ## Opt-in search replacement
 

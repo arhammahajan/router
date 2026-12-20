@@ -93,6 +93,36 @@ func (m *Manager) Running() bool {
 	}
 }
 
+// ProviderSnapshots returns secret-free metadata snapshots of the upstream
+// providers configured in the running embedded Bifrost service. It returns nil
+// when the manager is nil, not running, or backed by a service that does not
+// expose provider snapshots.
+func (m *Manager) ProviderSnapshots() []ProviderSnapshot {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	running := m.svc != nil && m.shutdown == nil && !m.startFailed && m.finished != nil
+	if running {
+		select {
+		case <-m.finished:
+			running = false
+		default:
+		}
+	}
+	svc := m.svc
+	m.mu.Unlock()
+
+	if !running {
+		return nil
+	}
+	src, ok := svc.(providerSnapshotSource)
+	if !ok {
+		return nil
+	}
+	return src.ProviderSnapshots()
+}
+
 // Start validates the settings and, in Embedded mode only, builds the SDK
 // service and begins supervising it. Build failures return synchronously.
 // Start waits for the authenticated model endpoint and reports early Run

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -27,6 +28,8 @@ type Status struct {
 	ModelIDs        []string        // first 200 ids, sorted
 	Diagnostics     json.RawMessage // raw /diagnostics body; nil when unavailable
 	DiagnosticsNote string          // "" or e.g. "403 diagnostics_disabled"
+	TelemetryURL    string          // e.g. "http://127.0.0.1:4001", empty if [telemetry].listen is not configured
+	TelemetryLive   bool            // true if GET <TelemetryURL>/livez returns HTTP 200
 }
 
 // ModelInfo is one entry of the GET /v1/models listing.
@@ -135,7 +138,27 @@ func FetchStatus(ctx context.Context, opts Options) (Status, error) {
 	default:
 		st.DiagnosticsNote = fmt.Sprintf("diagnostics_status_%d", code)
 	}
+	if cfgPath := strings.TrimSpace(opts.RouterConfig); cfgPath != "" {
+		if cfg, err := config.Load(cfgPath); err == nil && cfg.Telemetry != nil && strings.TrimSpace(cfg.Telemetry.Listen) != "" {
+			st.TelemetryURL = "http://" + normalizeLoopbackHost(cfg.Telemetry.Listen)
+			if code, _, err := doGet(ctx, client, st.TelemetryURL+"/livez", ""); err == nil && code == 200 {
+				st.TelemetryLive = true
+			}
+		}
+	}
 	return st, nil
+}
+
+func normalizeLoopbackHost(listen string) string {
+	listen = strings.TrimSpace(listen)
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return listen
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return net.JoinHostPort(host, port)
 }
 
 // ListModels returns the GET /v1/models listing, sending

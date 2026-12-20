@@ -24,7 +24,7 @@ Flags `--host` and `--port` override `server.host` and `server.port`. On `SIGINT
 
 ## Companion tools
 
-The `router` CLI in `cmd/router` manages and inspects the router daemon (systemd-first with direct-spawn fallback), lists/picks models, validates configs offline, streams logs, and summarizes accounting usage:
+The `router` CLI in `cmd/router` manages and inspects the router daemon (systemd-first with direct-spawn fallback), lists/picks models, validates configs offline, streams logs, and summarizes telemetry usage:
 
 ```bash
 go build -o router ./cmd/router
@@ -36,7 +36,7 @@ go build -o router ./cmd/router
 ./router providers [--config PATH] [--json]
 ./router validate [--config PATH]
 ./router logs [--follow] [-n LINES]
-./router usage [--days N] [--by day|model] [--json] [PATH]
+./router usage [--days N] [--by day|model|provider] [--json] [PATH]
 ```
 
 Run `router help` to print the full command list.
@@ -59,7 +59,7 @@ See [Endpoints and protocol translation](docs/endpoints-and-translation.md) for 
 
 ## Documentation
 
-- [Configuration and CLI](docs/configuration.md) documents CLI flags, exit codes, `[server]`, `[retry]`, unified `[providers.*]` (`[providers.cliproxyapi]`, `[providers.bifrost]`, `[providers.llama_cpp]`, `[providers.strata]`, `[providers.basalt]`, and custom providers), `[[models]]`, `[aliases]`, capability overrides, `[catalog]`, `[discovery_cache]`, `[accounting]`, `[search]`, and diagnostics. Start with `[providers.cliproxyapi]` and [cliproxyapi.example.yaml](cliproxyapi.example.yaml) for the default setup, or `[providers.bifrost]` and [bifrost.example.json](bifrost.example.json) for Bifrost.
+- [Configuration and CLI](docs/configuration.md) documents CLI flags, exit codes, `[server]`, `[retry]`, unified `[providers.*]` (`[providers.cliproxyapi]`, `[providers.bifrost]`, `[providers.llama_cpp]`, `[providers.strata]`, `[providers.basalt]`, and custom providers), `[[models]]`, `[aliases]`, capability overrides, `[catalog]`, `[discovery_cache]`, `[telemetry]`, `[search]`, and diagnostics. Start with `[providers.cliproxyapi]` and [cliproxyapi.example.yaml](cliproxyapi.example.yaml) for the default setup, or `[providers.bifrost]` and [bifrost.example.json](bifrost.example.json) for Bifrost.
 - [Endpoints and protocol translation](docs/endpoints-and-translation.md) documents the shared IR architecture, HTTP endpoints, Gemini 4 extensions, reasoning translation, and all six bidirectional dialect pairs.
 - [Transport, security, and scope](docs/transport-and-security.md) documents client and upstream authentication, header isolation, retries, admission bounds, behavior changes compared to Python, known limits, and deferred milestones.
 - [Verification and release archives](docs/verification-and-releases.md) documents Go test commands and development release builds.

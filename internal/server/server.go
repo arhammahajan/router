@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arhammahajan/router/internal/accounting"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/router"
+	"github.com/arhammahajan/router/internal/telemetry"
 	"github.com/arhammahajan/router/internal/transport"
 )
 
@@ -30,10 +30,10 @@ type Server struct {
 	mux   *http.ServeMux
 	conns chan struct{}
 	gens  chan struct{}
-	// acc is the opt-in usage recorder, built only when
-	// [accounting] is configured; nil otherwise (every call site is
+	// tel is the opt-in SQLite telemetry recorder, built only when
+	// [telemetry] is configured; nil otherwise (every call site is
 	// nil-safe and the hot path is untouched).
-	acc *accounting.Recorder
+	tel *telemetry.Recorder
 }
 
 // New builds a Server from validated config. It performs no I/O: it
@@ -55,10 +55,20 @@ func NewWithRegistry(cfg *config.Config, reg *router.Registry) *Server {
 		conns: make(chan struct{}, cfg.Server.MaxConnections),
 		gens:  make(chan struct{}, cfg.Server.MaxGenerations),
 	}
-	// Usage metering is created only when the [accounting] section is
-	// present; a nil recorder leaves every request path untouched.
-	if cfg.Accounting != nil {
-		s.acc = accounting.New(cfg.Accounting.Path, cfg.Accounting.MaxFileBytes)
+	// Telemetry is created only when the [telemetry] section is present;
+	// fail-open on store errors so metering can never prevent serving.
+	if cfg.Telemetry != nil {
+		if st, err := telemetry.OpenStore(cfg.Telemetry.DBPath); err == nil {
+			pricer := telemetry.NewPricer(cfg.Telemetry.Pricing)
+			if saved, err := st.LoadPricingOverrides(context.Background()); err == nil {
+				for pat, rate := range saved {
+					pricer.SetOverride(pat, rate)
+				}
+			}
+			s.tel = telemetry.NewRecorder(st, pricer)
+		} else {
+			log.Printf("telemetry disabled (fail-open): %v", err)
+		}
 	}
 	s.mux.HandleFunc("/v1/chat/completions", s.handleChat)
 	s.mux.HandleFunc("/chat/completions", s.handleChat)
@@ -582,12 +592,14 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	// by the native and translated dispatches below — they only return
 	// after the response is finished (streams after the terminal chunk) —
 	// and it drops every error: metering can never fail a request.
-	if s.acc != nil {
+	if s.tel != nil {
 		var wantStream bool
 		_ = json.Unmarshal(probe["stream"], &wantStream)
-		var finishAccounting func(int)
-		w, finishAccounting = s.beginAccounting(w, config.DialectOpenAIChat, dest, model.Name, provider.Name, wantStream, start)
-		defer func() { finishAccounting(status) }()
+		effort, tier := extractRequestHints(probe, r.Header)
+		var finishTelemetry func(int)
+		w, r, finishTelemetry = s.beginTelemetry(w, r.WithContext(ctx), config.DialectOpenAIChat, dest, model.Name, modelName, provider, wantStream, effort, tier, start)
+		ctx = r.Context()
+		defer func() { finishTelemetry(status) }()
 	}
 	// Opt-in compat pre-step (Chat generation POST only, after the body
 	// and model checks above): strip a marked token, inject the native

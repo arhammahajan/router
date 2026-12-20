@@ -82,5 +82,11 @@ func ConfigSecrets(cfg *Config) []string {
 			collectMap(s.Headers, true)
 		}
 	}
+	if cfg.Telemetry != nil {
+		add(cfg.Telemetry.AdminKey)
+		for _, k := range cfg.Telemetry.RawKeySecrets {
+			add(k)
+		}
+	}
 	return out
 }

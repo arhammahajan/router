@@ -385,3 +385,146 @@ model = "demo-upstream"
 		t.Fatalf("usage bad --by = %d, want 2", code)
 	}
 }
+
+func TestUsageImportJSONL(t *testing.T) {
+	isolateEnv(t)
+
+	dir := t.TempDir()
+	jsonlPath := filepath.Join(dir, "accounting.jsonl")
+	dbPath := filepath.Join(dir, "telemetry.db")
+
+	lines := strings.Join([]string{
+		`{"ts":1795000000.0,"model":"claude-sonnet-4-5","provider":"anthropic","ingress":"anthropic","upstream":"anthropic","status":200,"input_tokens":1000,"output_tokens":200,"cached_tokens":100,"duration_ms":350,"stream":true}`,
+		`{"ts":1795000010.0,"model":"gpt-5","provider":"openai","ingress":"openai-chat","upstream":"openai-chat","status":200,"input_tokens":500,"output_tokens":100,"cached_tokens":0,"duration_ms":210,"stream":false}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(jsonlPath, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// First import.
+	code, stdout, stderr := captureBoth(t, func() int {
+		return run([]string{"usage", "--import-jsonl", jsonlPath, dbPath})
+	})
+	if code != 0 {
+		t.Fatalf("import-jsonl = (%d, out=%q, err=%q), want 0", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "imported 2 records") {
+		t.Fatalf("import-jsonl output = %q, want 'imported 2 records'", stdout)
+	}
+
+	// Read back via --by provider.
+	code, stdout, stderr = captureBoth(t, func() int {
+		return run([]string{"usage", "--by", "provider", dbPath})
+	})
+	if code != 0 {
+		t.Fatalf("usage --by provider = (%d, out=%q, err=%q), want 0", code, stdout, stderr)
+	}
+	for _, want := range []string{"anthropic", "openai"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("usage --by provider output missing %q:\n%s", want, stdout)
+		}
+	}
+
+	// Read back via --json and verify counts.
+	checkSummary := func() {
+		t.Helper()
+		code, stdout, stderr := captureBoth(t, func() int {
+			return run([]string{"usage", "--json", dbPath})
+		})
+		if code != 0 {
+			t.Fatalf("usage --json = (%d, out=%q, err=%q), want 0", code, stdout, stderr)
+		}
+		var summary struct {
+			Providers []struct {
+				Provider string `json:"provider"`
+				Requests int64  `json:"requests"`
+			} `json:"providers"`
+			Total struct {
+				Requests     int64 `json:"requests"`
+				InputTokens  int64 `json:"input_tokens"`
+				OutputTokens int64 `json:"output_tokens"`
+			} `json:"total"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &summary); err != nil {
+			t.Fatalf("unmarshal usage json: %v\n%s", err, stdout)
+		}
+		if summary.Total.Requests != 2 || summary.Total.InputTokens != 1500 || summary.Total.OutputTokens != 300 {
+			t.Fatalf("unexpected total rollup: %+v", summary.Total)
+		}
+		if len(summary.Providers) != 2 {
+			t.Fatalf("providers = %+v, want 2 entries", summary.Providers)
+		}
+	}
+	checkSummary()
+
+	// Re-running import-jsonl on the same file must be idempotent (no duplicate rows).
+	code, stdout, stderr = captureBoth(t, func() int {
+		return run([]string{"usage", "--import-jsonl", jsonlPath, dbPath})
+	})
+	if code != 0 {
+		t.Fatalf("re-import = (%d, out=%q, err=%q), want 0", code, stdout, stderr)
+	}
+	checkSummary()
+
+	// Missing file returns exit code 1 with error message.
+	missingPath := filepath.Join(dir, "does-not-exist.jsonl")
+	code, _, stderr = captureBoth(t, func() int {
+		return run([]string{"usage", "--import-jsonl", missingPath, dbPath})
+	})
+	if code != 1 || !strings.Contains(stderr, "import jsonl") {
+		t.Fatalf("missing file import = (%d, err=%q), want exit 1 with error message", code, stderr)
+	}
+}
+
+func TestPrintRouterStatusTelemetry(t *testing.T) {
+	t.Run("live", func(t *testing.T) {
+		_, stdout, _ := captureBoth(t, func() int {
+			printRouterStatus(routerctl.Status{
+				URL:           "http://127.0.0.1:4000",
+				Managed:       "systemd",
+				Livez:         true,
+				Ready:         true,
+				Models:        3,
+				TelemetryURL:  "http://127.0.0.1:4001",
+				TelemetryLive: true,
+			})
+			return 0
+		})
+		if !strings.Contains(stdout, "telemetry: http://127.0.0.1:4001 (live)") {
+			t.Fatalf("live status output missing telemetry line:\n%s", stdout)
+		}
+	})
+
+	t.Run("offline", func(t *testing.T) {
+		_, stdout, _ := captureBoth(t, func() int {
+			printRouterStatus(routerctl.Status{
+				URL:           "http://127.0.0.1:4000",
+				Managed:       "direct",
+				Livez:         true,
+				Ready:         true,
+				Models:        1,
+				TelemetryURL:  "http://127.0.0.1:4001",
+				TelemetryLive: false,
+			})
+			return 0
+		})
+		if !strings.Contains(stdout, "telemetry: http://127.0.0.1:4001 (offline)") {
+			t.Fatalf("offline status output missing telemetry line:\n%s", stdout)
+		}
+	})
+
+	t.Run("unconfigured", func(t *testing.T) {
+		_, stdout, _ := captureBoth(t, func() int {
+			printRouterStatus(routerctl.Status{
+				URL:     "http://127.0.0.1:4000",
+				Managed: "none",
+				Livez:   true,
+				Ready:   true,
+			})
+			return 0
+		})
+		if strings.Contains(stdout, "telemetry:") {
+			t.Fatalf("unconfigured status output should omit telemetry line:\n%s", stdout)
+		}
+	})
+}

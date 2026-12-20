@@ -1,15 +1,14 @@
-// Package usage aggregates the router's accounting JSONL (the opt-in
-// [accounting] records) into per-day and per-model rollups for
+// Package usage aggregates router telemetry (SQLite telemetry.db or legacy
+// accounting JSONL) into per-day, per-model, and per-provider rollups for
 // `router usage`.
 //
-// Load is tolerant: blank and malformed lines are skipped and a
-// truncated final line parses like any other. Aggregation counts
-// requests, errors (status >= 400) and input/output/cached token sums,
-// grouped by UTC day and by model. Rendering covers the human table
-// (1.2M-style token humanization) and the typed --json output.
+// Load auto-detects SQLite vs JSONL so `router usage` works seamlessly against
+// both the unified SQLite telemetry store and any legacy JSONL files.
 package usage
 
 import (
+	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -17,11 +16,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
-// Entry is one accounting record as written by the router's
-// [accounting] JSONL. Unknown members are ignored, so new record fields
-// stay loadable.
+// Entry is one completed generation loaded from SQLite or legacy JSONL.
 type Entry struct {
 	TS           float64 `json:"ts"`
 	Model        string  `json:"model"`
@@ -34,15 +33,17 @@ type Entry struct {
 	CachedTokens int64   `json:"cached_tokens"`
 	DurationMS   int64   `json:"duration_ms"`
 	Stream       bool    `json:"stream"`
+	CostUSD      float64 `json:"cost_usd,omitempty"`
 }
 
 // Rollup is the counted aggregate over a set of entries.
 type Rollup struct {
-	Requests     int64 `json:"requests"`
-	Errors       int64 `json:"errors"`
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
-	CachedTokens int64 `json:"cached_tokens"`
+	Requests     int64   `json:"requests"`
+	Errors       int64   `json:"errors"`
+	InputTokens  int64   `json:"input_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	CachedTokens int64   `json:"cached_tokens"`
+	CostUSD      float64 `json:"cost_usd,omitempty"`
 }
 
 func (r *Rollup) add(e Entry) {
@@ -53,6 +54,7 @@ func (r *Rollup) add(e Entry) {
 	r.InputTokens += e.InputTokens
 	r.OutputTokens += e.OutputTokens
 	r.CachedTokens += e.CachedTokens
+	r.CostUSD += e.CostUSD
 }
 
 // DayRollup aggregates one UTC calendar day (YYYY-MM-DD).
@@ -67,17 +69,73 @@ type ModelRollup struct {
 	Rollup
 }
 
-// Summary carries both groupings plus the window total.
-type Summary struct {
-	Days   []DayRollup   `json:"days"`
-	Models []ModelRollup `json:"models"`
-	Total  Rollup        `json:"total"`
+// ProviderRollup aggregates one provider name.
+type ProviderRollup struct {
+	Provider string `json:"provider"`
+	Rollup
 }
 
-// Load parses an accounting JSONL file. Blank and malformed lines are
-// skipped, and a final line without its trailing newline parses like any
-// other. A missing or unreadable file is an error; an empty file is not.
+// Summary carries day, model, and provider groupings plus the window total.
+type Summary struct {
+	Days      []DayRollup      `json:"days"`
+	Models    []ModelRollup    `json:"models"`
+	Providers []ProviderRollup `json:"providers,omitempty"`
+	Total     Rollup           `json:"total"`
+}
+
+var sqliteMagic = []byte("SQLite format 3\x00")
+
+// Load parses a telemetry SQLite database or legacy JSONL file.
 func Load(path string) ([]Entry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("read usage log: %w", err)
+	}
+	var hdr [16]byte
+	n, _ := f.Read(hdr[:])
+	_ = f.Close()
+
+	if n == len(sqliteMagic) && bytes.Equal(hdr[:], sqliteMagic) {
+		return loadSQLite(path)
+	}
+	return loadJSONL(path)
+}
+
+func loadSQLite(path string) ([]Entry, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("open telemetry db: %w", err)
+	}
+	defer db.Close()
+	rows, err := db.Query(`
+		SELECT ts, model, provider, ingress, upstream, status,
+		       input_tokens, output_tokens + reasoning_tokens, cache_read_tokens,
+		       duration_ms, stream, cost_usd
+		FROM requests ORDER BY ts ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("query telemetry db: %w", err)
+	}
+	defer rows.Close()
+	var out []Entry
+	for rows.Next() {
+		var e Entry
+		var tsMS int64
+		var stream int
+		if err := rows.Scan(
+			&tsMS, &e.Model, &e.Provider, &e.Ingress, &e.Upstream, &e.Status,
+			&e.InputTokens, &e.OutputTokens, &e.CachedTokens,
+			&e.DurationMS, &stream, &e.CostUSD,
+		); err != nil {
+			return nil, fmt.Errorf("scan telemetry row: %w", err)
+		}
+		e.TS = float64(tsMS) / 1000.0
+		e.Stream = stream != 0
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func loadJSONL(path string) ([]Entry, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read usage log: %w", err)
@@ -97,14 +155,12 @@ func Load(path string) ([]Entry, error) {
 	return out, nil
 }
 
-// Aggregate rolls entries up per UTC day and per model. days > 0 keeps
-// only entries whose UTC day falls inside the last `days` days counting
-// today as day 1; days <= 0 keeps everything. Days render ascending;
-// models sort by name.
+// Aggregate rolls entries up per UTC day, per model, and per provider.
 func Aggregate(entries []Entry, now time.Time, days int) Summary {
 	var s Summary
 	dayIdx := map[string]int{}
 	modelIdx := map[string]int{}
+	provIdx := map[string]int{}
 	cutoff := ""
 	if days > 0 {
 		cutoff = now.UTC().AddDate(0, 0, -(days - 1)).Format("2006-01-02")
@@ -131,9 +187,20 @@ func Aggregate(entries []Entry, now time.Time, days int) Summary {
 			m.add(e)
 			s.Models = append(s.Models, m)
 		}
+		if e.Provider != "" {
+			if i, ok := provIdx[e.Provider]; ok {
+				s.Providers[i].add(e)
+			} else {
+				provIdx[e.Provider] = len(s.Providers)
+				p := ProviderRollup{Provider: e.Provider}
+				p.add(e)
+				s.Providers = append(s.Providers, p)
+			}
+		}
 	}
 	sort.Slice(s.Days, func(i, j int) bool { return s.Days[i].Day < s.Days[j].Day })
 	sort.Slice(s.Models, func(i, j int) bool { return s.Models[i].Model < s.Models[j].Model })
+	sort.Slice(s.Providers, func(i, j int) bool { return s.Providers[i].Provider < s.Providers[j].Provider })
 	return s
 }
 
@@ -141,9 +208,7 @@ func dayOf(ts float64) string {
 	return time.Unix(int64(ts), 0).UTC().Format("2006-01-02")
 }
 
-// RenderTable renders the summary as a human table. by selects the
-// grouping: "day" (the default for anything else) or "model". Token
-// columns use 1.2M-style humanization and a TOTAL row closes the table.
+// RenderTable renders the summary as a human table. by selects "day", "model", or "provider".
 func RenderTable(s Summary, by string) string {
 	var b strings.Builder
 	head := func(first string) {
@@ -157,12 +222,18 @@ func RenderTable(s Summary, by string) string {
 			Humanize(r.OutputTokens) + "\t" +
 			Humanize(r.CachedTokens) + "\n")
 	}
-	if by == "model" {
+	switch by {
+	case "model":
 		head("MODEL")
 		for _, m := range s.Models {
 			row(m.Model, m.Rollup)
 		}
-	} else {
+	case "provider":
+		head("PROVIDER")
+		for _, p := range s.Providers {
+			row(p.Provider, p.Rollup)
+		}
+	default:
 		head("DAY")
 		for _, d := range s.Days {
 			row(d.Day, d.Rollup)
@@ -172,9 +243,6 @@ func RenderTable(s Summary, by string) string {
 	return alignColumns(b.String())
 }
 
-// alignColumns pads each tab-separated column to its widest cell with
-// two spaces between columns; the label column stays left-aligned and
-// the numeric columns right-align by padding on the left.
 func alignColumns(table string) string {
 	lines := strings.Split(strings.TrimSuffix(table, "\n"), "\n")
 	widths := make([]int, 6)
@@ -205,7 +273,6 @@ func alignColumns(table string) string {
 }
 
 // RenderJSON renders the typed --json output with two-space indentation.
-// A Summary always marshals, so the fallback is unreachable.
 func RenderJSON(s Summary) string {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -214,8 +281,7 @@ func RenderJSON(s Summary) string {
 	return string(b)
 }
 
-// Humanize renders a token count in 1.2M style: below a thousand the
-// exact number, then one decimal K/M/B with a trailing ".0" trimmed.
+// Humanize renders a token count in 1.2M style.
 func Humanize(n int64) string {
 	switch {
 	case n < 0:

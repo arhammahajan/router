@@ -159,6 +159,13 @@ func (s *embeddedService) Run(ctx context.Context) error {
 	}
 	s.server = srv
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if s.server == srv {
+			s.server = nil
+		}
+		s.mu.Unlock()
+	}()
 
 	serveDone := make(chan struct{})
 	defer close(serveDone)
@@ -187,6 +194,16 @@ func (s *embeddedService) Run(ctx context.Context) error {
 
 	s.shutdownClient()
 	return err
+}
+
+// isRunning reports whether the embedded HTTP server is active and not shutting down.
+func (s *embeddedService) isRunning() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.server != nil && !s.shuttingDown
 }
 
 // Shutdown gracefully drains the HTTP server and shuts down the Bifrost client

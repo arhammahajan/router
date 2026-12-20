@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"strconv"
@@ -24,6 +26,7 @@ import (
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/telemetry"
 )
 
 // Version is the User-Agent product token.
@@ -457,9 +460,13 @@ func (c *Client) Do(ctx context.Context, p *config.Provider, retry config.Retry,
 	if !ok || cap.Before(deadline) {
 		deadline = cap
 	}
+	probe := telemetry.ProbeFromContext(ctx)
 	attempt := 0
 	for {
 		attempt++
+		if probe != nil && attempt > 1 {
+			probe.SetRetries(attempt - 1)
+		}
 		res, retryable, rerr := c.attempt(ctx, p, retry, url, headers, body, stream, deadline, maxBytes)
 		if rerr == nil {
 			return res, nil
@@ -523,6 +530,24 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 		reqCtx = nc
 		defer cancel()
 	}
+	if probe := telemetry.ProbeFromContext(ctx); probe != nil {
+		var dialStart, tlsStart time.Time
+		trace := &httptrace.ClientTrace{
+			ConnectStart: func(_, _ string) { dialStart = time.Now() },
+			ConnectDone: func(_, _ string, _ error) {
+				if !dialStart.IsZero() {
+					probe.AddConnectDuration(time.Since(dialStart))
+				}
+			},
+			TLSHandshakeStart: func() { tlsStart = time.Now() },
+			TLSHandshakeDone: func(_ tls.ConnectionState, _ error) {
+				if !tlsStart.IsZero() {
+					probe.AddConnectDuration(time.Since(tlsStart))
+				}
+			},
+		}
+		reqCtx = httptrace.WithClientTrace(reqCtx, trace)
+	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		if stream {
@@ -556,6 +581,9 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 		// left is ambiguous and never replayed.
 		return nil, retry.ConnectErrors && isPreSend(err), &attemptError{RouterError: &protocol.RouterError{Status: 502,
 			Code: protocol.CodeUpstreamBad, Msg: "Upstream request failed"}}
+	}
+	if probe := telemetry.ProbeFromContext(ctx); probe != nil {
+		probe.ObserveHeaders(p.Name, resp.Header, time.Now())
 	}
 	if isRedirect(resp.StatusCode) {
 		resp.Body.Close()
@@ -595,10 +623,10 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 			// preserve status/body/Retry-After; intermediate retries
 			// discard it by looping.
 			return &Result{Status: resp.StatusCode, Header: resp.Header,
-					Body: b, Failed: true}, true, &attemptError{
-					RouterError: upErr(resp.StatusCode),
-					retryAfter:  ra,
-				}
+				Body: b, Failed: true}, true, &attemptError{
+				RouterError: upErr(resp.StatusCode),
+				retryAfter:  ra,
+			}
 		}
 		if stream {
 			// Error statuses never stream: cancel the header context only

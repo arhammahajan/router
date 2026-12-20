@@ -49,10 +49,20 @@ api_key = "replace-this-proxy-key"
 # [aliases.anthropic]
 # "claude-sonnet-4-5" = "opencode-go/claude-sonnet-4-5"
 
-# Opt-in usage metering: one metadata-only JSONL record per completed
-# generation (never bodies, prompts, headers or identities). Uncomment to
-# enable; `router usage` aggregates the file. Records rotate to
-# usage.jsonl.1 once the file exceeds the bound, keeping one generation.
-# [accounting]
-# path = "${HOME}/.local/state/router/usage.jsonl"
-# max_file_bytes = 104857600
+# Opt-in unified telemetry & embedded usage monitor: strictly metadata-only
+# SQLite store (never prompts, bodies, headers, or raw secrets). Set `listen`
+# to serve the dot-matrix monitor UI and API on a separate port; omit `listen`
+# for headless SQLite recording only (`router usage` reads the same DB).
+# [telemetry]
+# db_path = "${HOME}/.local/state/router/telemetry.db"
+# listen = "127.0.0.1:4001"
+# admin_key_env = "ROUTER_TELEMETRY_ADMIN_KEY"
+# retention_days = 90
+# currency = "USD"
+# backup_interval_hours = 24
+# backup_keep = 7
+# pricing_sync_url = "openrouter"
+# pricing_sync_interval_hours = 24
+# [telemetry.budgets.cliproxyapi]
+# window = "weekly"
+# limit_usd = 100.0

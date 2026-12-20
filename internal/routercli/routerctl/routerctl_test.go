@@ -922,3 +922,124 @@ func TestRestartDirect(t *testing.T) {
 		t.Fatalf("signals = %v", rec.signals)
 	}
 }
+
+func writeTestTelemetryConfig(t *testing.T, dir, telemetryBlock string) string {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	cfgPath := filepath.Join(dir, "router.toml")
+	body := `
+[server]
+auth_mode = "none"
+allow_dynamic_routes = false
+
+[retry]
+max_attempts = 1
+
+[providers.up]
+dialect = "openai-chat"
+base_url = "https://api.example.com/v1"
+api_key = "dummy-key"
+
+[[models]]
+name = "demo"
+provider = "up"
+model = "demo-upstream"
+` + telemetryBlock
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cfgPath
+}
+
+func TestFetchStatusTelemetry(t *testing.T) {
+	routerSrv, _ := statusServer(t, 200, 403)
+	defer routerSrv.Close()
+
+	t.Run("live telemetry server", func(t *testing.T) {
+		p := testPaths(t)
+		telSrv := livezServer(t, http.StatusOK)
+		defer telSrv.Close()
+
+		listen := strings.TrimPrefix(telSrv.URL, "http://")
+		cfgPath := writeTestTelemetryConfig(t, t.TempDir(), fmt.Sprintf(`
+[telemetry]
+db_path = %q
+listen = %q
+`, filepath.Join(t.TempDir(), "telemetry.db"), listen))
+
+		opts := statusOpts(p, routerSrv.URL, failingExec)
+		opts.RouterConfig = cfgPath
+		st, err := FetchStatus(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("FetchStatus: %v", err)
+		}
+		if st.TelemetryURL != telSrv.URL {
+			t.Fatalf("TelemetryURL = %q, want %q", st.TelemetryURL, telSrv.URL)
+		}
+		if !st.TelemetryLive {
+			t.Fatal("TelemetryLive = false, want true")
+		}
+	})
+
+	t.Run("unreachable telemetry server", func(t *testing.T) {
+		p := testPaths(t)
+		// Start and immediately close a server to obtain an unbound loopback port.
+		telSrv := livezServer(t, http.StatusOK)
+		listen := strings.TrimPrefix(telSrv.URL, "http://")
+		wantURL := telSrv.URL
+		telSrv.Close()
+
+		cfgPath := writeTestTelemetryConfig(t, t.TempDir(), fmt.Sprintf(`
+[telemetry]
+db_path = %q
+listen = %q
+`, filepath.Join(t.TempDir(), "telemetry.db"), listen))
+
+		opts := statusOpts(p, routerSrv.URL, failingExec)
+		opts.RouterConfig = cfgPath
+		st, err := FetchStatus(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("FetchStatus must not fail when telemetry is unreachable: %v", err)
+		}
+		if st.TelemetryURL != wantURL {
+			t.Fatalf("TelemetryURL = %q, want %q", st.TelemetryURL, wantURL)
+		}
+		if st.TelemetryLive {
+			t.Fatal("TelemetryLive = true, want false")
+		}
+	})
+
+	t.Run("telemetry omitted in config", func(t *testing.T) {
+		p := testPaths(t)
+		cfgPath := writeTestTelemetryConfig(t, t.TempDir(), "")
+
+		opts := statusOpts(p, routerSrv.URL, failingExec)
+		opts.RouterConfig = cfgPath
+		st, err := FetchStatus(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("FetchStatus: %v", err)
+		}
+		if st.TelemetryURL != "" {
+			t.Fatalf("TelemetryURL = %q, want empty", st.TelemetryURL)
+		}
+		if st.TelemetryLive {
+			t.Fatal("TelemetryLive = true, want false")
+		}
+	})
+
+	t.Run("normalize wildcard host", func(t *testing.T) {
+		cases := map[string]string{
+			"127.0.0.1:4001": "127.0.0.1:4001",
+			"0.0.0.0:4001":   "127.0.0.1:4001",
+			"[::]:4001":      "127.0.0.1:4001",
+			":4001":          "127.0.0.1:4001",
+			"[::1]:4001":     "[::1]:4001",
+		}
+		for in, want := range cases {
+			if got := normalizeLoopbackHost(in); got != want {
+				t.Errorf("normalizeLoopbackHost(%q) = %q, want %q", in, got, want)
+			}
+		}
+	})
+}

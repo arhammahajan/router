@@ -233,11 +233,13 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	// finished after the dispatch returns with the downstream bytes
 	// Gemini-shaped on every exit of this ingress. The fail closure keeps
 	// the unwrapped writer; those errors still record with zero tokens.
-	if s.acc != nil {
-		var finishAccounting func(int)
-		w, finishAccounting = s.beginAccounting(w, config.DialectGemini, dest, model.Name, provider.Name,
-			call.method == "streamGenerateContent", start)
-		defer func() { finishAccounting(status) }()
+	if s.tel != nil {
+		effort, tier := extractRequestHints(nil, r.Header)
+		var finishTelemetry func(int)
+		w, r, finishTelemetry = s.beginTelemetry(w, r.WithContext(ctx), config.DialectGemini, dest, model.Name, call.name, provider,
+			call.method == "streamGenerateContent", effort, tier, start)
+		ctx = r.Context()
+		defer func() { finishTelemetry(status) }()
 	}
 	// Opt-in compat pre-step (Gemini generation POST only): collect
 	// carrier tokens, consume sessionId and validate/mutate the effort

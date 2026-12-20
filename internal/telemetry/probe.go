@@ -1,0 +1,143 @@
+package telemetry
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type probeCtxKey struct{}
+
+// RequestProbe is an optional per-request collector carried on context.Context
+// when telemetry is enabled. Transport attaches connect timing, retry counts,
+// and passive rate-limit headers here without touching any hot-path behavior.
+type RequestProbe struct {
+	mu        sync.Mutex
+	ConnectMS int64
+	Retries   int
+	RateLimit *RateLimitObservation
+}
+
+// WithProbe attaches a RequestProbe to ctx.
+func WithProbe(ctx context.Context, p *RequestProbe) context.Context {
+	if p == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, probeCtxKey{}, p)
+}
+
+// ProbeFromContext extracts the RequestProbe if telemetry is active on ctx.
+func ProbeFromContext(ctx context.Context) *RequestProbe {
+	if ctx == nil {
+		return nil
+	}
+	p, _ := ctx.Value(probeCtxKey{}).(*RequestProbe)
+	return p
+}
+
+// AddConnectDuration adds dial/TLS handshake latency in milliseconds.
+func (p *RequestProbe) AddConnectDuration(d time.Duration) {
+	if p == nil || d <= 0 {
+		return
+	}
+	p.mu.Lock()
+	p.ConnectMS += d.Milliseconds()
+	p.mu.Unlock()
+}
+
+// SetRetries records the number of retries performed (attempt - 1).
+func (p *RequestProbe) SetRetries(n int) {
+	if p == nil || n < 0 {
+		return
+	}
+	p.mu.Lock()
+	if n > p.Retries {
+		p.Retries = n
+	}
+	p.mu.Unlock()
+}
+
+// ObserveHeaders passively parses standard OpenAI/Anthropic/generic rate-limit
+// response headers without ever touching secrets or response bodies.
+func (p *RequestProbe) ObserveHeaders(provider string, h http.Header, now time.Time) {
+	if p == nil || len(h) == 0 || provider == "" {
+		return
+	}
+	obs, ok := ParseRateLimitHeaders(provider, h, now)
+	if !ok {
+		return
+	}
+	p.mu.Lock()
+	p.RateLimit = &obs
+	p.mu.Unlock()
+}
+
+// Snapshot returns a thread-safe copy of the collected transport metrics.
+func (p *RequestProbe) Snapshot() (connectMS int64, retries int, rl *RateLimitObservation) {
+	if p == nil {
+		return 0, 0, nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.RateLimit != nil {
+		cp := *p.RateLimit
+		rl = &cp
+	}
+	return p.ConnectMS, p.Retries, rl
+}
+
+// ParseRateLimitHeaders extracts standard rate-limit headers from an upstream
+// HTTP response (OpenAI `x-ratelimit-*`, Anthropic `anthropic-ratelimit-*`).
+func ParseRateLimitHeaders(provider string, h http.Header, now time.Time) (RateLimitObservation, bool) {
+	obs := RateLimitObservation{Provider: provider, ObservedAt: now.UTC()}
+	found := false
+
+	parseInt := func(names ...string) int64 {
+		for _, n := range names {
+			if v := strings.TrimSpace(h.Get(n)); v != "" {
+				if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed >= 0 {
+					found = true
+					return parsed
+				}
+			}
+		}
+		return 0
+	}
+	parseReset := func(names ...string) time.Time {
+		for _, n := range names {
+			v := strings.TrimSpace(h.Get(n))
+			if v == "" {
+				continue
+			}
+			// RFC3339 timestamp (Anthropic)
+			if t, err := time.Parse(time.RFC3339, v); err == nil {
+				found = true
+				return t.UTC()
+			}
+			// Duration like "1s", "500ms", "1m30s" (OpenAI)
+			if d, err := time.ParseDuration(v); err == nil && d >= 0 {
+				found = true
+				return now.UTC().Add(d)
+			}
+			// Plain seconds
+			if sec, err := strconv.ParseFloat(v, 64); err == nil && sec >= 0 {
+				found = true
+				return now.UTC().Add(time.Duration(sec * float64(time.Second)))
+			}
+		}
+		return time.Time{}
+	}
+
+	obs.LimitRequests = parseInt("x-ratelimit-limit-requests", "anthropic-ratelimit-requests-limit")
+	obs.RemainingRequests = parseInt("x-ratelimit-remaining-requests", "anthropic-ratelimit-requests-remaining")
+	obs.ResetRequestsAt = parseReset("x-ratelimit-reset-requests", "anthropic-ratelimit-requests-reset")
+
+	obs.LimitTokens = parseInt("x-ratelimit-limit-tokens", "anthropic-ratelimit-tokens-limit", "anthropic-ratelimit-input-tokens-limit")
+	obs.RemainingTokens = parseInt("x-ratelimit-remaining-tokens", "anthropic-ratelimit-tokens-remaining", "anthropic-ratelimit-input-tokens-remaining")
+	obs.ResetTokensAt = parseReset("x-ratelimit-reset-tokens", "anthropic-ratelimit-tokens-reset", "anthropic-ratelimit-input-tokens-reset")
+
+	return obs, found
+}

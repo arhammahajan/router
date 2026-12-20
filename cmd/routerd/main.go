@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -26,6 +27,8 @@ import (
 	"github.com/arhammahajan/router/internal/discovery"
 	"github.com/arhammahajan/router/internal/redact"
 	"github.com/arhammahajan/router/internal/server"
+	"github.com/arhammahajan/router/internal/telemetry"
+	telemetryui "github.com/arhammahajan/router/internal/telemetry/ui"
 )
 
 // drainTimeout bounds graceful shutdown: in-flight requests may complete
@@ -208,6 +211,11 @@ func run(args []string) int {
 		return 2
 	}
 	srv := server.New(cfg)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		srv.CloseTelemetry(ctx)
+	}()
 	// Workers perform no I/O until the composition root below runs the
 	// first bounded refreshes. Server construction stays I/O-free.
 	var catWorker *discovery.Worker
@@ -350,6 +358,86 @@ func run(args []string) int {
 	if sigCtx.Err() != nil {
 		return 0
 	}
+	// Optional standalone telemetry UI + API server on its own configurable listen address.
+	var targetMgr *telemetry.TargetManager
+	var telLn net.Listener
+	var telHTTP *http.Server
+	if cfg.Telemetry != nil && srv.Telemetry() != nil {
+		targetMgr = telemetry.NewTargetManager(srv.Telemetry().Store(), srv.Telemetry(), cfg.Telemetry, providerLister(cfg, srv))
+		if clipMgr.Mode() == cliproxy.Embedded {
+			targetMgr.RegisterAdapter(telemetry.NewCLIProxyQuotaAdapter(config.CLIProxyAPIProviderName, clipMgr))
+			rec := srv.Telemetry()
+			clipMgr.OnUsageAttribution(func(ua cliproxy.UsageAttribution) {
+				if ua.AuthID == "" {
+					return
+				}
+				rec.AttributeAccount(
+					config.CLIProxyAPIProviderName,
+					ua.Model,
+					ua.Alias,
+					config.CLIProxyAPIProviderName+":"+ua.AuthID,
+					ua.CompletedAt,
+				)
+			})
+		}
+		if bfMgr.Mode() == bifrost.Embedded {
+			targetMgr.RegisterAdapter(telemetry.NewBifrostQuotaAdapter(config.BifrostProviderName, bfMgr))
+		}
+		if cfg.Llama != nil && len(cfg.Llama.Servers) > 0 {
+			targetMgr.RegisterAdapter(telemetry.NewLocalFleetQuotaAdapter(cfg.Llama, nil))
+		}
+		backupMgr := telemetry.NewBackupManager(srv.Telemetry().Store(), cfg.Telemetry.DBPath, cfg.Telemetry)
+		backupMgr.Start(sigCtx)
+		defer backupMgr.Stop()
+
+		var pricingSyncer *telemetry.PricingSyncer
+		if cfg.Telemetry.PricingSyncURL != "" {
+			interval := time.Duration(cfg.Telemetry.PricingSyncIntervalHours) * time.Hour
+			pricingSyncer = telemetry.NewPricingSyncer(cfg.Telemetry.PricingSyncURL, interval, srv.Telemetry().Pricer(), nil)
+			pricingSyncer.Start(sigCtx)
+			defer pricingSyncer.Stop()
+		}
+
+		// Seed initial adapter snapshots synchronously (bounded) so the very first
+		// /api/targets response already includes live provider/account capacity.
+		initCtx, initCancel := context.WithTimeout(sigCtx, 3*time.Second)
+		_ = targetMgr.SnapshotOnce(initCtx, time.Now().UTC())
+		initCancel()
+		defer targetMgr.Stop()
+		if cfg.Telemetry.Listen != "" {
+			var err error
+			telLn, err = net.Listen("tcp", cfg.Telemetry.Listen)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "routerd: telemetry listen: %v\n", err)
+				return 1
+			}
+			assets, _ := telemetryui.Assets()
+			telSrv := telemetry.NewHTTPServer(cfg.Telemetry, srv.Telemetry(), targetMgr, assets, server.BuildVersion)
+			telSrv.SetBackupManager(backupMgr)
+			telSrv.SetPricingSyncer(pricingSyncer)
+			if len(cfg.Server.APIKeys) > 0 {
+				telSrv.SetClientAPIKeys(cfg.Server.APIKeys)
+			}
+			telHTTP = &http.Server{
+				Addr:              telLn.Addr().String(),
+				Handler:           telSrv.Handler(),
+				ReadHeaderTimeout: 10 * time.Second,
+				IdleTimeout:       60 * time.Second,
+			}
+			go func() {
+				fmt.Fprintf(os.Stderr, "routerd telemetry listening on http://%s\n", telLn.Addr())
+				if err := telHTTP.Serve(telLn); err != nil && err != http.ErrServerClosed && !errors.Is(err, net.ErrClosed) {
+					fmt.Fprintf(os.Stderr, "routerd: telemetry serve: %v\n", err)
+				}
+			}()
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+				defer cancel()
+				_ = telHTTP.Shutdown(ctx)
+			}()
+		}
+		targetMgr.Start(sigCtx)
+	}
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -409,6 +497,40 @@ func runOnlineCheck(cfg *config.Config, catWorker *discovery.Worker, llamaWorker
 		cancel()
 	}
 	return nil
+}
+
+// providerLister builds a provider-invariant snapshot callback for TargetManager
+// using the router's pinned Registry snapshot and static config.
+func providerLister(cfg *config.Config, srv *server.Server) func() []telemetry.ProviderInfo {
+	return func() []telemetry.ProviderInfo {
+		snap := srv.Registry().Current()
+		per := snap.ProviderEnabledRoutes()
+		names := snap.ProviderNames()
+		out := make([]telemetry.ProviderInfo, 0, len(names))
+		for _, name := range names {
+			kind := "generic"
+			var dialects []string
+			if p, ok := cfg.Providers[name]; ok && p != nil {
+				if p.Kind != "" {
+					kind = p.Kind
+				}
+				dialects = append([]string(nil), p.SupportedDialects...)
+			} else if snap.HasLlamaProvider(name) {
+				kind = "llama_cpp"
+			}
+			reachKnown := snap.IsUnreachable(name) || snap.HasLlamaProvider(name)
+			reachable := !snap.IsUnreachable(name)
+			out = append(out, telemetry.ProviderInfo{
+				Name:          name,
+				Kind:          kind,
+				Reachable:     reachable,
+				ReachKnown:    reachKnown,
+				EnabledRoutes: per[name],
+				Dialects:      dialects,
+			})
+		}
+		return out
+	}
 }
 
 // clipSettings maps optional config to the embedded proxy lifecycle.
