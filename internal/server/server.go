@@ -269,23 +269,36 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request) ([]byte, *prot
 }
 
 // resolveModel pins the current registry snapshot and maps a public name
-// to its route. Handlers that also need capability facts keep their pin and
-// call resolveSnapshotModel so resolution and planning use the same state.
-func (s *Server) resolveModel(name string) (*config.Model, *config.Provider, *protocol.RouterError) {
-	return resolveSnapshotModel(s.reg.Current(), name)
+// to its route for one ingress dialect. Handlers that also need capability
+// facts keep their pin and call resolveSnapshotModel so resolution and
+// planning use the same state.
+func (s *Server) resolveModel(ingress, name string) (*config.Model, *config.Provider, *protocol.RouterError) {
+	return resolveSnapshotModel(s.reg.Current(), ingress, name)
 }
 
-func resolveSnapshotModel(snap *router.Snapshot, name string) (*config.Model, *config.Provider, *protocol.RouterError) {
-	m, p, fault := snap.Resolve(name)
+// resolveSnapshotModel resolves name on the pinned snapshot, applying the
+// router-level [aliases] layer for the ingress dialect first. An alias
+// resolves to its target route, so the returned model carries the target's
+// canonical name; faults on an alias name both the alias and the target.
+func resolveSnapshotModel(snap *router.Snapshot, ingress, name string) (*config.Model, *config.Provider, *protocol.RouterError) {
+	m, p, fault, alias := snap.ResolveFor(ingress, name)
 	switch fault {
 	case router.Found:
 		return m, p, nil
 	case router.UnmappedCatalog:
+		subject := fmt.Sprintf("Model %q", name)
+		if alias.Matched {
+			subject = fmt.Sprintf("Model %q (alias for %q)", name, alias.Target)
+		}
 		return nil, nil, &protocol.RouterError{Status: 404, Code: "model_endpoint_unknown",
-			Msg: fmt.Sprintf("Model %q is listed by the catalog but its endpoint compatibility "+
-				"is unknown. Configure catalog.model_providers or an explicit [[models]] route "+
-				"after reviewing the provider endpoint.", name)}
+			Msg: subject + " is listed by the catalog but its endpoint compatibility " +
+				"is unknown. Configure catalog.model_providers or an explicit [[models]] route " +
+				"after reviewing the provider endpoint."}
 	default: // router.DisabledReserved | router.NotFound
+		if alias.Matched {
+			return nil, nil, &protocol.RouterError{Status: 404, Code: "model_not_found",
+				Msg: fmt.Sprintf("Model %q is an alias for %q, which is not served by this router", name, alias.Target)}
+		}
 		return nil, nil, &protocol.RouterError{Status: 404, Code: "model_not_found",
 			Msg: fmt.Sprintf("Model %q is not served by this router", name)}
 	}
@@ -394,6 +407,11 @@ func (s *Server) DiagnosticsPayload() []byte {
 		"catalog":          snap.CatalogStatus(catEnabled, catURL, sanitize, catInterval, now),
 		"llama_cpp":        snap.LlamaStatus(llamaEnabled, s.reg.LlamaOrder(), llamaInterval, now, sanitize),
 		"discovery_cache":  cache,
+	}
+	// The aliases key appears only when [aliases] is configured, so the
+	// diagnostics contract is unchanged for configs without it.
+	if aliases := snap.AliasReport(); aliases != nil {
+		body["aliases"] = aliases
 	}
 	sanitized, _ := s.reg.SanitizeReport(body).(map[string]any)
 	out, _ := json.Marshal(sanitized)
@@ -550,7 +568,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	// One pinned snapshot supplies route, provider and canonical
 	// capability facts for the whole request; never repin afterwards.
 	snap := s.reg.Current()
-	model, provider, resolveErr := resolveSnapshotModel(snap, modelName)
+	model, provider, resolveErr := resolveSnapshotModel(snap, config.DialectOpenAIChat, modelName)
 	if resolveErr != nil {
 		status = resolveErr.Status
 		s.writeChatError(w, *resolveErr)

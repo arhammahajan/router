@@ -190,8 +190,8 @@ func run(args []string) int {
 		return 2
 	}
 	if *verbose {
-		fmt.Fprintf(os.Stderr, "routerd: debug config_loaded providers=%d configured_models=%d catalog=%t llama=%t cache=%t\n",
-			len(cfg.Providers), len(cfg.Models), cfg.Catalog != nil, cfg.Llama != nil, cfg.DiscoveryCache != nil)
+		fmt.Fprintf(os.Stderr, "routerd: debug config_loaded providers=%d configured_models=%d aliases=%d catalog=%t llama=%t cache=%t\n",
+			len(cfg.Providers), len(cfg.Models), cfg.Aliases.Len(), cfg.Catalog != nil, cfg.Llama != nil, cfg.DiscoveryCache != nil)
 	}
 	if *validate {
 		// No App/probes/network/cache I/O: config validation only.

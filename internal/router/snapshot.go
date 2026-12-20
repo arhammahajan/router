@@ -102,6 +102,11 @@ type Snapshot struct {
 	// llamaPolicies holds per-server limit policies keyed by server name
 	// when coexisting local fleets configure distinct policies.
 	llamaPolicies map[string]*capability.LlamaLimitPolicy
+	// aliases is the validated [aliases] table (nil when absent),
+	// deep-copied from config at New and shared read-only by every
+	// snapshot rebuilt from the static seed. Aliases add no routes: they
+	// never count toward readiness and never appear in listings.
+	aliases *config.Aliases
 }
 
 // New builds an immutable snapshot from validated config. It deep-copies
@@ -128,6 +133,7 @@ func New(cfg *config.Config) *Snapshot {
 		llamaCaps:           map[string]capability.Contract{},
 		llamaRuntime:        map[string]capability.LocalRuntime{},
 		llamaPolicies:       map[string]*capability.LlamaLimitPolicy{},
+		aliases:             cfg.Aliases.Clone(),
 	}
 	if cfg.Llama != nil {
 		s.llamaPolicy = capability.NewLlamaLimitPolicy(cfg.Llama.ContextFallback, cfg.Llama.LimitOverrides)

@@ -151,7 +151,7 @@ supported = false
 		t.Fatalf("alias override must not apply: %v", r["tools"])
 	}
 	// Alias resolves to same canonical rendering.
-	m, _, rerr := s.resolveModel("alias-a")
+	m, _, rerr := s.resolveModel(config.DialectOpenAIChat, "alias-a")
 	if rerr != nil || m.Name != "real" {
 		t.Fatalf("alias resolve: %+v %v", m, rerr)
 	}

@@ -394,6 +394,7 @@ func buildSnapshot(static *Snapshot, trusted map[string]*config.Provider, order 
 		llamaRuntime:        map[string]capability.LocalRuntime{},
 		llamaPolicy:         static.llamaPolicy.Clone(),
 		llamaPolicies:       cloneLlamaPolicies(static.llamaPolicies),
+		aliases:             static.aliases, // immutable after New; shared read-only
 	}
 	for k, v := range static.index {
 		s.index[k] = v

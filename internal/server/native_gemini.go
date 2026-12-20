@@ -213,7 +213,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	// preamble keeps the path-owned model/method (never startPreamble,
 	// which reads a body "model").
 	snap := s.reg.Current()
-	model, provider, merr := resolveSnapshotModel(snap, call.name)
+	model, provider, merr := resolveSnapshotModel(snap, config.DialectGemini, call.name)
 	if merr != nil {
 		if merr.Code != "model_not_found" {
 			fail(merr.Status, *merr)

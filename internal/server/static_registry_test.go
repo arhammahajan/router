@@ -220,7 +220,7 @@ model = "x"
 	s := New(cfg)
 	cfg.Models[0].Name = "mutated"
 	cfg.Providers["up"].BaseURL = "http://127.0.0.1:1"
-	if _, _, rerr := s.resolveModel("a"); rerr != nil {
+	if _, _, rerr := s.resolveModel(config.DialectOpenAIChat, "a"); rerr != nil {
 		t.Fatalf("snapshot must be pinned, got %v", rerr)
 	}
 }
@@ -245,7 +245,7 @@ k = "v"
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _, _ = s.resolveModel("a")
+			_, _, _ = s.resolveModel(config.DialectOpenAIChat, "a")
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
 			rec2 := httptest.NewRecorder()

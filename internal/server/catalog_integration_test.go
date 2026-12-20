@@ -137,7 +137,7 @@ func TestCatalogRouteServesGeneration(t *testing.T) {
 func TestCatalogUnmapped404(t *testing.T) {
 	srv, _ := newCatalogHarness(t, &catalogScript{}, nil)
 	// Direct resolve mapping keeps the typed fault covered in-unit.
-	if _, _, rerr := srv.resolveModel("ghost"); rerr == nil || rerr.Code != "model_endpoint_unknown" {
+	if _, _, rerr := srv.resolveModel(config.DialectOpenAIChat, "ghost"); rerr == nil || rerr.Code != "model_endpoint_unknown" {
 		t.Fatalf("unmapped must be model_endpoint_unknown, got %+v", rerr)
 	}
 	rs := httptest.NewServer(srv.Handler())

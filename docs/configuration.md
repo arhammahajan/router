@@ -310,7 +310,7 @@ Configure explicit model routes with `[[models]]` tables.
 | `name` | Canonical public model name. |
 | `provider` | Configured provider name. |
 | `model` | Upstream model identifier. |
-| `aliases` | Optional list of alias names sharing the route destination. |
+| `aliases` | Optional list of alias names sharing the route destination. For aliases that can target discovered routes or apply to one ingress endpoint only, use [`[aliases]`](#model-aliases). |
 | `metadata` | Retained metadata table served on `GET /v1/models`. |
 | `enabled` | Boolean controlling route availability. Defaults to `true`. |
 | `dialect` | Optional upstream dialect override. Supported values are `openai-chat`, `openai-responses`, `anthropic`, and `gemini`. |
@@ -320,6 +320,59 @@ Setting `enabled = false` reserves the model `name` and all `aliases` and return
 Route `dialect` selects the actual upstream protocol for the route. Omitting `dialect` or setting it equal to the provider dialect inherits the provider default. Aliases share the route destination. Catalog, llama.cpp, and dynamic routes inherit their provider's default dialect.
 
 The effective route destination controls dispatch, URL construction, codecs, native forwarding, translated headers, and session-body consumption. Credentials remain provider-owned. When `auth_header` is omitted, the auth header follows the destination dialect when the provider natively supports it (for example `x-api-key` for Anthropic on a multi-dialect provider) and otherwise follows the provider's default dialect (for example a single-dialect Chat provider still sends its Bearer credential on an Anthropic route override); setting `auth_header` always pins the header explicitly. A route dialect override does not grant token-count support. Both the route destination and the provider's `count_tokens` policy must allow token counting. Diagnostics continue to report the configured provider default dialect.
+
+## Model aliases
+
+Configure static, router-level model aliases in `[aliases]`. An alias maps a client-facing model name to another public route name. It never names a provider, upstream model ID, or dialect, so aliases keep working when you switch the upstream (for example from CLIProxyAPI to Bifrost) as long as the target route name exists.
+
+```toml
+# Applies on every ingress endpoint.
+[aliases.global]
+sonnet = "opencode-go/claude-sonnet-4-5"
+fast   = "opencode-go/gpt-5-mini"
+
+# Applies only to Anthropic Messages ingress (/v1/messages, count_tokens).
+[aliases.anthropic]
+"claude-sonnet-4-5" = "opencode-go/claude-sonnet-4-5"
+fast                = "opencode-go/glm-4.6"   # overrides the global "fast" here
+
+[aliases.openai-responses]   # /v1/responses
+"gpt-5-codex" = "opencode-go/gpt-5-codex"
+
+# [aliases.openai-chat]      # /v1/chat/completions
+# [aliases.gemini]           # /v1beta/models/{model}:...
+```
+
+| Scope | Applies to |
+| --- | --- |
+| `global` | Every ingress endpoint. |
+| `openai-chat` | OpenAI Chat Completions ingress. |
+| `openai-responses` | OpenAI Responses ingress. |
+| `anthropic` | Anthropic Messages ingress, including `count_tokens`. |
+| `gemini` | Gemini `generateContent` and `streamGenerateContent` ingress (the alias is the model segment of the URL path). |
+
+Resolution order for a requested model name:
+
+1. The alias table for the request's ingress endpoint.
+2. The `global` alias table.
+3. Normal route resolution: explicit `[[models]]` routes, then local llama.cpp, Strata, and Basalt routes, then catalog routes, then dynamic `provider/model-id` routes.
+
+When an alias matches, the router resolves its target exactly as if the client had requested the target. The request inherits the target's provider, destination dialect, passthrough behavior, capability facts, effort gating, and session affinity, and the upstream request body carries the target's upstream model ID. Translated responses report the target's public route name. Native passthrough responses are forwarded unchanged.
+
+Rules:
+
+- Aliases resolve one hop. A target may not itself be an alias name in any scope. This is rejected at startup.
+- An ingress-scoped alias overrides a `global` alias of the same name on that ingress only.
+- Alias names may not collide with explicit `[[models]]` names or `[[models]].aliases`, including disabled entries. This is rejected at startup.
+- Aliases take precedence over discovered llama.cpp, Strata, Basalt, and catalog routes with the same name. A discovery refresh can never silently change what an alias means. Diagnostics report the shadowing.
+- Targets are not required to exist at startup, because discovered routes appear at runtime. A request for an alias whose target is not served returns HTTP 404 `model_not_found` naming both the alias and the target.
+- Alias names must be non-empty without leading or trailing whitespace. Targets are trimmed. An alias may not target itself. Unknown scopes and alias entries outside a scope table fail startup.
+- Aliases add no routes. They do not appear on `GET /v1/models` or other listings, do not count toward readiness, and do not change capability override keys, which remain keyed by canonical route name.
+- Usage accounting records the resolved route name in `model`.
+
+When `[aliases]` is configured, `GET /diagnostics` adds an `aliases` array with one row per alias: `name`, `scope`, `target`, `status` (`resolved`, `dangling`, `unmapped`, or `disabled`), `shadows` (whether the alias hides a discovered route of the same name), and for resolved rows the current `route` and `provider`.
+
+`[[models]].aliases` remains supported. It adds extra names for one explicit route and follows that route's rules, including reservation when `enabled = false`.
 
 ## Capability overrides
 
@@ -512,10 +565,11 @@ The translated path behaves according to these rules:
 - `GET /diagnostics` and the Chat model list do not accept query keys.
 - Reports redact configured secrets and credential-shaped text. They contain no model metadata, request bodies, headers, or session IDs.
 - Diagnostic `models` counts public canonical models.
+- When `[aliases]` is configured, the report adds an `aliases` array with each alias's target and current resolution status. See [Model aliases](#model-aliases). The key is absent otherwise.
 
 ### Readiness endpoint and refresh deadlines
 
-`GET /readyz` returns `ready` with HTTP 200 or `not_ready` with HTTP 503. It reads cached snapshots without network I/O. Readiness counts effective named routes including aliases, whereas diagnostic `models` counts public canonical models.
+`GET /readyz` returns `ready` with HTTP 200 or `not_ready` with HTTP 503. It reads cached snapshots without network I/O. Readiness counts effective named routes including `[[models]]` and local-discovery aliases (but not `[aliases]` entries), whereas diagnostic `models` counts public canonical models.
 
 Each refresh attempt publishes its deadline once, and the scheduler waits for that same deadline. A busy manual attempt wakes its waiting scheduler on completion.
 

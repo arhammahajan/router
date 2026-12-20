@@ -60,7 +60,7 @@ func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 	}
 	var modelName string
 	_ = json.Unmarshal(probe["model"], &modelName)
-	model, provider, merr := s.resolveModel(modelName)
+	model, provider, merr := s.resolveModel(config.DialectAnthropic, modelName)
 	if merr != nil {
 		status = merr.Status
 		s.writeIngressError(w, config.DialectAnthropic, *merr)

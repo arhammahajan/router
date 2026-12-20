@@ -207,7 +207,7 @@ func (s *Server) startPreamble(w http.ResponseWriter, r *http.Request, ingress s
 	var modelName string
 	_ = json.Unmarshal(probe["model"], &modelName)
 	snap := s.reg.Current()
-	model, provider, merr := resolveSnapshotModel(snap, modelName)
+	model, provider, merr := resolveSnapshotModel(snap, ingress, modelName)
 	if merr != nil {
 		releaseGen()
 		// Resolve errors use the ingress shape; model_not_found maps to the

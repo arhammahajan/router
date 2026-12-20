@@ -161,6 +161,10 @@ type Config struct {
 	Search *SearchConfig
 	// Accounting is nil when [accounting] is absent: no usage metering.
 	Accounting *AccountingConfig
+	// Aliases is nil when [aliases] is absent or empty: no alias layer.
+	// Aliases point public names at other public route names, optionally
+	// scoped to one ingress dialect; see aliases.go.
+	Aliases *Aliases
 	// modelIndex resolves public name or alias -> model entry.
 	modelIndex map[string]*Model
 }
@@ -280,7 +284,7 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 	topKeys := map[string]bool{
 		"server": true, "retry": true, "providers": true, "models": true,
 		"catalog": true, "discovery_cache": true, "capabilities": true,
-		"search": true, "accounting": true,
+		"search": true, "accounting": true, "aliases": true,
 	}
 	for k := range doc {
 		if !topKeys[k] {
@@ -482,6 +486,13 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 	if err := validateRouteDialectAliases(doc, cfg); err != nil {
 		return nil, err
 	}
+	// aliases (optional; after the explicit model index so collisions
+	// with [[models]] names and aliases are startup errors).
+	aliases, err := parseAliases(doc, cfg.modelIndex)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Aliases = aliases
 	return cfg, nil
 }
 
@@ -494,7 +505,7 @@ func migrationHint(table string) string {
 	case "llama_cpp":
 		return "move [llama_cpp] to [providers.llama_cpp]"
 	default:
-		return "supported: [server], [retry], [providers.<name>], [[models]], [catalog]"
+		return "supported: [server], [retry], [providers.<name>], [[models]], [aliases], [catalog]"
 	}
 }
 

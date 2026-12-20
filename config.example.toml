@@ -40,6 +40,15 @@ api_key = "replace-this-proxy-key"
 # See cliproxyapi.example.yaml for the proxy-side access key and
 # `plugins.configs.opencode-go-cliproxyapi` setup (secrets from env).
 
+# Optional static model aliases: map client-facing names to discovered
+# route names. Aliases are provider-independent and resolve one hop; an
+# ingress scope overrides [aliases.global] on that endpoint only. See
+# docs/configuration.md "Model aliases".
+# [aliases.global]
+# sonnet = "opencode-go/claude-sonnet-4-5"
+# [aliases.anthropic]
+# "claude-sonnet-4-5" = "opencode-go/claude-sonnet-4-5"
+
 # Opt-in usage metering: one metadata-only JSONL record per completed
 # generation (never bodies, prompts, headers or identities). Uncomment to
 # enable; `router usage` aggregates the file. Records rotate to
