@@ -61,7 +61,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(probe["model"], &reqModel)
 		effort, tier := extractRequestHints(probe, r.Header)
 		var finishTelemetry func(int)
-		w, r, finishTelemetry = s.beginTelemetry(w, r, config.DialectOpenAIResponses, dest, p.model.Name, reqModel, p.provider, wantStream, effort, tier, start)
+		w, r, finishTelemetry = s.beginTelemetry(w, r, config.DialectOpenAIResponses, dest, telemetryModelID(p.model), reqModel, p.provider, wantStream, effort, tier, start)
 		defer func() { finishTelemetry(status) }()
 	}
 	if mode == "responses_to_chat" {

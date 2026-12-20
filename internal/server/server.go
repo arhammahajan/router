@@ -597,7 +597,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(probe["stream"], &wantStream)
 		effort, tier := extractRequestHints(probe, r.Header)
 		var finishTelemetry func(int)
-		w, r, finishTelemetry = s.beginTelemetry(w, r.WithContext(ctx), config.DialectOpenAIChat, dest, model.Name, modelName, provider, wantStream, effort, tier, start)
+		w, r, finishTelemetry = s.beginTelemetry(w, r.WithContext(ctx), config.DialectOpenAIChat, dest, telemetryModelID(model), modelName, provider, wantStream, effort, tier, start)
 		ctx = r.Context()
 		defer func() { finishTelemetry(status) }()
 	}

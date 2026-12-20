@@ -59,7 +59,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(probe["model"], &reqModel)
 		effort, tier := extractRequestHints(probe, r.Header)
 		var finishTelemetry func(int)
-		w, r, finishTelemetry = s.beginTelemetry(w, r, config.DialectAnthropic, dest, p.model.Name, reqModel, p.provider, wantStream, effort, tier, start)
+		w, r, finishTelemetry = s.beginTelemetry(w, r, config.DialectAnthropic, dest, telemetryModelID(p.model), reqModel, p.provider, wantStream, effort, tier, start)
 		defer func() { finishTelemetry(status) }()
 	}
 	if mode == "anthropic_to_chat" {

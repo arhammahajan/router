@@ -236,7 +236,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	if s.tel != nil {
 		effort, tier := extractRequestHints(nil, r.Header)
 		var finishTelemetry func(int)
-		w, r, finishTelemetry = s.beginTelemetry(w, r.WithContext(ctx), config.DialectGemini, dest, model.Name, call.name, provider,
+		w, r, finishTelemetry = s.beginTelemetry(w, r.WithContext(ctx), config.DialectGemini, dest, telemetryModelID(model), call.name, provider,
 			call.method == "streamGenerateContent", effort, tier, start)
 		ctx = r.Context()
 		defer func() { finishTelemetry(status) }()

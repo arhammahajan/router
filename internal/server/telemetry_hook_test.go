@@ -54,7 +54,7 @@ func testTelemetryConfig(t *testing.T, upURL, dialect, dbPath string) *config.Co
 func queryAllRequests(t *testing.T, db *sql.DB) []telemetry.RequestRecord {
 	t.Helper()
 	rows, err := db.Query(`
-		SELECT id, ts, model, provider, ingress, upstream, endpoint, stream, status,
+		SELECT id, ts, model, requested_model, provider, ingress, upstream, endpoint, stream, status,
 		       error_class, api_key_id, api_key_label, client_name, effort,
 		       routing_ms, connect_ms, ttft_ms, duration_ms,
 		       input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, reasoning_tokens, cost_usd
@@ -68,7 +68,7 @@ func queryAllRequests(t *testing.T, db *sql.DB) []telemetry.RequestRecord {
 		var r telemetry.RequestRecord
 		var stream int
 		if err := rows.Scan(
-			&r.ID, &r.TS, &r.Model, &r.Provider, &r.Ingress, &r.Upstream, &r.Endpoint, &stream, &r.Status,
+			&r.ID, &r.TS, &r.Model, &r.RequestedModel, &r.Provider, &r.Ingress, &r.Upstream, &r.Endpoint, &stream, &r.Status,
 			&r.ErrorClass, &r.APIKeyID, &r.APIKeyLabel, &r.ClientName, &r.Effort,
 			&r.RoutingMS, &r.ConnectMS, &r.TTFTMS, &r.DurationMS,
 			&r.InputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.OutputTokens, &r.ReasoningTokens, &r.CostUSD,
@@ -280,5 +280,97 @@ func TestExtractAnthropicUsageMessageDeltaFallback(t *testing.T) {
 	got := extractAnthropicUsage(head, tail)
 	if got.Input != 600 || got.CacheRead != 180 || got.CacheWrite != 40 || got.Output != 95 {
 		t.Fatalf("unexpected usage from message_delta fallback: %+v", got)
+	}
+}
+
+func TestTelemetryLogsActualUpstreamModelForCustomRoute(t *testing.T) {
+	const routeID = "claude-sonnet-5-5"
+	const upstreamModel = "opencode-go/deepseek-v4.1-flash"
+
+	cases := []struct {
+		name     string
+		dialect  string
+		basePath string
+		path     string
+		body     string
+		headers  map[string]string
+		reply    string
+	}{
+		{
+			name:     "openai-chat",
+			dialect:  config.DialectOpenAIChat,
+			basePath: "/v1",
+			path:     "/v1/chat/completions",
+			body:     `{"model":"` + routeID + `","messages":[{"role":"user","content":"hi"}]}`,
+			headers:  map[string]string{"Authorization": "Bearer sk-client-secret-9999"},
+			reply:    `{"id":"1","object":"chat.completion","model":"` + upstreamModel + `","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`,
+		},
+		{
+			name:    "anthropic",
+			dialect: config.DialectAnthropic,
+			path:    "/v1/messages",
+			body:    `{"model":"` + routeID + `","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`,
+			headers: map[string]string{"x-api-key": "sk-client-secret-9999", "anthropic-version": "2023-06-01"},
+			reply:   `{"id":"m1","type":"message","role":"assistant","model":"` + upstreamModel + `","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}}`,
+		},
+		{
+			name:     "openai-responses",
+			dialect:  config.DialectOpenAIResponses,
+			basePath: "/v1",
+			path:     "/v1/responses",
+			body:     `{"model":"` + routeID + `","input":"hi"}`,
+			headers:  map[string]string{"Authorization": "Bearer sk-client-secret-9999"},
+			reply:    `{"id":"r1","object":"response","status":"completed","model":"` + upstreamModel + `","output":[],"usage":{"input_tokens":10,"output_tokens":5}}`,
+		},
+		{
+			name:    "gemini",
+			dialect: config.DialectGemini,
+			path:    "/v1beta/models/" + routeID + ":generateContent",
+			body:    `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
+			headers: map[string]string{"x-goog-api-key": "sk-client-secret-9999"},
+			reply:   `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.reply))
+			}))
+			defer up.Close()
+
+			dbPath := filepath.Join(t.TempDir(), "telemetry.db")
+			cfg := testTelemetryConfig(t, up.URL+tc.basePath, tc.dialect, dbPath)
+			cfg.Models = []config.Model{
+				{Name: routeID, Provider: "up", Upstream: upstreamModel, Dialect: tc.dialect},
+			}
+			srv := New(cfg)
+			defer srv.CloseTelemetry(context.Background())
+
+			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+			if rec.Code != 200 {
+				t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+			}
+			if err := srv.Telemetry().Flush(context.Background()); err != nil {
+				t.Fatalf("flush: %v", err)
+			}
+			got := queryAllRequests(t, srv.Telemetry().Store().DB())
+			if len(got) != 1 {
+				t.Fatalf("got %d rows, want 1", len(got))
+			}
+			if got[0].Model != upstreamModel {
+				t.Fatalf("Model = %q, want %q", got[0].Model, upstreamModel)
+			}
+			if got[0].RequestedModel != routeID {
+				t.Fatalf("RequestedModel = %q, want %q", got[0].RequestedModel, routeID)
+			}
+		})
 	}
 }

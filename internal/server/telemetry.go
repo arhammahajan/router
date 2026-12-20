@@ -51,6 +51,18 @@ type tokenUsage struct {
 	Reasoning  int64
 }
 
+// telemetryModelID returns the actual upstream route model ID for a resolved
+// route, falling back to the public route name when Upstream is unset.
+func telemetryModelID(m *config.Model) string {
+	if m == nil {
+		return ""
+	}
+	if u := strings.TrimSpace(m.Upstream); u != "" {
+		return u
+	}
+	return m.Name
+}
+
 // beginTelemetry wraps the downstream writer and attaches a transport probe
 // when [telemetry] is configured. Returns the wrapped writer, updated request
 // (carrying the transport probe context), and finish closure called on exit.
