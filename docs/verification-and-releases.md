@@ -43,7 +43,7 @@ Tool-result regression tests pin exact content preservation, which covers empty 
 
 ## Toolchain notes
 
-The router root module and CLIProxyAPI v8 SDK dependency require Go 1.26.10 or later. Building the `opencode-go-cliproxyapi` shared library and loading dynamic plugins in embedded mode require CGO (`CGO_ENABLED=1`). Native release archives built with `go run ./cmd/release build` default to `CGO_ENABLED=1` for the host target so embedded CLIProxyAPI plugins work out of the box; pass `--no-cgo` if you need static cross-compilation without a C cross-compiler.
+The router root module and CLIProxyAPI v8 SDK dependency require Go 1.27.4 or later. Building the `opencode-go-cliproxyapi` shared library and loading dynamic plugins in embedded mode require CGO (`CGO_ENABLED=1`). Native release archives built with `go run ./cmd/release build` default to `CGO_ENABLED=1` for the host target so embedded CLIProxyAPI plugins work out of the box; pass `--no-cgo` if you need static cross-compilation without a C cross-compiler.
 ## Development release archives
 
 Build development archives separately from deployment:

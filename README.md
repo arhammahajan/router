@@ -2,7 +2,7 @@
 
 `router` is a Go gateway for OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, and local llama.cpp models. It forwards same-dialect requests natively and translates across all twelve cross-dialect pairs.
 
-The repository builds with Go 1.26.10 or later. It embeds the CLIProxyAPI v8 SDK and the pure-Go Bifrost SDK (`github.com/maximhq/bifrost/core`) for optional in-process proxy startup, and uses `github.com/pelletier/go-toml/v2` for TOML configuration parsing.
+The repository builds with Go 1.27.4 or later. It embeds the CLIProxyAPI v8 SDK and the pure-Go Bifrost SDK (`github.com/maximhq/bifrost/core`) for optional in-process proxy startup, and uses `github.com/pelletier/go-toml/v2` for TOML configuration parsing.
 
 This Go router daemon supersedes the previous Python implementation and is the production service.
 
