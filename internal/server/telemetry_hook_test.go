@@ -273,3 +273,12 @@ func TestTelemetryFailOpenOnUnwritablePath(t *testing.T) {
 		t.Fatalf("expected 200 even when telemetry store failed to open, got %d", rec.Code)
 	}
 }
+
+func TestExtractAnthropicUsageMessageDeltaFallback(t *testing.T) {
+	head := []byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n")
+	tail := []byte("event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":420,\"cache_read_input_tokens\":180,\"cache_creation_input_tokens\":40,\"output_tokens\":95}}\n\n")
+	got := extractAnthropicUsage(head, tail)
+	if got.Input != 600 || got.CacheRead != 180 || got.CacheWrite != 40 || got.Output != 95 {
+		t.Fatalf("unexpected usage from message_delta fallback: %+v", got)
+	}
+}

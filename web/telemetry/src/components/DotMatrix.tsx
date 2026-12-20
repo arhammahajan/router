@@ -7,6 +7,7 @@ import {
   fmtCompact,
   fmtDuration,
   fmtInt,
+  fmtLocalDateTime,
   fmtMoney,
   fmtShortDate,
 } from '../lib/dotmatrix'
@@ -142,7 +143,11 @@ export const ReadoutCard: React.FC<ReadoutCardProps> = ({
       style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
     >
       <div className="card-head">
-        <span className={`card-label ${alert ? 'alert' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <span
+          className={`card-label ${alert ? 'alert' : ''}`}
+          title={label}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+        >
           {blinkDot && (
             <span
               className="blink"
@@ -152,16 +157,17 @@ export const ReadoutCard: React.FC<ReadoutCardProps> = ({
                 borderRadius: '50%',
                 background: P.accent,
                 display: 'inline-block',
+                flexShrink: 0,
               }}
             />
           )}
-          {label}
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
         </span>
         {meta && <span className="card-meta">{meta}</span>}
       </div>
       <DotGridSVG cols={cols} rows={rows} dots={dots} gap={6} radius={2.05} ariaLabel={`${label} ${text}`} />
       <div className="card-foot">
-        <span className="card-foot-title">{title}</span>
+        <span className="card-foot-title" title={title}>{title}</span>
         {sub && <span className="card-foot-sub">{sub}</span>}
       </div>
     </div>
@@ -538,7 +544,7 @@ export const StackedDotChart: React.FC<StackedDotChartProps> = ({
         <div style={{ color: P.sub }}>
           {hovered ? (
             <span>
-              {new Date(hovered.ts).toUTCString().slice(5, 22)} ·{' '}
+              {fmtLocalDateTime(hovered.ts)} ·{' '}
               <strong style={{ color: P.ink }}>
                 {mode === 'tokens'
                   ? fmtCompact(colTotals[hoverIdx]) + ' tok'
@@ -561,11 +567,30 @@ interface DotBarProps {
   pct: number
   dots?: number
   color?: string
+  leadPct?: number
+  leadColor?: string
 }
 
-export const DotBar: React.FC<DotBarProps> = ({ P, pct, dots = 36, color }) => {
-  const lit = Math.round((Math.max(0, Math.min(100, pct)) / 100) * dots)
+export const DotBar: React.FC<DotBarProps> = ({ P, pct, dots = 36, color, leadPct, leadColor }) => {
+  const clamped = Math.max(0, Math.min(100, pct))
   const fill = color || P.on
+  if (leadPct !== undefined) {
+    const totalLit = clamped <= 0 ? 0 : Math.max(1, Math.round((clamped / 100) * dots))
+    const leadClamped = Math.max(0, Math.min(clamped, leadPct))
+    const leadLit = leadClamped <= 0 ? 0 : Math.min(totalLit, Math.max(1, Math.round((leadClamped / 100) * dots)))
+    const lColor = leadColor || P.dim
+    return (
+      <svg viewBox={`0 0 ${dots * 6} 8`} width="100%" height={8} style={{ display: 'block', maxWidth: dots * 6 }}>
+        {Array.from({ length: dots }, (_, i) => {
+          let c = P.off
+          if (i < leadLit) c = lColor
+          else if (i < totalLit) c = fill
+          return <circle key={i} cx={i * 6 + 3} cy={4} r={2} fill={c} />
+        })}
+      </svg>
+    )
+  }
+  const lit = clamped <= 0 ? 0 : Math.max(1, Math.round((clamped / 100) * dots))
   return (
     <svg viewBox={`0 0 ${dots * 6} 8`} width="100%" height={8} style={{ display: 'block', maxWidth: dots * 6 }}>
       {Array.from({ length: dots }, (_, i) => (
@@ -714,6 +739,25 @@ export const RequestsHistogram: React.FC<RequestsHistogramProps> = ({
         })}
       </svg>
 
+      {buckets.length > 0 && (
+        <div
+          className="mono"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            marginTop: 8,
+            fontSize: 10,
+            color: P.sub,
+            letterSpacing: '0.06em',
+          }}
+        >
+          {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
+            const idx = Math.min(buckets.length - 1, Math.floor(frac * (buckets.length - 1)))
+            return <span key={frac}>{fmtShortDate(buckets[idx].ts)}</span>
+          })}
+        </div>
+      )}
+
       <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, paddingTop: 10, borderTop: `1px solid ${P.rule}`, fontSize: 11, color: P.sub }}>
         <div style={{ display: 'flex', gap: 16 }}>
           <span><span style={{ color: P.dim }}>●</span> SUCCESS <strong style={{ color: P.ink }}>{fmtInt(successCount)}</strong></span>
@@ -721,7 +765,7 @@ export const RequestsHistogram: React.FC<RequestsHistogramProps> = ({
         </div>
         <span>
           {hBucket
-            ? `${new Date(hBucket.ts).toUTCString().slice(5, 22)} · ${hBucket.success} ok, ${hBucket.errors} err`
+            ? `${fmtLocalDateTime(hBucket.ts)} · ${hBucket.success} ok, ${hBucket.errors} err`
             : 'Hover a bucket'}
         </span>
       </div>

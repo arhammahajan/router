@@ -8,6 +8,7 @@ import {
   fmtMoney,
   fmtShortDate,
   fmtTimeHMS,
+  localTZLabel,
 } from '../lib/dotmatrix'
 import { DotBar, RequestsHistogram } from '../components/DotMatrix'
 
@@ -69,6 +70,8 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
 
   const from = data.total === 0 ? 0 : data.offset + 1
   const to = Math.min(data.offset + data.limit, data.total)
+  const tzLabel = localTZLabel()
+  const maxDurMS = Math.max(...data.items.map((i) => i.duration_ms || 0), 1000)
 
   return (
     <>
@@ -164,16 +167,16 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
           style={{ padding: '0 20px 12px', borderBottom: `1px solid ${P.rule}` }}
         >
           <span className="card-label">REQUEST LOG · METADATA ONLY · CLICK A ROW FOR DETAIL</span>
-          <span className="card-meta">NEWEST FIRST · UTC</span>
+          <span className="card-meta">NEWEST FIRST · {tzLabel}</span>
         </div>
 
         {data.items.length === 0 ? (
           <div className="empty-state">No requests match the current filters.</div>
         ) : (
-          <table className="data-table">
+          <table className="data-table compact">
             <thead>
               <tr>
-                <th style={{ paddingLeft: 20 }}>TIME</th>
+                <th style={{ paddingLeft: 18 }}>TIME</th>
                 <th>CODE</th>
                 <th>MODEL</th>
                 <th>PROVIDER</th>
@@ -182,14 +185,15 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
                 <th className="num">SPEED</th>
                 <th className="num">TOKENS</th>
                 <th className="num">CACHE</th>
-                <th className="num" style={{ paddingRight: 20 }}>COST</th>
+                <th className="num" style={{ paddingRight: 18 }}>COST</th>
               </tr>
             </thead>
             <tbody>
               {data.items.map((item) => {
                 const isErr = item.status >= 400
                 const isOpen = expandedID === item.id
-                const ttftPct = item.duration_ms > 0 ? (item.ttft_ms / item.duration_ms) * 100 : 0
+                const durPct = item.duration_ms > 0 ? Math.max(12, Math.min(100, (item.duration_ms / maxDurMS) * 100)) : 0
+                const ttftPct = item.ttft_ms > 0 && item.duration_ms > 0 ? Math.min(durPct, (item.ttft_ms / maxDurMS) * 100) : 0
                 return (
                   <React.Fragment key={item.id}>
                     <tr
@@ -197,42 +201,68 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
                       onClick={() => setExpandedID(isOpen ? '' : item.id)}
                       style={isOpen ? { background: P.hover } : undefined}
                     >
-                      <td className="mono" style={{ paddingLeft: 20, whiteSpace: 'nowrap' }}>
+                      <td className="mono" style={{ paddingLeft: 18, whiteSpace: 'nowrap' }}>
                         <div>{fmtTimeHMS(item.ts)}</div>
                         <div style={{ fontSize: 10, color: P.sub }}>{fmtShortDate(item.ts)}</div>
                       </td>
-                      <td className={`mono ${isErr ? 'status-err' : 'status-ok'}`} style={{ fontSize: 14 }}>
+                      <td className={`mono ${isErr ? 'status-err' : 'status-ok'}`} style={{ fontSize: 13.5, whiteSpace: 'nowrap' }}>
                         {item.status}
                       </td>
-                      <td>
-                        <div className="mono" style={{ fontWeight: 500 }}>{item.model}</div>
-                        <div className="mono" style={{ fontSize: 10, color: isErr ? P.accent : P.sub, textTransform: 'uppercase', marginTop: 2 }}>
+                      <td style={{ maxWidth: 165 }}>
+                        <div
+                          className="mono"
+                          title={item.model}
+                          style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        >
+                          {item.model}
+                        </div>
+                        <div
+                          className="mono"
+                          style={{
+                            fontSize: 10,
+                            color: isErr ? P.accent : P.sub,
+                            textTransform: 'uppercase',
+                            marginTop: 2,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
                           {isErr
                             ? item.error_detail || item.error_class
                             : [item.effort, item.service_tier, item.stream ? 'stream' : 'sync'].filter(Boolean).join(' · ')}
                         </div>
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
-                        <div>{item.provider}</div>
+                      <td className="mono" style={{ fontSize: 11.5, maxWidth: 110 }}>
+                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.provider}</div>
                         {item.account_id && item.account_id !== item.provider && (
-                          <div style={{ fontSize: 10, color: P.sub }}>{item.account_id}</div>
+                          <div style={{ fontSize: 10, color: P.sub, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {item.account_id}
+                          </div>
                         )}
                       </td>
-                      <td className="mono" style={{ fontSize: 11.5, color: P.sub }}>
+                      <td className="mono" style={{ fontSize: 11, color: P.sub, whiteSpace: 'nowrap' }}>
                         <div style={{ color: P.ink, textTransform: 'uppercase' }}>
                           {item.ingress === item.upstream ? item.ingress : `${item.ingress} → ${item.upstream}`}
                         </div>
                         <div style={{ fontSize: 10 }}>{item.endpoint || '—'}</div>
                       </td>
-                      <td className="mono" style={{ minWidth: 150 }}>
-                        <div style={{ fontSize: 12 }}>
+                      <td className="mono" style={{ minWidth: 112, whiteSpace: 'nowrap' }}>
+                        <div style={{ fontSize: 11.5 }}>
                           {fmtDuration(item.duration_ms)}{' '}
                           {item.ttft_ms > 0 && (
-                            <span style={{ fontSize: 10.5, color: P.sub }}>TTFT {fmtDuration(item.ttft_ms)}</span>
+                            <span style={{ fontSize: 10, color: P.sub }}>TTFT {fmtDuration(item.ttft_ms)}</span>
                           )}
                         </div>
                         <div style={{ marginTop: 4 }}>
-                          <DotBar P={P} pct={isErr ? 15 : Math.max(8, 100 - ttftPct)} dots={18} color={isErr ? P.accent : P.on} />
+                          <DotBar
+                            P={P}
+                            pct={isErr ? Math.max(18, durPct) : durPct}
+                            leadPct={isErr ? undefined : ttftPct}
+                            leadColor={P.dim}
+                            dots={14}
+                            color={isErr ? P.accent : P.on}
+                          />
                         </div>
                       </td>
                       <td className="mono num" style={{ color: P.sub }}>
@@ -249,7 +279,7 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
                       <td className="mono num">
                         {item.input_tokens > 0 ? `${item.cache_pct.toFixed(1)}%` : '—'}
                       </td>
-                      <td className="mono num" style={{ paddingRight: 20 }}>
+                      <td className="mono num" style={{ paddingRight: 18 }}>
                         {fmtMoney(item.cost_usd, currencySymbol, currencyRate)}
                       </td>
                     </tr>
@@ -265,7 +295,14 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
                               <div className="drawer-kv"><span className="drawer-k">DIALECT</span><span className="drawer-v">{item.ingress} → {item.upstream}</span></div>
                               <div className="drawer-kv"><span className="drawer-k">API KEY</span><span className="drawer-v">{item.api_key_label || 'anonymous'} ({item.api_key_id || 'none'})</span></div>
                               <div className="drawer-kv"><span className="drawer-k">CLIENT</span><span className="drawer-v">{item.client_name || '—'}</span></div>
-                              <div className="drawer-kv"><span className="drawer-k">PROVIDER</span><span className="drawer-v">{item.provider} ({item.provider_kind || 'generic'})</span></div>
+                              <div className="drawer-kv">
+                                <span className="drawer-k">PROVIDER</span>
+                                <span className="drawer-v">
+                                  {item.provider_kind && item.provider_kind !== item.provider
+                                    ? `${item.provider} (${item.provider_kind})`
+                                    : item.provider}
+                                </span>
+                              </div>
                               {item.requested_model && (
                                 <div className="drawer-kv"><span className="drawer-k">ALIAS FROM</span><span className="drawer-v">{item.requested_model}</span></div>
                               )}

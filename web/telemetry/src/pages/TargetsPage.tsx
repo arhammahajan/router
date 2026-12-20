@@ -144,12 +144,18 @@ export const TargetsPage: React.FC<TargetsPageProps> = ({
           {filtered.map((t, idx) => {
             const disp = targetDisplay(t, currencySymbol, currencyRate)
             const isHeroSpan = idx === 0 && disp.alert && filtered.length >= 3
+            const provUpper = t.provider.toUpperCase()
+            const tierUpper = (t.tier || '').toUpperCase()
+            const cardLabel =
+              tierUpper && tierUpper !== provUpper
+                ? `${provUpper} · ${tierUpper}`
+                : `${provUpper} · POOL`
             return (
               <ReadoutCard
                 key={t.target_id}
                 P={P}
                 span={isHeroSpan ? 2 : 1}
-                label={`${t.provider.toUpperCase()} · ${t.tier}`}
+                label={cardLabel}
                 meta={disp.meta}
                 text={disp.text}
                 title={t.label}

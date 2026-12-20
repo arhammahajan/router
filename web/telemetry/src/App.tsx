@@ -1,15 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   api,
   type AnalyticsResponse,
   type MetaResponse,
   type OverviewResponse,
+  type RequestItem,
   type RequestsResponse,
   type TargetDetailResponse,
   type TargetsResponse,
 } from './lib/api'
 import { fmtInt, getPalette } from './lib/dotmatrix'
-import { Shell, type NavTab } from './components/Shell'
+import { Shell, type LiveState, type NavTab } from './components/Shell'
 import { LoginGate } from './components/LoginGate'
 import { ManageDrawer } from './components/ManageDrawer'
 import { OverviewPage } from './pages/OverviewPage'
@@ -18,14 +19,64 @@ import { AnalyticsPage } from './pages/AnalyticsPage'
 import { TargetsPage } from './pages/TargetsPage'
 import { TargetDetailPage } from './pages/TargetDetailPage'
 
+function matchesRequestFilters(
+  item: RequestItem,
+  f: {
+    statusFilter: string
+    providerFilter: string
+    modelFilter: string
+    apiKeyFilter: string
+    slowOnly: boolean
+    search: string
+  }
+): boolean {
+  const isErr = item.status >= 400
+  if (f.statusFilter === 'errors' && !isErr) return false
+  if (f.statusFilter === 'success' && isErr) return false
+  if (f.providerFilter && item.provider !== f.providerFilter) return false
+  if (f.modelFilter && item.model !== f.modelFilter) return false
+  if (f.apiKeyFilter && item.api_key_id !== f.apiKeyFilter) return false
+  if (f.slowOnly && (item.duration_ms || 0) < 30_000) return false
+  if (f.search) {
+    const q = f.search.toLowerCase()
+    const hay = `${item.id} ${item.model} ${item.requested_model || ''} ${item.provider} ${item.error_class || ''} ${item.error_detail || ''}`.toLowerCase()
+    if (!hay.includes(q)) return false
+  }
+  return true
+}
+
+function parseRouteFromLocation(): { tab: NavTab; target: string } {
+  const raw = (window.location.pathname || '/').replace(/\/+$/, '') || '/'
+  if (raw === '/requests') return { tab: 'requests', target: '' }
+  if (raw === '/analytics') return { tab: 'analytics', target: '' }
+  if (raw === '/targets') return { tab: 'targets', target: '' }
+  if (raw.startsWith('/targets/')) {
+    try {
+      const id = decodeURIComponent(raw.slice('/targets/'.length))
+      if (id) return { tab: 'targets', target: id }
+    } catch {
+      // fall through
+    }
+    return { tab: 'targets', target: '' }
+  }
+  return { tab: 'overview', target: '' }
+}
+
+function routePath(tab: NavTab, target: string): string {
+  if (target) return `/targets/${encodeURIComponent(target)}`
+  if (tab === 'overview') return '/'
+  return `/${tab}`
+}
+
 export const App: React.FC = () => {
+  const initialRoute = parseRouteFromLocation()
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     (localStorage.getItem('router_tel_theme') as 'dark' | 'light') || 'dark'
   )
   const [meta, setMeta] = useState<MetaResponse | null>(null)
-  const [currency, setCurrency] = useState('USD')
-  const [tab, setTab] = useState<NavTab>('overview')
-  const [selectedTarget, setSelectedTarget] = useState<string>('')
+  const [currency, setCurrency] = useState(() => localStorage.getItem('router_tel_currency') || 'USD')
+  const [tab, setTab] = useState<NavTab>(initialRoute.tab)
+  const [selectedTarget, setSelectedTarget] = useState<string>(initialRoute.target)
   const [manageOpen, setManageOpen] = useState(false)
 
   const [range, setRange] = useState('7d')
@@ -48,7 +99,15 @@ export const App: React.FC = () => {
   const [targets, setTargets] = useState<TargetsResponse | null>(null)
   const [targetDetail, setTargetDetail] = useState<TargetDetailResponse | null>(null)
   const [liveStats, setLiveStats] = useState<{ rpm: number; tpm: number } | undefined>(undefined)
+  const [liveEnabled, setLiveEnabled] = useState(true)
+  const [streamState, setStreamState] = useState<LiveState>('live')
   const [errMsg, setErrMsg] = useState('')
+
+  const refreshSeqRef = useRef(0)
+  const debounceTimerRef = useRef<number | null>(null)
+  const maxWaitTimerRef = useRef<number | null>(null)
+  const metaStaleRef = useRef(false)
+  const hiddenStaleRef = useRef(false)
 
   const P = getPalette(theme)
 
@@ -57,61 +116,88 @@ export const App: React.FC = () => {
     localStorage.setItem('router_tel_theme', theme)
   }, [theme])
 
-  const loadMeta = useCallback(async () => {
-    try {
-      const m = await api.meta()
-      setMeta(m)
-      setCurrency((cur) => (m.currencies[cur] ? cur : m.currency || 'USD'))
-      if (m.role === 'viewer') {
-        setApiKeyFilter(m.scoped_api_key_id || '')
-        setSelectedTarget('')
-        setManageOpen(false)
-        setTab((cur) => (cur === 'targets' ? 'overview' : cur))
-      }
-    } catch (ex) {
-      setErrMsg(ex instanceof Error ? ex.message : 'Failed to connect to telemetry server')
+  useEffect(() => {
+    localStorage.setItem('router_tel_currency', currency)
+  }, [currency])
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseRouteFromLocation()
+      setTab(next.tab)
+      setSelectedTarget(next.target)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  const pushRoute = useCallback((nextTab: NavTab, nextTarget: string) => {
+    const dest = routePath(nextTab, nextTarget)
+    if (window.location.pathname !== dest) {
+      window.history.pushState(null, '', dest)
     }
   }, [])
 
+  const loadMeta = useCallback(
+    async (silent = false) => {
+      try {
+        const m = await api.meta()
+        setMeta(m)
+        setCurrency((cur) => {
+          const stored = localStorage.getItem('router_tel_currency')
+          if (stored && m.currencies[stored]) return stored
+          return m.currencies[cur] ? cur : m.currency || 'USD'
+        })
+        if (m.role === 'viewer') {
+          setApiKeyFilter(m.scoped_api_key_id || '')
+          setSelectedTarget('')
+          setManageOpen(false)
+          setTab((cur) => {
+            if (cur === 'targets') {
+              pushRoute('overview', '')
+              return 'overview'
+            }
+            return cur
+          })
+        }
+      } catch (ex) {
+        if (!silent) {
+          setErrMsg(ex instanceof Error ? ex.message : 'Failed to connect to telemetry server')
+        }
+      }
+    },
+    [pushRoute]
+  )
+
   useEffect(() => {
-    loadMeta()
+    loadMeta(false)
   }, [loadMeta])
 
-  // Live SSE connection when authenticated
-  useEffect(() => {
-    if (!meta || (meta.auth_required && !meta.authenticated)) return
-    const es = new EventSource('/api/stream')
-    es.addEventListener('live', (ev) => {
-      try {
-        const d = JSON.parse((ev as MessageEvent).data)
-        setLiveStats({ rpm: d.rpm || 0, tpm: d.tpm || 0 })
-      } catch {
-        // ignore
-      }
-    })
-    return () => es.close()
-  }, [meta])
-
+  const isAuthed = Boolean(meta && (!meta.auth_required || meta.authenticated))
   const isViewer = meta?.role === 'viewer'
   const scopedKeyId = meta?.scoped_api_key_id || ''
   const scopedKeyLabel = meta?.scoped_api_key_label || scopedKeyId
   const effectiveApiKeyFilter = isViewer ? scopedKeyId : apiKeyFilter
 
-  // Fetch active tab data
-  const refreshTab = useCallback(async () => {
-    if (!meta || (meta.auth_required && !meta.authenticated)) return
-    setErrMsg('')
-    try {
-      if (selectedTarget && !isViewer) {
-        const d = await api.targetDetail(selectedTarget)
-        setTargetDetail(d)
-        return
-      }
-      if (tab === 'overview') {
-        setOverview(await api.overview({ range, end: endMS, provider: providerFilter, api_key: effectiveApiKeyFilter }))
-      } else if (tab === 'requests') {
-        setRequests(
-          await api.requests({
+  // Fetch active tab data (with sequence guard so stale responses never overwrite newer state)
+  const refreshTab = useCallback(
+    async (silent = false) => {
+      if (!isAuthed) return
+      const seq = ++refreshSeqRef.current
+      if (!silent) setErrMsg('')
+      try {
+        if (selectedTarget && !isViewer) {
+          const d = await api.targetDetail(selectedTarget)
+          if (seq !== refreshSeqRef.current) return
+          setTargetDetail(d)
+          setErrMsg('')
+          return
+        }
+        if (tab === 'overview') {
+          const d = await api.overview({ range, end: endMS, provider: providerFilter, api_key: effectiveApiKeyFilter })
+          if (seq !== refreshSeqRef.current) return
+          setOverview(d)
+        } else if (tab === 'requests') {
+          const d = await api.requests({
             range,
             end: endMS,
             status: statusFilter,
@@ -123,43 +209,244 @@ export const App: React.FC = () => {
             limit: 50,
             offset: reqOffset,
           })
-        )
-      } else if (tab === 'analytics') {
-        setAnalytics(
-          await api.analytics({
+          if (seq !== refreshSeqRef.current) return
+          setRequests(d)
+        } else if (tab === 'analytics') {
+          const d = await api.analytics({
             range,
             end: endMS,
             group_by: groupBy,
             provider: providerFilter,
             api_key: effectiveApiKeyFilter,
           })
-        )
-      } else if (tab === 'targets' && !isViewer) {
-        setTargets(await api.targets())
+          if (seq !== refreshSeqRef.current) return
+          setAnalytics(d)
+        } else if (tab === 'targets' && !isViewer) {
+          const d = await api.targets()
+          if (seq !== refreshSeqRef.current) return
+          setTargets(d)
+        }
+        setErrMsg('')
+      } catch (ex) {
+        if (seq !== refreshSeqRef.current) return
+        if (!silent) {
+          setErrMsg(ex instanceof Error ? ex.message : 'Request failed')
+        }
       }
-    } catch (ex) {
-      setErrMsg(ex instanceof Error ? ex.message : 'Request failed')
-    }
-  }, [
-    meta,
-    isViewer,
-    selectedTarget,
-    tab,
-    range,
-    endMS,
-    providerFilter,
-    effectiveApiKeyFilter,
-    statusFilter,
-    search,
-    modelFilter,
-    slowOnly,
-    reqOffset,
-    groupBy,
-  ])
+    },
+    [
+      isAuthed,
+      isViewer,
+      selectedTarget,
+      tab,
+      range,
+      endMS,
+      providerFilter,
+      effectiveApiKeyFilter,
+      statusFilter,
+      search,
+      modelFilter,
+      slowOnly,
+      reqOffset,
+      groupBy,
+    ]
+  )
 
   useEffect(() => {
-    refreshTab()
+    refreshTab(false)
   }, [refreshTab])
+
+  // Keep latest view state in refs so SSE and timers stay persistent across tab/filter changes
+  const liveCtxRef = useRef({
+    tab,
+    selectedTarget,
+    endMS,
+    reqOffset,
+    statusFilter,
+    providerFilter,
+    modelFilter,
+    apiKeyFilter: effectiveApiKeyFilter,
+    slowOnly,
+    search,
+    meta,
+    refreshTab,
+    loadMeta,
+  })
+  liveCtxRef.current = {
+    tab,
+    selectedTarget,
+    endMS,
+    reqOffset,
+    statusFilter,
+    providerFilter,
+    modelFilter,
+    apiKeyFilter: effectiveApiKeyFilter,
+    slowOnly,
+    search,
+    meta,
+    refreshTab,
+    loadMeta,
+  }
+
+  const scheduleLiveRefresh = useCallback(() => {
+    const run = () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current)
+        debounceTimerRef.current = null
+      }
+      if (maxWaitTimerRef.current !== null) {
+        window.clearTimeout(maxWaitTimerRef.current)
+        maxWaitTimerRef.current = null
+      }
+      if (document.visibilityState === 'hidden') {
+        hiddenStaleRef.current = true
+        return
+      }
+      const ctx = liveCtxRef.current
+      if (ctx.endMS) return
+      if (ctx.tab === 'requests' && !ctx.selectedTarget && ctx.reqOffset > 0) return
+      ctx.refreshTab(true)
+      if (metaStaleRef.current) {
+        metaStaleRef.current = false
+        ctx.loadMeta(true)
+      }
+    }
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current)
+    }
+    debounceTimerRef.current = window.setTimeout(run, 250)
+    if (maxWaitTimerRef.current === null) {
+      maxWaitTimerRef.current = window.setTimeout(run, 1000)
+    }
+  }, [])
+
+  // Live SSE stream: real-time RPM/TPM + instant request updates + coalesced view refresh
+  useEffect(() => {
+    if (!isAuthed) return
+    if (!liveEnabled) {
+      setStreamState('paused')
+      return
+    }
+    setStreamState('reconnecting')
+    let hadDisconnect = false
+    const es = new EventSource('/api/stream')
+
+    es.onopen = () => {
+      setStreamState('live')
+      if (hadDisconnect) {
+        hadDisconnect = false
+        liveCtxRef.current.refreshTab(true)
+        liveCtxRef.current.loadMeta(true)
+      }
+    }
+
+    es.onerror = () => {
+      hadDisconnect = true
+      setStreamState('reconnecting')
+    }
+
+    es.addEventListener('live', (ev) => {
+      try {
+        const d = JSON.parse((ev as MessageEvent).data)
+        setLiveStats({ rpm: d.rpm || 0, tpm: d.tpm || 0 })
+      } catch {
+        // ignore
+      }
+    })
+
+    es.addEventListener('request', (ev) => {
+      try {
+        const item = JSON.parse((ev as MessageEvent).data) as RequestItem
+        const ctx = liveCtxRef.current
+        const filters = ctx.meta?.filters
+        if (filters) {
+          if (
+            (item.model && !filters.models.includes(item.model)) ||
+            (item.provider && !filters.providers.includes(item.provider)) ||
+            (item.api_key_id && !filters.api_keys.some((k) => k.id === item.api_key_id))
+          ) {
+            metaStaleRef.current = true
+          }
+        }
+        if (
+          ctx.tab === 'requests' &&
+          !ctx.selectedTarget &&
+          !ctx.endMS &&
+          ctx.reqOffset === 0 &&
+          matchesRequestFilters(item, ctx)
+        ) {
+          setRequests((prev) => {
+            if (!prev || prev.items.some((x) => x.id === item.id)) return prev
+            const isErr = item.status >= 400
+            return {
+              ...prev,
+              total: prev.total + 1,
+              success_count: prev.success_count + (isErr ? 0 : 1),
+              error_count: prev.error_count + (isErr ? 1 : 0),
+              items: [item, ...prev.items].slice(0, prev.limit || 50),
+            }
+          })
+        }
+        scheduleLiveRefresh()
+      } catch {
+        // ignore
+      }
+    })
+
+    return () => {
+      es.close()
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current)
+        debounceTimerRef.current = null
+      }
+      if (maxWaitTimerRef.current !== null) {
+        window.clearTimeout(maxWaitTimerRef.current)
+        maxWaitTimerRef.current = null
+      }
+    }
+  }, [isAuthed, liveEnabled, scheduleLiveRefresh])
+
+  // Gentle periodic refresh (targets/health/routes/rolling windows) + tab-visibility catch-up
+  useEffect(() => {
+    if (!isAuthed || !liveEnabled) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return
+      const ctx = liveCtxRef.current
+      if (ctx.endMS) return
+      if (ctx.tab === 'requests' && !ctx.selectedTarget && ctx.reqOffset > 0) return
+      ctx.refreshTab(true)
+    }, 15_000)
+
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return
+      const ctx = liveCtxRef.current
+      if (ctx.endMS) return
+      if (ctx.tab === 'requests' && !ctx.selectedTarget && ctx.reqOffset > 0) return
+      hiddenStaleRef.current = false
+      ctx.refreshTab(true)
+      if (metaStaleRef.current) {
+        metaStaleRef.current = false
+        ctx.loadMeta(true)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [isAuthed, liveEnabled])
+
+  const handleToggleLive = () => {
+    setLiveEnabled((prev) => {
+      const next = !prev
+      if (next) {
+        liveCtxRef.current.refreshTab(true)
+        liveCtxRef.current.loadMeta(true)
+      }
+      return next
+    })
+  }
 
   if (!meta) {
     return (
@@ -203,12 +490,14 @@ export const App: React.FC = () => {
     if (isViewer && next === 'targets') return
     setSelectedTarget('')
     setTab(next)
+    pushRoute(next, '')
   }
 
   const openTargetDetail = (id: string) => {
     if (isViewer) return
     setTab('targets')
     setSelectedTarget(id)
+    pushRoute('targets', id)
   }
 
   const renderHero = () => {
@@ -313,6 +602,8 @@ export const App: React.FC = () => {
       isViewer={isViewer}
       viewerLabel={scopedKeyLabel}
       onOpenManage={isViewer ? undefined : () => setManageOpen(true)}
+      liveState={liveEnabled ? streamState : 'paused'}
+      onToggleLive={handleToggleLive}
       exportParams={{
         provider: providerFilter,
         api_key: effectiveApiKeyFilter,
@@ -324,7 +615,7 @@ export const App: React.FC = () => {
         <div className="alert-stack">
           <div className="alert-row">
             <span className="mono status-err">{errMsg}</span>
-            <button className="link-action" onClick={refreshTab}>
+            <button className="link-action" onClick={() => refreshTab(false)}>
               RETRY
             </button>
           </div>
@@ -340,6 +631,7 @@ export const App: React.FC = () => {
           onBack={() => {
             setSelectedTarget('')
             setTab('targets')
+            pushRoute('targets', '')
           }}
           onUpdated={setTargetDetail}
         />
@@ -457,7 +749,7 @@ export const App: React.FC = () => {
       <ManageDrawer
         open={manageOpen && !isViewer}
         onClose={() => setManageOpen(false)}
-        onPricingChanged={refreshTab}
+        onPricingChanged={() => refreshTab(false)}
       />
     </Shell>
   )

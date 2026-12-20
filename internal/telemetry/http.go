@@ -918,6 +918,9 @@ func (s *HTTPServer) handleStream(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			sendEvent("request", toRequestItemView(rec))
+			if p.Role == "admin" && s.recorder != nil {
+				sendEvent("live", s.recorder.Live(time.Now().UTC()))
+			}
 		case now := <-ticker.C:
 			if p.Role == "admin" && s.recorder != nil {
 				sendEvent("live", s.recorder.Live(now.UTC()))

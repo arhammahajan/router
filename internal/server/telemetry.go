@@ -319,6 +319,23 @@ func extractAnthropicUsage(head, tail []byte) tokenUsage {
 	}
 	if isSSE(trimmedTail) || isSSE(trimmedHead) {
 		var uncachedIn, cacheRead, cacheWrite, out int64
+		applyUsage := func(u *anthropicUsage) {
+			if u == nil {
+				return
+			}
+			if v := clampTokens(u.InputTokens); v > 0 {
+				uncachedIn = v
+			}
+			if v := clampTokens(u.CacheReadInputTokens); v > 0 {
+				cacheRead = v
+			}
+			if v := clampTokens(u.CacheCreationInputTokens); v > 0 {
+				cacheWrite = v
+			}
+			if v := clampTokens(u.OutputTokens); v > 0 {
+				out = v
+			}
+		}
 		scan := func(buf []byte) {
 			for _, line := range bytes.Split(buf, []byte("\n")) {
 				payload, ok := sseDataPayload(line)
@@ -331,15 +348,12 @@ func extractAnthropicUsage(head, tail []byte) tokenUsage {
 				}
 				switch event.Type {
 				case "message_start":
-					if event.Message != nil && event.Message.Usage != nil {
-						uncachedIn = clampTokens(event.Message.Usage.InputTokens)
-						cacheRead = clampTokens(event.Message.Usage.CacheReadInputTokens)
-						cacheWrite = clampTokens(event.Message.Usage.CacheCreationInputTokens)
+					if event.Message != nil {
+						applyUsage(event.Message.Usage)
 					}
+					applyUsage(event.Usage)
 				case "message_delta":
-					if event.Usage != nil && event.Usage.OutputTokens > 0 {
-						out = clampTokens(event.Usage.OutputTokens)
-					}
+					applyUsage(event.Usage)
 				}
 			}
 		}

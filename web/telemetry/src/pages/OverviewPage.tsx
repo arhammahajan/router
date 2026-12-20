@@ -108,7 +108,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           onChange={(e) => onApiKeyFilter(e.target.value)}
           aria-label="Filter by API key"
         >
-          <option value="">ALL KEYS ▾</option>
+          <option value="">ALL KEYS</option>
           {apiKeys.map((k) => (
             <option key={k.id} value={k.id}>
               KEY: {k.label}
@@ -121,7 +121,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           onChange={(e) => onProviderFilter(e.target.value)}
           aria-label="Filter by provider"
         >
-          <option value="">ALL PROVIDERS ▾</option>
+          <option value="">ALL PROVIDERS</option>
           {providers.map((p) => (
             <option key={p} value={p}>
               PROVIDER: {p}
@@ -210,8 +210,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           label="CACHE"
           meta={`${s.cache_delta_pt >= 0 ? '+' : ''}${s.cache_delta_pt.toFixed(1)} PT`}
           text={`${s.cache_hit_rate.toFixed(1)}%`}
-          title="Input served from cache"
-          sub={`${fmtCompact(s.cached_tokens)} TOKENS`}
+          title="Cached input"
+          sub={`${fmtCompact(s.cached_tokens)} TOK`}
           meters={[s.cache_hit_rate]}
           onClick={onOpenAnalytics}
         />
@@ -353,18 +353,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     {String(idx + 1).padStart(2, '0')}
                   </td>
                   <td className="mono" style={{ fontWeight: 500 }}>
-                    <span
-                      style={{
-                        display: 'inline-block',
-                        width: 6,
-                        height: 6,
-                        borderRadius: '50%',
-                        background: P[SERIES_KEYS[idx % SERIES_KEYS.length]],
-                        marginRight: 8,
-                        verticalAlign: 'middle',
-                      }}
-                    />
-                    {m.model}
+                    <span className="model-cell" title={m.model}>
+                      <span
+                        className="model-cell-dot"
+                        style={{ background: P[SERIES_KEYS[idx % SERIES_KEYS.length]] }}
+                      />
+                      <span className="model-cell-name">{m.model}</span>
+                    </span>
                   </td>
                   <td className="mono" style={{ color: P.sub, fontSize: 11.5, textTransform: 'uppercase' }}>
                     {m.provider}

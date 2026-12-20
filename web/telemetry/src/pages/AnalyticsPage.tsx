@@ -77,16 +77,16 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   return (
     <>
       <div className="tb">
-        <select className="filter-select" value={apiKeyFilter} onChange={(e) => onApiKeyFilter(e.target.value)}>
-          <option value="">ALL KEYS ▾</option>
+        <select className="filter-select" value={apiKeyFilter} onChange={(e) => onApiKeyFilter(e.target.value)} aria-label="Filter by API key">
+          <option value="">ALL KEYS</option>
           {apiKeys.map((k) => (
             <option key={k.id} value={k.id}>
               KEY: {k.label}
             </option>
           ))}
         </select>
-        <select className="filter-select" value={providerFilter} onChange={(e) => onProviderFilter(e.target.value)}>
-          <option value="">ALL PROVIDERS ▾</option>
+        <select className="filter-select" value={providerFilter} onChange={(e) => onProviderFilter(e.target.value)} aria-label="Filter by provider">
+          <option value="">ALL PROVIDERS</option>
           {providers.map((p) => (
             <option key={p} value={p}>
               PROVIDER: {p}
@@ -157,20 +157,12 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                     </td>
                     <td>
                       <div className="mono" style={{ fontWeight: 500 }}>
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            width: 6,
-                            height: 6,
-                            borderRadius: '50%',
-                            background: col,
-                            marginRight: 8,
-                            verticalAlign: 'middle',
-                          }}
-                        />
-                        {row.key}
+                        <span className="model-cell" title={row.key}>
+                          <span className="model-cell-dot" style={{ background: col }} />
+                          <span className="model-cell-name">{row.key}</span>
+                        </span>
                       </div>
-                      <div className="mono" style={{ fontSize: 10, color: P.sub, marginTop: 2 }}>
+                      <div className="mono" style={{ fontSize: 10, color: P.sub, marginTop: 2, paddingLeft: 14 }}>
                         {row.sublabel} · {row.share_pct.toFixed(1)}%
                       </div>
                     </td>
@@ -323,6 +315,14 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               {data.cache_series.avg_pct.toFixed(1)}% avg
             </div>
             <DotGridSVG cols={cacheCols} rows={cacheRows} dots={cacheDots} gap={7} radius={2.2} ariaLabel="Cache hit rate over time" />
+            {data.cache_series.points.length > 0 && (
+              <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: P.sub, marginTop: 6 }}>
+                {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
+                  const idx = Math.min(data.cache_series.points.length - 1, Math.floor(frac * (data.cache_series.points.length - 1)))
+                  return <span key={frac}>{fmtShortDate(data.cache_series.points[idx].ts)}</span>
+                })}
+              </div>
+            )}
           </div>
           <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, paddingTop: 10, borderTop: `1px solid ${P.rule}`, fontSize: 10.5, color: P.sub }}>
             <span>● CACHE HIT RATE</span>

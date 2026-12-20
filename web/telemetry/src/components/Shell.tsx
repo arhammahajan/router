@@ -4,6 +4,7 @@ import { Palette, fmtDateRange } from '../lib/dotmatrix'
 import { PeriodStrip } from './DotMatrix'
 
 export type NavTab = 'overview' | 'requests' | 'targets' | 'analytics'
+export type LiveState = 'live' | 'reconnecting' | 'paused'
 
 interface ShellProps {
   P: Palette
@@ -28,6 +29,8 @@ interface ShellProps {
   isViewer?: boolean
   viewerLabel?: string
   onOpenManage?: () => void
+  liveState?: LiveState
+  onToggleLive?: () => void
   exportParams?: Record<string, string | number | undefined>
   children: React.ReactNode
 }
@@ -55,10 +58,19 @@ export const Shell: React.FC<ShellProps> = ({
   isViewer = false,
   viewerLabel,
   onOpenManage,
+  liveState = 'live',
+  onToggleLive,
   exportParams,
   children,
 }) => {
   const csvHref = api.exportCSVUrl({ range, end: endMS, ...exportParams })
+  const liveLabel = liveState === 'paused' ? 'PAUSED' : liveState === 'reconnecting' ? 'SYNC' : 'LIVE'
+  const liveTitle =
+    liveState === 'paused'
+      ? 'Auto-refresh paused — click to resume live updates'
+      : liveState === 'reconnecting'
+      ? 'Reconnecting live stream — click to pause'
+      : 'Live auto-updates active — click to pause'
 
   return (
     <div className="page-wrap">
@@ -82,6 +94,17 @@ export const Shell: React.FC<ShellProps> = ({
               ANALYTICS
             </button>
             <span className="sep" />
+            {onToggleLive && (
+              <button
+                className={`live-toggle ${liveState}`}
+                onClick={onToggleLive}
+                title={liveTitle}
+                aria-pressed={liveState !== 'paused'}
+              >
+                <span className={`live-dot ${liveState === 'live' ? 'blink' : ''}`} />
+                {liveLabel}
+              </button>
+            )}
             {isViewer && viewerLabel && (
               <span className="viewer-badge" title={`Scoped viewer: ${viewerLabel}`}>
                 VIEWER · {viewerLabel}

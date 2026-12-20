@@ -203,6 +203,22 @@ export function fmtShortDate(ts: number): string {
   return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: '2-digit' }).toUpperCase()
 }
 
+export function fmtLocalDateTime(ts: number): string {
+  const d = new Date(ts)
+  return `${d.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })} ${d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}`
+}
+
+export function localTZLabel(): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(new Date())
+    const tz = parts.find((p) => p.type === 'timeZoneName')?.value
+    if (tz) return tz.toUpperCase()
+  } catch {
+    // ignore
+  }
+  return 'LOCAL'
+}
+
 export function fmtDelta(pct: number): string {
   if (!Number.isFinite(pct) || Math.abs(pct) < 0.05) return '0%'
   return `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`

@@ -47,14 +47,18 @@ export const TargetDetailPage: React.FC<TargetDetailPageProps> = ({
   const [budgetWin, setBudgetWin] = useState(t.budget_window || 'weekly')
   const [budgetLimit, setBudgetLimit] = useState(t.budget_limit_usd || 0)
 
+  const lastTargetIDRef = React.useRef(t.target_id)
   useEffect(() => {
+    const switchedTarget = lastTargetIDRef.current !== t.target_id
+    lastTargetIDRef.current = t.target_id
+    if (subTab === 'settings' && !switchedTarget) return
     setPriority(t.priority)
     setDisabled(t.disabled)
     setAlertPct(t.alert_below_pct)
     setCustomLabel(t.label)
     setBudgetWin(t.budget_window || 'weekly')
     setBudgetLimit(t.budget_limit_usd || 0)
-  }, [t.target_id, t.priority, t.disabled, t.alert_below_pct, t.label, t.budget_window, t.budget_limit_usd])
+  }, [subTab, t.target_id, t.priority, t.disabled, t.alert_below_pct, t.label, t.budget_window, t.budget_limit_usd])
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -97,6 +101,13 @@ export const TargetDetailPage: React.FC<TargetDetailPageProps> = ({
       : `${fmtInt(t.cycle_requests)} requests this cycle.`
 
   const windowSpanLabel = `${fmtShortDate(data.current_window.start_ts)} → ${fmtShortDate(data.current_window.end_ts)}`
+  const isMetered = t.remaining_pct !== undefined || (t.budget_limit_usd || 0) > 0
+  const metaParts = [
+    t.provider,
+    t.provider_kind && t.provider_kind.toLowerCase() !== t.provider.toLowerCase() ? t.provider_kind : '',
+    `PRIORITY P${t.priority}`,
+    t.enabled_routes > 0 ? `${t.enabled_routes} ROUTES` : '',
+  ].filter(Boolean)
 
   return (
     <>
@@ -115,7 +126,7 @@ export const TargetDetailPage: React.FC<TargetDetailPageProps> = ({
             <span className="hero-sub">{headline}</span>
           </h1>
           <div className="mono" style={{ fontSize: 11, color: P.sub, letterSpacing: '0.07em', marginTop: 10, textTransform: 'uppercase' }}>
-            {t.provider} · {t.provider_kind || 'generic'} · PRIORITY P{t.priority} · {t.enabled_routes} ROUTES
+            {metaParts.join(' · ')}
           </div>
         </div>
 
@@ -125,10 +136,10 @@ export const TargetDetailPage: React.FC<TargetDetailPageProps> = ({
               QUOTA
             </button>
             <button className="segb" aria-pressed={subTab === 'requests'} onClick={() => setSubTab('requests')}>
-              REQUESTS <span className="n">{data.recent_requests.length}</span>
+              REQUESTS <span className="n">{fmtCompact(t.cycle_requests)}</span>
             </button>
             <button className="segb" aria-pressed={subTab === 'errors'} onClick={() => setSubTab('errors')}>
-              ERRORS <span className="n">{data.recent_errors.length}</span>
+              ERRORS <span className="n">{fmtCompact(t.cycle_failed)}</span>
             </button>
             <button className="segb" aria-pressed={subTab === 'settings'} onClick={() => setSubTab('settings')}>
               SETTINGS
@@ -222,7 +233,7 @@ export const TargetDetailPage: React.FC<TargetDetailPageProps> = ({
             </h2>
           </div>
 
-          <div className="grid-2" style={{ gridTemplateColumns: '1.8fr 1fr', marginBottom: 14 }}>
+          <div className="grid-2-wide" style={{ marginBottom: 14 }}>
             <BurndownChart
               P={P}
               points={data.burndown}
@@ -271,14 +282,14 @@ export const TargetDetailPage: React.FC<TargetDetailPageProps> = ({
               <div className="drawer-kv"><span className="drawer-k">REQUESTS</span><span className="drawer-v">{fmtInt(data.previous_window.requests)}</span></div>
               <div className="drawer-kv"><span className="drawer-k">TOKENS</span><span className="drawer-v">{fmtCompact(data.previous_window.tokens)}</span></div>
               <div className="drawer-kv"><span className="drawer-k">VALUE</span><span className="drawer-v">{fmtMoney(data.previous_window.value_usd, currencySymbol, currencyRate)}</span></div>
-              <div className="drawer-kv"><span className="drawer-k">UNUSED AT RESET</span><span className="drawer-v">{data.previous_window.unused_pct.toFixed(1)}%</span></div>
+              <div className="drawer-kv"><span className="drawer-k">UNUSED AT RESET</span><span className="drawer-v">{isMetered ? `${data.previous_window.unused_pct.toFixed(1)}%` : '—'}</span></div>
             </div>
             <div className="card mono" style={{ fontSize: 11.5 }}>
               <div className="drawer-title">CURRENT WINDOW</div>
               <div className="drawer-kv"><span className="drawer-k">REQUESTS</span><span className="drawer-v">{fmtInt(data.current_window.requests)}</span></div>
               <div className="drawer-kv"><span className="drawer-k">TOKENS</span><span className="drawer-v">{fmtCompact(data.current_window.tokens)}</span></div>
               <div className="drawer-kv"><span className="drawer-k">VALUE</span><span className="drawer-v">{fmtMoney(data.current_window.value_usd, currencySymbol, currencyRate)}</span></div>
-              <div className="drawer-kv"><span className="drawer-k">USED</span><span className="drawer-v">{data.current_window.used_pct.toFixed(1)}%</span></div>
+              <div className="drawer-kv"><span className="drawer-k">USED</span><span className="drawer-v">{isMetered ? `${data.current_window.used_pct.toFixed(1)}%` : 'UNMETERED'}</span></div>
             </div>
             <div className="card mono" style={{ fontSize: 11.5 }}>
               <div className="drawer-title">FORECAST TO RESET</div>
@@ -357,13 +368,17 @@ export const TargetDetailPage: React.FC<TargetDetailPageProps> = ({
                       <div style={{ fontSize: 10, color: P.sub }}>{fmtCompact(c.used_tokens)} TOK</div>
                     </td>
                     <td className="mono num">{fmtMoney(c.full_est_usd, currencySymbol, currencyRate)}</td>
-                    <td style={{ minWidth: 200 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <DotBar P={P} pct={c.unused_pct} dots={20} color={P.dim} />
-                        <span className="mono" style={{ fontSize: 11, color: P.sub, whiteSpace: 'nowrap' }}>
-                          {c.unused_pct.toFixed(1)}% · {fmtMoney(c.unused_usd, currencySymbol, currencyRate, true)}
-                        </span>
-                      </div>
+                    <td style={{ minWidth: 180 }}>
+                      {isMetered ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                          <DotBar P={P} pct={c.unused_pct} dots={20} color={P.dim} />
+                          <span className="mono" style={{ fontSize: 11, color: P.sub, whiteSpace: 'nowrap' }}>
+                            {c.unused_pct.toFixed(1)}% · {fmtMoney(c.unused_usd, currencySymbol, currencyRate, true)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="mono" style={{ fontSize: 11, color: P.sub }}>UNMETERED</span>
+                      )}
                     </td>
                   </tr>
                 ))}

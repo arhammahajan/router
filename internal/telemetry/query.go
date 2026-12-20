@@ -522,6 +522,11 @@ func (s *Store) QueryOverview(ctx context.Context, rangeStr string, endMS int64,
 	if fDays < 1 {
 		fDays = 1
 	}
+	latP95 := percentileInt64(durs, 0.95)
+	ttftP95 := percentileInt64(ttfts, 0.95)
+	if latP95 > 0 && ttftP95 > latP95 {
+		ttftP95 = latP95
+	}
 	resp.Summary = OverviewSummary{
 		Requests:      curAgg.requests,
 		PrevRequests:  prevAgg.requests,
@@ -540,8 +545,8 @@ func (s *Store) QueryOverview(ctx context.Context, rangeStr string, endMS int64,
 		PrevCacheRate: prevAgg.cacheHitRate(),
 		CacheDeltaPt:  curAgg.cacheHitRate() - prevAgg.cacheHitRate(),
 		CachedTokens:  curAgg.cacheRead,
-		LatencyP95MS:  percentileInt64(durs, 0.95),
-		TTFTP95MS:     percentileInt64(ttfts, 0.95),
+		LatencyP95MS:  latP95,
+		TTFTP95MS:     ttftP95,
 		LiveRPM:       live.RPM,
 		LiveTPM:       live.TPM,
 	}
