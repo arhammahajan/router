@@ -480,3 +480,153 @@ path = "` + cachePath + `"
 		t.Fatalf("restored SupportedDialects = %v", p.SupportedDialects)
 	}
 }
+
+func TestLlamaSwapDiscoveryProbesOncePerLoadForTTLSafety(t *testing.T) {
+	fake := &fakeLlamaSwap{
+		modelsJSON: `{
+			"object": "list",
+			"data": [
+				{"id": "qwen-ttl", "context_window": 32768, "status": {"value": "loaded"}, "meta": {"llamaswap": {"type": "model"}}},
+				{"id": "no-props-model", "context_window": 16384, "status": {"value": "loaded"}, "meta": {"llamaswap": {"type": "model"}}}
+			]
+		}`,
+		runningJSON: `{
+			"running": [
+				{"model": "qwen-ttl", "state": "ready"},
+				{"model": "no-props-model", "state": "ready"}
+			]
+		}`,
+		propsByModel: map[string]string{
+			"qwen-ttl": `{
+				"build_info": "b4500 llama.cpp",
+				"modalities": {"vision": true},
+				"default_generation_settings": {"n_ctx": 32768}
+			}`,
+		},
+	}
+	srv := httptest.NewServer(fake.handler())
+	defer srv.Close()
+
+	countUpstreamHits := func(model string) int {
+		n := 0
+		prefix := "/upstream/" + model + "/"
+		for _, h := range fake.recordedHits() {
+			if strings.HasPrefix(h, prefix) {
+				n++
+			}
+		}
+		return n
+	}
+
+	cfg := &config.Config{
+		Server:    config.Server{AllowDynamicRoutes: true},
+		Providers: map[string]*config.Provider{},
+		Llama: &config.LlamaConfig{
+			Servers: []config.LlamaServer{{
+				URL: srv.URL, BaseURL: srv.URL + "/v1", Name: "swap-ttl",
+				Kind: provider.KindLlamaSwap, ProbeLoadedProps: true, ProbeTimeout: 5,
+			}},
+			ProbeTimeout: 5,
+		},
+	}
+	fc := &router.FakeClock{Mono: 1000, Wall: 2000}
+	reg := router.NewRegistryWithClock(cfg, fc)
+	w := NewLlamaWorker(cfg.Llama, reg)
+	w.clock = fc
+
+	// 1. N=5 refresh cycles while models remain continuously loaded ->
+	// exactly 1 /upstream/<model>/props probe for qwen-ttl (and 1 /props + 1 /slots
+	// attempt for no-props-model, never repeated on cycles 2..5).
+	for i := 0; i < 5; i++ {
+		fc.Advance(5)
+		w.RefreshOnce(context.Background())
+	}
+	if got := countUpstreamHits("qwen-ttl"); got != 1 {
+		t.Fatalf("expected exactly 1 /upstream hit across 5 refreshes for continuously loaded qwen-ttl, got %d (hits=%v)", got, fake.recordedHits())
+	}
+	// no-props-model had no /props and no /slots (both 404) on refresh 1 -> 2 hits on cycle 1, 0 hits on cycles 2..5.
+	if got := countUpstreamHits("no-props-model"); got != 2 {
+		t.Fatalf("expected 2 initial /upstream hits (props+slots) and 0 repeats for no-props-model, got %d (hits=%v)", got, fake.recordedHits())
+	}
+	// Cached enrichment must still be present on snapshot after refresh 5.
+	m, p, st := reg.Current().Resolve("qwen-ttl")
+	if st != router.Found {
+		t.Fatalf("qwen-ttl missing after cached refresh")
+	}
+	wire := renderContractMap(t, reg.Current().RequestCapability(m, p))
+	if got := nestedValue(t, wire, "modalities.input.image.value"); got != true {
+		t.Fatalf("cached vision capability lost on subsequent refresh: %v", got)
+	}
+
+	// 2. Model unloads (leaves ready) -> cache dropped, 0 new /upstream hits.
+	fake.mu.Lock()
+	fake.runningJSON = `{"running": [{"model": "no-props-model", "state": "ready"}]}`
+	fake.modelsJSON = `{
+		"object": "list",
+		"data": [
+			{"id": "qwen-ttl", "context_window": 32768, "status": {"value": "unloaded"}, "meta": {"llamaswap": {"type": "model"}}},
+			{"id": "no-props-model", "context_window": 16384, "status": {"value": "loaded"}, "meta": {"llamaswap": {"type": "model"}}}
+		]
+	}`
+	fake.mu.Unlock()
+	fc.Advance(5)
+	w.RefreshOnce(context.Background())
+	if got := countUpstreamHits("qwen-ttl"); got != 1 {
+		t.Fatalf("unloaded qwen-ttl must not be probed; hits=%d", got)
+	}
+	m, p, _ = reg.Current().Resolve("qwen-ttl")
+	wire = renderContractMap(t, reg.Current().RequestCapability(m, p))
+	if got := wire["sources"].(map[string]any)["llama.props"].(map[string]any)["available"]; got != false {
+		t.Fatalf("unloaded qwen-ttl must drop cached props; got available=%v", got)
+	}
+
+	// 3. Model reloads (transitions back to ready) with updated /props ->
+	// probed exactly once more across multiple subsequent refreshes.
+	fake.mu.Lock()
+	fake.runningJSON = `{
+		"running": [
+			{"model": "qwen-ttl", "state": "ready"},
+			{"model": "no-props-model", "state": "ready"}
+		]
+	}`
+	fake.modelsJSON = `{
+		"object": "list",
+		"data": [
+			{"id": "qwen-ttl", "context_window": 32768, "status": {"value": "loaded"}, "meta": {"llamaswap": {"type": "model"}}},
+			{"id": "no-props-model", "context_window": 16384, "status": {"value": "loaded"}, "meta": {"llamaswap": {"type": "model"}}}
+		]
+	}`
+	fake.propsByModel["qwen-ttl"] = `{
+		"build_info": "b4501 llama.cpp",
+		"modalities": {"vision": true, "audio": true},
+		"default_generation_settings": {"n_ctx": 32768}
+	}`
+	fake.mu.Unlock()
+	for i := 0; i < 3; i++ {
+		fc.Advance(5)
+		w.RefreshOnce(context.Background())
+	}
+	if got := countUpstreamHits("qwen-ttl"); got != 2 {
+		t.Fatalf("expected exactly 1 additional /upstream hit after reload (total 2), got %d (hits=%v)", got, fake.recordedHits())
+	}
+	m, p, _ = reg.Current().Resolve("qwen-ttl")
+	wire = renderContractMap(t, reg.Current().RequestCapability(m, p))
+	if got := nestedValue(t, wire, "modalities.input.audio.value"); got != true {
+		t.Fatalf("reloaded qwen-ttl must pick up updated /props audio=true, got %v", got)
+	}
+
+	// 4. Router restart while model is already loaded -> probes at most once.
+	fake.mu.Lock()
+	fake.hits = nil
+	fake.mu.Unlock()
+	regRestart := router.NewRegistryWithClock(cfg, fc)
+	wRestart := NewLlamaWorker(cfg.Llama, regRestart)
+	wRestart.clock = fc
+	for i := 0; i < 3; i++ {
+		fc.Advance(5)
+		wRestart.RefreshOnce(context.Background())
+	}
+	if got := countUpstreamHits("qwen-ttl"); got != 1 {
+		t.Fatalf("after router restart with loaded model, expected 1 /upstream hit across 3 refreshes, got %d", got)
+	}
+}

@@ -38,7 +38,7 @@ var llamaSwapFleetAllowedKeys = map[string]bool{
 	"base_url": true, "api_key": true, "api_key_env": true, "api_key_file": true,
 	"auth_header": true, "headers": true, "timeout": true,
 	"stream_idle_timeout": true, "first_byte_timeout": true,
-	"load_timeout": true, "probe_loaded_props": true,
+	"load_timeout": true, "probe_loaded_props": true, "telemetry_slots": true,
 	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"compatibility": true, "servers": true, "ports": true,
 	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
@@ -49,7 +49,7 @@ var llamaSwapFleetAllowedKeys = map[string]bool{
 var llamaSwapServerEntryKeys = map[string]bool{
 	"url": true, "name": true, "headers": true, "auth_header": true, "timeout": true,
 	"stream_idle_timeout": true, "first_byte_timeout": true,
-	"load_timeout": true, "probe_loaded_props": true,
+	"load_timeout": true, "probe_loaded_props": true, "telemetry_slots": true,
 	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"api_key": true, "api_key_env": true, "api_key_file": true,
 	"defaults": true, "force": true,
@@ -121,7 +121,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		"anthropic_beta, anthropic_beta_allow, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
 	if opts.isLlamaSwap {
 		allowedKeys = llamaSwapFleetAllowedKeys
-		allowedHint = " (supported: base_url, headers, auth_header, timeout, load_timeout, probe_loaded_props, probe_timeout, refresh_seconds, " +
+		allowedHint = " (supported: base_url, headers, auth_header, timeout, load_timeout, probe_loaded_props, telemetry_slots, probe_timeout, refresh_seconds, " +
 			"anthropic_beta, anthropic_beta_allow, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
 	}
 	if err := RejectUnknown(raw, allowedKeys, where, allowedHint); err != nil {
@@ -148,6 +148,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 	fleetFirstByteExplicit := common.HasFirstByteTimeout
 	fleetFirstByteField := "first_byte_timeout"
 	probeLoadedProps := false
+	telemetrySlots := false
 	if opts.isLlamaSwap {
 		probeLoadedProps = true
 		if v, ok := raw["probe_loaded_props"]; ok {
@@ -156,6 +157,13 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				return nil, fmt.Errorf("%s: 'probe_loaded_props' must be boolean", where)
 			}
 			probeLoadedProps = b
+		}
+		if v, ok := raw["telemetry_slots"]; ok {
+			b, ok := AsBool(v)
+			if !ok {
+				return nil, fmt.Errorf("%s: 'telemetry_slots' must be boolean", where)
+			}
+			telemetrySlots = b
 		}
 		if v, ok := raw["load_timeout"]; ok {
 			if common.HasFirstByteTimeout {
@@ -262,6 +270,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		streamIdleTimeout  float64
 		firstByteTimeout   float64
 		probeLoadedProps   bool
+		telemetrySlots     bool
 		anthropicBeta      string
 		anthropicBetaAllow []string
 		headers            map[string]string
@@ -280,6 +289,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			streamIdleTimeout:  common.StreamIdleTimeout,
 			firstByteTimeout:   fleetFirstByte,
 			probeLoadedProps:   probeLoadedProps,
+			telemetrySlots:     telemetrySlots,
 			anthropicBeta:      common.AnthropicBeta,
 			anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 			headers:            CopyHeaders(headers),
@@ -305,6 +315,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				streamIdleTimeout:  common.StreamIdleTimeout,
 				firstByteTimeout:   fleetFirstByte,
 				probeLoadedProps:   probeLoadedProps,
+				telemetrySlots:     telemetrySlots,
 				anthropicBeta:      common.AnthropicBeta,
 				anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 				headers:            CopyHeaders(headers),
@@ -315,7 +326,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			entryHint := " (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, anthropic_beta, anthropic_beta_allow, credentials)"
 			if opts.isLlamaSwap {
 				entryAllowed = llamaSwapServerEntryKeys
-				entryHint = " (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, load_timeout, probe_loaded_props, anthropic_beta, anthropic_beta_allow, credentials)"
+				entryHint = " (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, load_timeout, probe_loaded_props, telemetry_slots, anthropic_beta, anthropic_beta_allow, credentials)"
 			}
 			if err := RejectUnknown(node, entryAllowed, entryWhere, entryHint); err != nil {
 				return nil, err
@@ -416,6 +427,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				return nil, fmt.Errorf("%s: '%s' must not exceed 'timeout'", entryWhere, srvFirstByteField)
 			}
 			srvProbeLoaded := probeLoadedProps
+			srvTelemetrySlots := telemetrySlots
 			if opts.isLlamaSwap {
 				if v, ok := node["probe_loaded_props"]; ok {
 					b, ok := AsBool(v)
@@ -423,6 +435,13 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 						return nil, fmt.Errorf("%s: 'probe_loaded_props' must be boolean", entryWhere)
 					}
 					srvProbeLoaded = b
+				}
+				if v, ok := node["telemetry_slots"]; ok {
+					b, ok := AsBool(v)
+					if !ok {
+						return nil, fmt.Errorf("%s: 'telemetry_slots' must be boolean", entryWhere)
+					}
+					srvTelemetrySlots = b
 				}
 			}
 			srvBeta := common.AnthropicBeta
@@ -447,6 +466,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				streamIdleTimeout:  srvStreamIdle,
 				firstByteTimeout:   srvFirstByte,
 				probeLoadedProps:   srvProbeLoaded,
+				telemetrySlots:     srvTelemetrySlots,
 				anthropicBeta:      srvBeta,
 				anthropicBetaAllow: srvBetaAllow,
 				headers:            merged,
@@ -472,6 +492,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			streamIdleTimeout:  common.StreamIdleTimeout,
 			firstByteTimeout:   fleetFirstByte,
 			probeLoadedProps:   probeLoadedProps,
+			telemetrySlots:     telemetrySlots,
 			anthropicBeta:      common.AnthropicBeta,
 			anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 			headers:            CopyHeaders(headers),
@@ -491,6 +512,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 						streamIdleTimeout:  common.StreamIdleTimeout,
 						firstByteTimeout:   fleetFirstByte,
 						probeLoadedProps:   probeLoadedProps,
+						telemetrySlots:     telemetrySlots,
 						anthropicBeta:      common.AnthropicBeta,
 						anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 						headers:            CopyHeaders(headers),
@@ -512,6 +534,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				streamIdleTimeout:  common.StreamIdleTimeout,
 				firstByteTimeout:   fleetFirstByte,
 				probeLoadedProps:   probeLoadedProps,
+				telemetrySlots:     telemetrySlots,
 				anthropicBeta:      common.AnthropicBeta,
 				anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 				headers:            CopyHeaders(headers),
@@ -582,6 +605,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			Prefix:             prefix,
 			ExposeAliases:      expose,
 			ProbeLoadedProps:   e.probeLoadedProps,
+			TelemetrySlots:     e.telemetrySlots,
 			Lossy:              lossy,
 			CompatibilityRaw:   compat,
 			ContextFallback:    CopyInt64Ptr(fallback),

@@ -67,7 +67,7 @@ context_window = 65536
 	if !strings.HasPrefix(s.Name, "llama-swap-") {
 		t.Fatalf("generated name = %q, want llama-swap-*", s.Name)
 	}
-	if s.Prefix != "swap/" || !s.ExposeAliases || !s.Lossy || s.ProbeLoadedProps {
+	if s.Prefix != "swap/" || !s.ExposeAliases || !s.Lossy || s.ProbeLoadedProps || s.TelemetrySlots {
 		t.Fatalf("unexpected flags: %+v", s)
 	}
 	if s.Timeout != 300 || s.FirstByteTimeout != 240 || s.ProbeTimeout != 3.5 || s.RefreshSeconds != 15 {
@@ -269,6 +269,28 @@ probe_loaded_props = "yes"
 			want: "'probe_loaded_props' must be boolean",
 		},
 		{
+			name: "non-boolean telemetry_slots rejected",
+			toml: `
+[server]
+auth_mode = "none"
+[providers.llama_swap]
+base_url = "http://127.0.0.1:8080"
+telemetry_slots = "yes"
+`,
+			want: "'telemetry_slots' must be boolean",
+		},
+		{
+			name: "telemetry_slots rejected on llama_cpp",
+			toml: `
+[server]
+auth_mode = "none"
+[providers.llama_cpp]
+base_url = "http://127.0.0.1:9931"
+telemetry_slots = true
+`,
+			want: "telemetry_slots",
+		},
+		{
 			name: "reserved server name llama_swap rejected",
 			toml: `
 [server]
@@ -303,7 +325,7 @@ base_url = "http://127.0.0.1:9931"
 
 [providers.llama_swap]
 servers = [
-  { url = "http://127.0.0.1:8080", name = "swap-main", load_timeout = 200, probe_loaded_props = true },
+  { url = "http://127.0.0.1:8080", name = "swap-main", load_timeout = 200, probe_loaded_props = true, telemetry_slots = true },
   { url = "http://127.0.0.1:8081", name = "swap-aux", load_timeout = 0, probe_loaded_props = false },
 ]
 `)
@@ -317,10 +339,10 @@ servers = [
 	for _, s := range cfg.Llama.Servers {
 		byName[s.Name] = s
 	}
-	if byName["swap-main"].FirstByteTimeout != 200 || !byName["swap-main"].ProbeLoadedProps {
+	if byName["swap-main"].FirstByteTimeout != 200 || !byName["swap-main"].ProbeLoadedProps || !byName["swap-main"].TelemetrySlots {
 		t.Fatalf("swap-main wrong: %+v", byName["swap-main"])
 	}
-	if byName["swap-aux"].FirstByteTimeout != 0 || byName["swap-aux"].ProbeLoadedProps {
+	if byName["swap-aux"].FirstByteTimeout != 0 || byName["swap-aux"].ProbeLoadedProps || byName["swap-aux"].TelemetrySlots {
 		t.Fatalf("swap-aux wrong: %+v", byName["swap-aux"])
 	}
 }
