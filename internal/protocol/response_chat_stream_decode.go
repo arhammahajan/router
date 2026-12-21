@@ -589,6 +589,14 @@ func chatStreamObject(raw json.RawMessage, what string, allowed map[string]bool)
 // JSON validates at [DONE].
 func (d *ChatStreamDecoder) handleFinish(finish string) *RouterError {
 	if d.sawFinish {
+		// Some gateways (CLIProxyAPI's OpenCode Go plugin, OpenRouter-style
+		// usage chunks) repeat the identical finish marker on the trailing
+		// usage chunk. Post-finish deltas are already required to be empty,
+		// so an identical repeat carries no new state. Lossy providers
+		// accept it; strict providers and conflicting markers still fail.
+		if d.allowPrivateDrop && finish == d.finish.Raw {
+			return nil
+		}
 		return &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream stream sent a duplicate finish marker"}
 	}
 	var kind FinishKind

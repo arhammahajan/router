@@ -225,6 +225,8 @@ var contextOverflowPhrases = []phraseRule{
 	{words: []string{"maximum input length is", "tokens"}},
 	{words: []string{"input too long:", "input tokens, limit is"}},
 	{words: []string{"prompt tokens", "exceed", "maximum"}},
+	// OpenCode Go / Hunyuan: "Input tokens (1300024) exceed the configured limit 960000."
+	{words: []string{"input tokens (", "exceed the configured limit"}},
 }
 
 // contentFilterTokens are stable vendor codes and fixed messages for content
@@ -566,6 +568,8 @@ var overflowPatterns = []overflowPattern{
 	{re: regexp.MustCompile(`(?i)current length is\s*(\d+)\s*while limit is\s*(\d+)`)},
 	// Generic: "Input too long: 10000 input tokens, limit is 8192"
 	{re: regexp.MustCompile(`(?i)input too long:\s*(\d+)\s*input tokens,\s*limit is\s*(\d+)`)},
+	// OpenCode Go / Hunyuan: "Input tokens (1300024) exceed the configured limit 960000."
+	{re: regexp.MustCompile(`(?i)input tokens\s*\((\d+)\)\s*exceed the configured limit\s*(\d+)`)},
 	// llama.cpp: "request (10000 tokens) exceeds the available context size (8192 tokens)"
 	{re: regexp.MustCompile(`(?i)request\s*\((\d+)\s*tokens\)\s*exceeds the available context size\s*\((\d+)\s*tokens\)`)},
 }

@@ -186,6 +186,16 @@ func TestClassifyTable(t *testing.T) {
 			wantNonRetryable: true,
 		},
 
+		{
+			name:             "opencode_go_cliproxyapi_input_tokens_exceed_configured_limit",
+			status:           400,
+			body:             `{"error":{"message":"Upstream request failed: [400001] Input tokens (1300024) exceed the configured limit 960000. Please reduce the length of the messages.","type":"invalid_request_error"}}`,
+			wantClass:        ClassContextOverflow,
+			wantNonRetryable: true,
+			wantPrompt:       1300024,
+			wantMax:          960000,
+		},
+
 		// --- Bedrock / Mantle ---
 		{
 			name:             "bedrock_mantle_prompt_tokens_exceed_model_maximum",

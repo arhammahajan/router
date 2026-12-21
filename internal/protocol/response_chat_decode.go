@@ -360,10 +360,19 @@ func decodeChatAssistantMessageWithPolicy(choiceRaw json.RawMessage, lim Limits,
 		for ti, traw := range arr {
 			what := fmt.Sprintf("response.choices[0].message.tool_calls[%d]", ti)
 			tc, rerr := chatResponseObject(traw, map[string]bool{
-				"id": true, "type": true, "function": true,
+				"id": true, "type": true, "function": true, "index": true,
 			}, what)
 			if rerr != nil {
 				return "", "", nil, 0, rerr
+			}
+			// OpenAI-compatible gateways (CLIProxyAPI, Hunyuan, Gemini's
+			// OpenAI endpoint) echo the streaming "index" on complete
+			// responses. It carries no information beyond array position,
+			// so accept it only when it equals that position.
+			if rawIdx, ok := tc["index"]; ok && !isNull(rawIdx) {
+				if idx, rerr := responseInt(rawIdx); rerr != nil || idx != ti {
+					return "", "", nil, 0, bad
+				}
 			}
 			var id, typ string
 			rawID, ok := tc["id"]
