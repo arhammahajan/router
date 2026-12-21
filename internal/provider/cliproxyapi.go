@@ -19,7 +19,7 @@ var cliproxyAPIAllowedKeys = map[string]bool{
 	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"compatibility": true, "config_path": true, "passthrough": true,
 	"refresh_seconds": true, "probe_timeout": true,
-	"defaults": true, "force": true,
+	"prompt_cache_hints": true, "defaults": true, "force": true,
 }
 
 func (*CLIProxyAPIPlugin) Kind() string { return KindCLIProxyAPI }
@@ -89,6 +89,7 @@ func (*CLIProxyAPIPlugin) ParseConfig(common CommonConfig, raw map[string]any, _
 		FirstByteTimeout:   common.FirstByteTimeout,
 		AnthropicBeta:      common.AnthropicBeta,
 		AnthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
+		PromptCacheHints:   common.PromptCacheHints,
 		RequestParams:      common.RequestParams.Clone(),
 	}
 	return &ParseResult{

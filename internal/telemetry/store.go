@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS requests (
 	service_tier       TEXT NOT NULL DEFAULT '',
 	params_applied     TEXT NOT NULL DEFAULT '',
 	matched_rule       TEXT NOT NULL DEFAULT '',
+	prompt_cache_hint  TEXT NOT NULL DEFAULT '',
 	routing_ms         INTEGER NOT NULL DEFAULT 0,
 	connect_ms         INTEGER NOT NULL DEFAULT 0,
 	ttft_ms            INTEGER NOT NULL DEFAULT 0,
@@ -158,6 +159,10 @@ func OpenStore(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("telemetry store migrate requests: %w", err)
 	}
+	if err := ensureColumn(db, "requests", "prompt_cache_hint", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetry store migrate requests prompt_cache_hint: %w", err)
+	}
 	if err := ensureColumn(db, "pricing_overrides", "cache_write_1h_per_m", "REAL NOT NULL DEFAULT 0"); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("telemetry store migrate pricing_overrides: %w", err)
@@ -249,14 +254,14 @@ func (s *Store) InsertBatch(ctx context.Context, recs []RequestRecord) error {
 			id, ts, model, requested_model, provider, provider_kind, account_id,
 			ingress, upstream, endpoint, transport, stream, status,
 			error_class, error_detail, retries, retried_on,
-			api_key_id, api_key_label, client_name, effort, service_tier, params_applied, matched_rule,
+			api_key_id, api_key_label, client_name, effort, service_tier, params_applied, matched_rule, prompt_cache_hint,
 			routing_ms, connect_ms, ttft_ms, duration_ms,
 			input_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, cost_usd
 		) VALUES (
 			?, ?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?,
-			?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?,
 			?, ?, ?, ?, ?, ?, ?
 		)`)
@@ -287,7 +292,7 @@ func (s *Store) InsertBatch(ctx context.Context, recs []RequestRecord) error {
 			id, r.TS, r.Model, r.RequestedModel, r.Provider, r.ProviderKind, accountID,
 			r.Ingress, r.Upstream, r.Endpoint, transport, streamInt, r.Status,
 			r.ErrorClass, r.ErrorDetail, r.Retries, r.RetriedOn,
-			r.APIKeyID, r.APIKeyLabel, r.ClientName, r.Effort, r.ServiceTier, r.ParamsApplied, r.MatchedRule,
+			r.APIKeyID, r.APIKeyLabel, r.ClientName, r.Effort, r.ServiceTier, r.ParamsApplied, r.MatchedRule, r.PromptCacheHint,
 			r.RoutingMS, r.ConnectMS, r.TTFTMS, r.DurationMS,
 			r.InputTokens, r.CacheReadTokens, r.CacheWriteTokens, r.CacheWrite1hTokens, r.OutputTokens, r.ReasoningTokens, r.CostUSD,
 		); err != nil {

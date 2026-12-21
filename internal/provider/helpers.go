@@ -29,6 +29,7 @@ var CommonProviderKeys = map[string]bool{
 	"compatibility":        true,
 	"anthropic_beta":       true,
 	"anthropic_beta_allow": true,
+	"prompt_cache_hints":   true,
 	"defaults":             true,
 	"force":                true,
 }
@@ -483,6 +484,13 @@ func ParseCommonConfig(name string, tab map[string]any, env func(string) (string
 		c.HasAnthropicBeta = true
 	} else {
 		c.AnthropicBeta = AnthropicBetaPassthrough
+	}
+	if v, ok := tab["prompt_cache_hints"]; ok {
+		b, ok := AsBool(v)
+		if !ok {
+			return CommonConfig{}, fmt.Errorf("%s: 'prompt_cache_hints' must be boolean", where)
+		}
+		c.PromptCacheHints = b
 	}
 	reqParams, err := requestparams.ParseConfig(tab, where)
 	if err != nil {

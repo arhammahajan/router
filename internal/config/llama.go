@@ -84,6 +84,7 @@ func (l *LlamaConfig) LlamaProviders() map[string]*Provider {
 			AnthropicBeta:      s.AnthropicBeta,
 			AnthropicBetaAllow: provider.CopyStrings(s.AnthropicBetaAllow),
 			Lossy:              lossy,
+			PromptCacheHints:   s.PromptCacheHints,
 			LitellmProvider:    "openai",
 			CompatibilityRaw:   compat,
 			RequestParams:      s.RequestParams.Clone(),

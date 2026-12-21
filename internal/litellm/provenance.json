@@ -4,7 +4,7 @@
   "litellm_commit": "ac4ced3216def44742aae650f4cbbdab70a8b4a6",
   "retrieved_date": "2026-12-21",
   "retrieved_at": "2026-12-21T00:00:00Z",
-  "trimmed_sha256": "9031cbc0ac64b9ffd2f5a5469db1f71ccda5786d49d798498add4dcd7735882c",
-  "compressed_sha256": "ecaaf648f999aedb18c4f0b86f28ab024d0dd8d2a7d49298331c8953513adea2",
+  "trimmed_sha256": "ef01aa5767a34f2c8f4252ffbf83dfb5014d5081458de2eb4a954a779f5e35a4",
+  "compressed_sha256": "2f64c7fc12123a96372b48462b9ebf325afe4b20f0f17260c84c33288fe2747e",
   "entry_count": 5028
 }

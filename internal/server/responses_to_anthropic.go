@@ -53,11 +53,12 @@ func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Reques
 		return rerr.Status
 	}
 	observeRequestParams(r.Context(), report)
-	upstreamBody, rerr := protocol.EncodeAnthropicRequestWithPlan(gen, planned, model.Upstream)
+	upstreamBody, cacheHint, rerr := protocol.EncodeAnthropicRequestWithOptions(gen, planned, model.Upstream, promptCacheOptions(p, model, snap))
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
 	}
+	observePromptCacheHint(r.Context(), cacheHint)
 	url, rerr := transport.GenerationEndpoint(p, dest)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)

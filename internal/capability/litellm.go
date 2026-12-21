@@ -110,3 +110,42 @@ func (c *Contract) hasReasoningPositive() bool {
 	}
 	return false
 }
+
+// PromptCacheCapabilities holds prompt-caching support and minimum prefix
+// length resolved from the checked-in LiteLLM fallback snapshot.
+type PromptCacheCapabilities struct {
+	// Supported is nil when unknown, true when supported, or false when the
+	// model is known not to support prompt caching.
+	Supported *bool
+	// MinTokens is the minimum cacheable prefix length in tokens (0 when
+	// unspecified/unknown; callers apply their documented default).
+	MinTokens int
+}
+
+// KnownUnsupported reports whether prompt caching is explicitly known to be
+// unsupported for this model.
+func (p PromptCacheCapabilities) KnownUnsupported() bool {
+	return p.Supported != nil && !*p.Supported
+}
+
+// PromptCacheFor resolves prompt-caching metadata for upstreamModelID from
+// snap using conservative LookupMatch (exact, namespace, or documented
+// prefix-strip; never fuzzy). Returns zero values when snap is nil or no
+// entry matches.
+func PromptCacheFor(upstreamModelID string, snap *litellm.Snapshot) PromptCacheCapabilities {
+	if snap == nil || strings.TrimSpace(upstreamModelID) == "" {
+		return PromptCacheCapabilities{}
+	}
+	_, model, kind := snap.LookupMatch(upstreamModelID)
+	if kind == litellm.MatchNone {
+		return PromptCacheCapabilities{}
+	}
+	out := PromptCacheCapabilities{
+		MinTokens: model.PromptCacheMinTokens,
+	}
+	if model.SupportsPromptCaching != nil {
+		b := *model.SupportsPromptCaching
+		out.Supported = &b
+	}
+	return out
+}

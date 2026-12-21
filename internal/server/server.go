@@ -968,11 +968,12 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 		return rerr.Status
 	}
 	observeRequestParams(r.Context(), report)
-	upstreamBody, rerr := protocol.EncodeAnthropicRequestWithPlan(gen, planned, model.Upstream)
+	upstreamBody, cacheHint, rerr := protocol.EncodeAnthropicRequestWithOptions(gen, planned, model.Upstream, promptCacheOptions(p, model, snap))
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
+	observePromptCacheHint(r.Context(), cacheHint)
 	url, rerr := transport.GenerationEndpoint(p, dest)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)

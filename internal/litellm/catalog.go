@@ -72,12 +72,14 @@ func (p Provenance) RetrievedWall() (float64, bool) {
 // Model holds the trimmed metadata and pricing facts retained for one chat or
 // responses model entry from LiteLLM's catalog.
 type Model struct {
-	Provider          string   `json:"litellm_provider,omitempty"`
-	MaxInputTokens    int      `json:"max_input_tokens,omitempty"`
-	MaxOutputTokens   int      `json:"max_output_tokens,omitempty"`
-	SupportsReasoning *bool    `json:"supports_reasoning,omitempty"`
-	DeprecationDate   string   `json:"deprecation_date,omitempty"`
-	Pricing           *Pricing `json:"pricing,omitempty"`
+	Provider              string   `json:"litellm_provider,omitempty"`
+	MaxInputTokens        int      `json:"max_input_tokens,omitempty"`
+	MaxOutputTokens       int      `json:"max_output_tokens,omitempty"`
+	SupportsReasoning     *bool    `json:"supports_reasoning,omitempty"`
+	SupportsPromptCaching *bool    `json:"supports_prompt_caching,omitempty"`
+	PromptCacheMinTokens  int      `json:"prompt_cache_min_tokens,omitempty"`
+	DeprecationDate       string   `json:"deprecation_date,omitempty"`
+	Pricing               *Pricing `json:"pricing,omitempty"`
 }
 
 // Pricing holds per-token USD rates and optional long-context tiers sorted in
@@ -195,15 +197,17 @@ func DocumentedStripPrefixes() (gateways, vendors []string) {
 }
 
 type rawListEntry struct {
-	Mode            string        `json:"mode"`
-	Provider        string        `json:"litellm_provider"`
-	MaxInputTokens  int           `json:"max_input_tokens"`
-	MaxOutputTokens int           `json:"max_output_tokens"`
-	Reasoning       *bool         `json:"supports_reasoning"`
-	DeprecationDate string        `json:"deprecation_date"`
-	Input           *float64      `json:"input_cost_per_token"`
-	Output          *float64      `json:"output_cost_per_token"`
-	Tiered          []rawListTier `json:"tiered_pricing"`
+	Mode                  string          `json:"mode"`
+	Provider              string          `json:"litellm_provider"`
+	MaxInputTokens        int             `json:"max_input_tokens"`
+	MaxOutputTokens       int             `json:"max_output_tokens"`
+	Reasoning             *bool           `json:"supports_reasoning"`
+	SupportsPromptCaching *bool           `json:"supports_prompt_caching"`
+	PromptCacheMinTokens  json.RawMessage `json:"prompt_cache_min_tokens"`
+	DeprecationDate       string          `json:"deprecation_date"`
+	Input                 *float64        `json:"input_cost_per_token"`
+	Output                *float64        `json:"output_cost_per_token"`
+	Tiered                []rawListTier   `json:"tiered_pricing"`
 }
 
 type rawListTier struct {
@@ -244,14 +248,19 @@ func ParseRaw(reader io.Reader) (map[string]Model, error) {
 				return nil, fmt.Errorf("litellm: model %q: invalid deprecation_date %q", name, depDate)
 			}
 		}
-		model := Model{
-			Provider:          strings.TrimSpace(entry.Provider),
-			MaxInputTokens:    entry.MaxInputTokens,
-			MaxOutputTokens:   entry.MaxOutputTokens,
-			SupportsReasoning: entry.Reasoning,
-			DeprecationDate:   depDate,
+		cacheMinTokens, err := parseNonNegWholeInt(entry.PromptCacheMinTokens)
+		if err != nil {
+			return nil, fmt.Errorf("litellm: model %q: invalid prompt_cache_min_tokens: %w", name, err)
 		}
-		var err error
+		model := Model{
+			Provider:              strings.TrimSpace(entry.Provider),
+			MaxInputTokens:        entry.MaxInputTokens,
+			MaxOutputTokens:       entry.MaxOutputTokens,
+			SupportsReasoning:     entry.Reasoning,
+			SupportsPromptCaching: entry.SupportsPromptCaching,
+			PromptCacheMinTokens:  cacheMinTokens,
+			DeprecationDate:       depDate,
+		}
 		if len(entry.Tiered) > 0 {
 			model.Pricing = entry.tieredPricing()
 		} else if entry.Input != nil && entry.Output != nil {
@@ -344,13 +353,31 @@ func (e rawListEntry) tieredPricing() *Pricing {
 	return &pricing
 }
 
+// parseNonNegWholeInt parses a JSON integer or exact whole-number float (such
+// as 2048 or 2048.0, both of which appear in LiteLLM's catalog JSON) into a
+// non-negative int. Empty or null returns (0, nil).
+func parseNonNegWholeInt(raw json.RawMessage) (int, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0, nil
+	}
+	var f float64
+	if err := json.Unmarshal(trimmed, &f); err != nil {
+		return 0, err
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || math.Trunc(f) != f || f > math.MaxInt32 {
+		return 0, fmt.Errorf("must be a non-negative integer")
+	}
+	return int(f), nil
+}
+
 // Validate checks that limits are non-negative, deprecation_date (when set)
 // is YYYY-MM-DD, and pricing rates/tiers are valid and strictly increasing.
 func (m Model) Validate(name string) error {
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("litellm: model name is required")
 	}
-	if m.MaxInputTokens < 0 || m.MaxOutputTokens < 0 {
+	if m.MaxInputTokens < 0 || m.MaxOutputTokens < 0 || m.PromptCacheMinTokens < 0 {
 		return fmt.Errorf("litellm: model %q: token limits must be non-negative", name)
 	}
 	if m.DeprecationDate != "" {
@@ -445,6 +472,10 @@ func (m Model) Clone() Model {
 	if m.SupportsReasoning != nil {
 		b := *m.SupportsReasoning
 		out.SupportsReasoning = &b
+	}
+	if m.SupportsPromptCaching != nil {
+		b := *m.SupportsPromptCaching
+		out.SupportsPromptCaching = &b
 	}
 	if m.Pricing != nil {
 		p := *m.Pricing

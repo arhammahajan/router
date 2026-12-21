@@ -122,6 +122,9 @@ type Model struct {
 	// (nil when the table is absent or empty). It is kept so a future
 	// listing endpoint can serve it; it is never logged or echoed in errors.
 	Metadata json.RawMessage
+	// PromptCacheHints optionally overrides the provider's prompt_cache_hints
+	// setting for this route (nil means inherit from the provider).
+	PromptCacheHints *bool `json:",omitempty"`
 	// RequestParams holds optional route-level default and forced generation
 	// parameters ([models.defaults] and [models.force]), overriding any
 	// provider-level settings for the same parameter.
@@ -140,6 +143,19 @@ func (m *Model) EffectiveDialect(p *Provider) string {
 		return p.DefaultDialect
 	}
 	return ""
+}
+
+// EffectivePromptCacheHints reports whether automatic prompt-cache hints are
+// enabled for this route: an explicit route-level override wins over the
+// provider default (which itself defaults to false).
+func (m *Model) EffectivePromptCacheHints(p *Provider) bool {
+	if m != nil && m.PromptCacheHints != nil {
+		return *m.PromptCacheHints
+	}
+	if p != nil {
+		return p.PromptCacheHints
+	}
+	return false
 }
 
 // Config is the validated router configuration.
@@ -836,7 +852,7 @@ func resolveCredential(where string, keys map[string]any) (string, error) {
 var modelKeys = map[string]bool{
 	"name": true, "provider": true, "model": true, "dialect": true,
 	"metadata": true, "enabled": true, "aliases": true,
-	"defaults": true, "force": true,
+	"prompt_cache_hints": true, "defaults": true, "force": true,
 }
 
 func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model, error) {
@@ -844,7 +860,7 @@ func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model,
 	for k := range m {
 		if !modelKeys[k] {
 			return nil, fmt.Errorf("%s: unsupported key %q in this build "+
-				"(supported: name, provider, model, dialect, enabled, aliases, metadata, defaults, force)", where, k)
+				"(supported: name, provider, model, dialect, enabled, aliases, metadata, prompt_cache_hints, defaults, force)", where, k)
 		}
 	}
 	get := func(k string) (string, error) {
@@ -925,6 +941,13 @@ func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model,
 			}
 			model.Aliases = append(model.Aliases, strings.TrimSpace(s))
 		}
+	}
+	if v, ok := m["prompt_cache_hints"]; ok {
+		b, ok := asBool(v)
+		if !ok {
+			return nil, fmt.Errorf("%s: 'prompt_cache_hints' must be boolean", where)
+		}
+		model.PromptCacheHints = &b
 	}
 	reqParams, err := requestparams.ParseConfig(m, where)
 	if err != nil {

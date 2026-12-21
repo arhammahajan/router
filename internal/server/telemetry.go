@@ -164,6 +164,7 @@ func (s *Server) beginTelemetry(
 			ServiceTier:        strings.TrimSpace(serviceTier),
 			ParamsApplied:      paramsApplied,
 			MatchedRule:        probe.MatchedRuleName(),
+			PromptCacheHint:    probe.PromptCacheHintValue(),
 			RoutingMS:          routingMS,
 			ConnectMS:          connectMS,
 			TTFTMS:             ttftMS,

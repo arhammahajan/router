@@ -57,7 +57,7 @@ func (s *Server) serveChatToResponses(w http.ResponseWriter, r *http.Request, p 
 		return rerr.Status
 	}
 	observeRequestParams(r.Context(), report)
-	applySessionPromptCacheKey(gen, p, sess)
+	applyOpenAIPromptCacheKey(r.Context(), gen, p, model, sess, snap)
 	upstreamBody, rerr := protocol.EncodeResponsesRequest(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)

@@ -218,6 +218,10 @@ func copyModel(m config.Model) config.Model {
 	if m.Metadata != nil {
 		out.Metadata = append([]byte(nil), m.Metadata...)
 	}
+	if m.PromptCacheHints != nil {
+		b := *m.PromptCacheHints
+		out.PromptCacheHints = &b
+	}
 	out.RequestParams = m.RequestParams.Clone()
 	return out
 }

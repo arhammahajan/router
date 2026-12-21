@@ -213,3 +213,57 @@ func TestApplyLiteLLMFallbackNeverOverridesHigherSources(t *testing.T) {
 		t.Fatalf("LiteLLM false must not trigger suppression of higher-source reasoning.effort.supported: %v", v)
 	}
 }
+
+func TestPromptCacheFor(t *testing.T) {
+	tr := true
+	fa := false
+	snap, err := litellm.NewSnapshot(map[string]litellm.Model{
+		"claude-haiku-4-5-20251001": {
+			Provider:              "anthropic",
+			SupportsPromptCaching: &tr,
+			PromptCacheMinTokens:  4096,
+		},
+		"gpt-5-chat-latest": {
+			Provider:              "openai",
+			SupportsPromptCaching: &fa,
+		},
+		"opencode_go/claude-sonnet-4-5": {
+			Provider:              "opencode_go",
+			SupportsPromptCaching: &tr,
+			PromptCacheMinTokens:  2048,
+		},
+	}, litellm.Provenance{
+		SchemaVersion: 1,
+		SourceURL:     litellm.DefaultSourceURL,
+		LiteLLMCommit: "abc",
+		RetrievedDate: "2026-12-21",
+		TrimmedSHA256: "deadbeef",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := PromptCacheFor("claude-haiku-4-5-20251001", snap)
+	if got.Supported == nil || !*got.Supported || got.KnownUnsupported() || got.MinTokens != 4096 {
+		t.Fatalf("exact match: %+v", got)
+	}
+	gotNS := PromptCacheFor("opencode-go/claude-sonnet-4-5", snap)
+	if gotNS.Supported == nil || !*gotNS.Supported || gotNS.MinTokens != 2048 {
+		t.Fatalf("namespace match: %+v", gotNS)
+	}
+	gotStrip := PromptCacheFor("anthropic/claude-haiku-4-5-20251001", snap)
+	if gotStrip.Supported == nil || !*gotStrip.Supported || gotStrip.MinTokens != 4096 {
+		t.Fatalf("stripped match: %+v", gotStrip)
+	}
+	gotNo := PromptCacheFor("gpt-5-chat-latest", snap)
+	if !gotNo.KnownUnsupported() || gotNo.MinTokens != 0 {
+		t.Fatalf("unsupported match: %+v", gotNo)
+	}
+	gotUnknown := PromptCacheFor("custom-unknown-model", snap)
+	if gotUnknown.Supported != nil || gotUnknown.KnownUnsupported() || gotUnknown.MinTokens != 0 {
+		t.Fatalf("unknown model: %+v", gotUnknown)
+	}
+	if z := PromptCacheFor("claude-haiku-4-5-20251001", nil); z.Supported != nil || z.MinTokens != 0 {
+		t.Fatalf("nil snapshot: %+v", z)
+	}
+}
