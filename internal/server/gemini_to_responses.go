@@ -8,6 +8,7 @@ import (
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
@@ -50,24 +51,27 @@ func (s *Server) serveGeminiToResponses(w http.ResponseWriter, r *http.Request, 
 		s.writeIngressError(w, config.DialectGemini, rerr)
 		return rerr.Status
 	}
-	intent := gen.Reasoning
 	if compatEffort.IsPresent() {
-		intent = compatEffort
+		gen.Reasoning = compatEffort
 	}
-	// Same pinned snapshot as the Chat bridge: plan the closed intent
+	// Same pinned snapshot as the Chat bridge: apply per-route/provider
+	// defaults and forces onto the typed IR, then plan the closed intent
 	// for the Responses destination through the shared planner. Explicit
 	// budgets drop as diagnosed losses here, never as encoder misuse.
 	dest := p.ResolveDialect(config.DialectGemini, model.Dialect)
 	contract := snap.RequestCapability(model, p)
+	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
 	caps := capability.ReasoningFor(contract)
 	scope := provider.ForKind(p.Kind).EffortScope(dest)
-	planned, planLosses := protocol.PlanEffort(intent, caps, scope)
+	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
 	losses = append(losses, planLosses...)
+	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status
 	}
+	observeRequestParams(r.Context(), report)
 	applySessionPromptCacheKey(gen, p, sess)
 	upstreamBody, rerr := protocol.EncodeResponsesRequest(gen, planned, model.Upstream)
 	if rerr != nil {

@@ -61,6 +61,7 @@ type RequestRecord struct {
 	ClientName       string  `json:"client_name,omitempty"`   // sanitized UA product/version
 	Effort           string  `json:"effort,omitempty"`
 	ServiceTier      string  `json:"service_tier,omitempty"`
+	ParamsApplied    string  `json:"params_applied,omitempty"`
 	RoutingMS        int64   `json:"routing_ms"`
 	ConnectMS        int64   `json:"connect_ms"`
 	TTFTMS           int64   `json:"ttft_ms"`

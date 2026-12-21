@@ -10,6 +10,7 @@ import (
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
@@ -51,26 +52,29 @@ func (s *Server) serveGeminiToChat(w http.ResponseWriter, r *http.Request, p *co
 		s.writeIngressError(w, config.DialectGemini, rerr)
 		return rerr.Status
 	}
-	intent := gen.Reasoning
 	if compatEffort.IsPresent() {
-		intent = compatEffort
+		gen.Reasoning = compatEffort
 	}
 	// One pinned snapshot supplies route, provider and canonical
-	// capability facts: plan the closed Gemini intent through the shared
-	// planner with the pinned runtime scope, then enforce the provider
-	// policy before any upstream I/O. Unknown cached runtimes drop a
-	// present intent as a diagnosed loss in the planner.
+	// capability facts: apply per-route/provider defaults and forces onto
+	// the typed IR, plan the closed intent through the shared planner with
+	// the pinned runtime scope, then enforce the provider policy before any
+	// upstream I/O. Unknown cached runtimes drop a present intent as a
+	// diagnosed loss in the planner.
 	dest := p.ResolveDialect(config.DialectGemini, model.Dialect)
 	contract := snap.RequestCapability(model, p)
+	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
 	caps := capability.ReasoningFor(contract)
 	scope := provider.ForKind(p.Kind).EffortScope(dest)
-	planned, planLosses := protocol.PlanEffort(intent, caps, scope)
+	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
 	losses = append(losses, planLosses...)
+	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status
 	}
+	observeRequestParams(r.Context(), report)
 	applySessionPromptCacheKey(gen, p, sess)
 	upstreamBody, rerr := protocol.EncodeChatRequest(gen, planned, model.Upstream)
 	if rerr != nil {

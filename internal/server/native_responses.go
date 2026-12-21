@@ -10,6 +10,7 @@ import (
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
@@ -69,7 +70,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if mode == "responses_to_anthropic" {
-		status = s.serveResponsesToAnthropic(w, r, p.provider, p.model, effBody, sess)
+		status = s.serveResponsesToAnthropic(w, r, p.provider, p.model, effBody, sess, p.snap)
 		return
 	}
 	if mode == "responses_to_gemini" {
@@ -89,6 +90,22 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return
 	}
+	var lossHeader string
+	if effParams := effectiveRequestParams(p.provider, p.model); !effParams.IsZero() {
+		contract := p.snap.RequestCapability(p.model, p.provider)
+		scope := provider.ForKind(p.provider.Kind).EffortScope(dest)
+		var kept []protocol.Loss
+		var report requestparams.ApplyReport
+		var perr *protocol.RouterError
+		upstreamBody, kept, report, perr = requestparams.ApplyNative(dest, upstreamBody, effParams, contract, scope, p.provider.IsLossy())
+		if perr != nil {
+			status = perr.Status
+			s.writeIngressError(w, config.DialectOpenAIResponses, *perr)
+			return
+		}
+		observeRequestParams(r.Context(), report)
+		lossHeader = protocol.EncodeLosses(kept)
+	}
 	upstreamBody, _ = provider.ForKind(p.provider.Kind).PrepareNativeBody(dest, upstreamBody)
 	var probe map[string]json.RawMessage
 	_ = json.Unmarshal(effBody, &probe)
@@ -100,7 +117,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return
 	}
-	status = s.serveNativeForward(w, r, p.provider, upstreamBody, wantStream, true, url, config.DialectOpenAIResponses, dest, sess)
+	status = s.serveNativeForward(w, r, p.provider, upstreamBody, wantStream, true, url, config.DialectOpenAIResponses, dest, sess, lossHeader)
 }
 
 // handleResponsesSubresource answers any verb under /v1/responses/* with an

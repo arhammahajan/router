@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/arhammahajan/router/internal/catalog"
+	"github.com/arhammahajan/router/internal/requestparams"
 )
 
 // CommonProviderKeys are the keys parsed by ParseCommonConfig for every
@@ -28,6 +29,8 @@ var CommonProviderKeys = map[string]bool{
 	"compatibility":        true,
 	"anthropic_beta":       true,
 	"anthropic_beta_allow": true,
+	"defaults":             true,
+	"force":                true,
 }
 
 // --- strict TOML/JSON decoded-value helpers ---
@@ -481,6 +484,11 @@ func ParseCommonConfig(name string, tab map[string]any, env func(string) (string
 	} else {
 		c.AnthropicBeta = AnthropicBetaPassthrough
 	}
+	reqParams, err := requestparams.ParseConfig(tab, where)
+	if err != nil {
+		return CommonConfig{}, err
+	}
+	c.RequestParams = reqParams
 	return c, nil
 }
 

@@ -34,7 +34,7 @@ Route resolution first applies the router-level [`[aliases]`](configuration.md#m
 
 After resolving the route, the router selects native passthrough, cross-dialect translation, or rejection.
 
-When the ingress dialect matches the upstream route dialect, the router uses native passthrough. Native passthrough is byte-identical unless the public model alias differs from the upstream model ID or a confirmed generated llama.cpp Chat request carries `reasoning_effort`. In that llama.cpp case, the narrow mapper consumes `reasoning_effort`. Body mutations preserve `RawMessage` subvalues and exact large integers.
+When the ingress dialect matches the upstream route dialect, the router uses native passthrough. Native passthrough is byte-identical unless the public model alias differs from the upstream model ID, a confirmed generated llama.cpp Chat request carries `reasoning_effort`, or a configured provider/route `defaults` or `force` request parameter changes the body. In that llama.cpp case, the narrow mapper consumes `reasoning_effort`. Body mutations preserve `RawMessage` subvalues and exact large integers, and native bodies remain byte-identical whenever no default or forced parameter applies.
 
 For Gemini URLs, the router decodes `EscapedPath` once, the same way Python decodes `urlsplit().path` with a single `unquote`. Raw `/` and `%2F` resolve to the same `/` model, while `%252F` decodes to a literal `%2F` and routes to the percent alias. Traversal and query encodings cannot escape the route. The router maps the public name to the upstream model path segment with traversal and query escaping.
 
@@ -84,6 +84,18 @@ Every translator uses the typed intermediate representation in `internal/protoco
 Strict mode is the default. In strict mode, the router refuses any planned loss before upstream I/O with HTTP 400 and `translation_loss`. In lossy mode, the router drops or approximates reviewed mappings and emits the `x-model-router-loss` compatibility header on JSON and SSE responses. Each loss entry reports `field`, `reason`, and `action`, and never includes request values or prompt text.
 
 Unknown request fields fail validation with HTTP 400 and are never silently accepted. Unrepresentable upstream response elements fail closed with HTTP 502 in both strict and lossy modes. A truncated stream never produces a synthetic success marker.
+
+### Per-route default and forced parameters
+
+Provider-level (`[providers.<name>.defaults]` / `[providers.<name>.force]`) and route-level (`[models.defaults]` / `[models.force]`) parameter overrides apply across all four ingress dialects with route-level settings winning per parameter across both sets:
+
+- **Translated routes:** Defaults (when omitted or null) and forces (replacing client values) are applied onto the decoded typed `Generation` IR before reasoning planning and policy enforcement. Downstream encoders and `PlanEffort` then map `reasoning_effort`, `max_tokens`, `temperature`, and `top_p` into the destination dialect using the exact same rules and capability checks as client-supplied controls.
+- **Native passthrough:** When nothing changes (no parameters configured, or all defaulted parameters are already present in the client request), native bodies are forwarded byte-identical. When a parameter applies, the router minimally edits the native JSON object via `RawMessage`, preserving untouched fields and exact large integers:
+  - OpenAI Chat: `reasoning_effort` (or confirmed llama.cpp native `thinking_budget_tokens` / `chat_template_kwargs.enable_thinking`), `max_tokens` (treating `max_completion_tokens` as present for defaults and stripping it on force), `temperature`, `top_p`.
+  - OpenAI Responses: `reasoning.effort` (preserving sibling `reasoning` members), `max_output_tokens`, `temperature`, `top_p`.
+  - Anthropic Messages: `thinking` / `output_config.effort` per the route's capability contract (`none` -> `thinking: {"type":"disabled"}`; `output_config.effort` + adaptive thinking or `thinking.budget_tokens` when supported by capabilities, otherwise diagnosed as a loss), `max_tokens`, `temperature` (capped at `1` via loss policy), `top_p`.
+  - Gemini: `generationConfig.thinkingConfig` (`thinkingLevel` uppercase for `minimal`/`low`/`medium`/`high`/`xhigh`, `thinkingBudget: 0` for `none`, preserving existing `generationConfig`/`generation_config` and `thinkingConfig`/`thinking_config` container spellings), `maxOutputTokens`, `temperature`, `topP`.
+- **Capability enforcement:** Explicit unsupported facts in the pinned capability contract (`sampling.temperature.supported = false`, `sampling.top_p.supported = false`, `reasoning.supported = false`, `reasoning.effort.supported = false`, excluded `reasoning.effort.values`, or unmappable native effort levels) prevent sending the parameter. Strict providers reject pre-I/O with HTTP 400 `translation_loss`; lossy providers drop the parameter and emit `X-Model-Router-Loss`.
 
 ### Streaming commitment and failure handling
 

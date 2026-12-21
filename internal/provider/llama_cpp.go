@@ -9,6 +9,7 @@ import (
 	"github.com/arhammahajan/router/internal/catalog"
 	"github.com/arhammahajan/router/internal/endpoint"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/requestparams"
 )
 
 // LlamaCppPlugin handles [providers.llama_cpp] and llama.cpp runtime behavior.
@@ -22,6 +23,7 @@ var localFleetAllowedKeys = map[string]bool{
 	"compatibility": true, "servers": true, "ports": true,
 	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
 	"aliases": true, "context_fallback": true, "limit_overrides": true,
+	"defaults": true, "force": true,
 }
 
 var localServerEntryKeys = map[string]bool{
@@ -29,6 +31,7 @@ var localServerEntryKeys = map[string]bool{
 	"stream_idle_timeout": true, "first_byte_timeout": true,
 	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"api_key": true, "api_key_env": true, "api_key_file": true,
+	"defaults": true, "force": true,
 }
 
 func (*LlamaCppPlugin) Kind() string { return KindLlamaCpp }
@@ -93,7 +96,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 	where := "providers." + common.Name
 	if err := RejectUnknown(raw, localFleetAllowedKeys, where,
 		" (supported: base_url, headers, auth_header, timeout, probe_timeout, refresh_seconds, "+
-			"anthropic_beta, anthropic_beta_allow, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"); err != nil {
+			"anthropic_beta, anthropic_beta_allow, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"); err != nil {
 		return nil, err
 	}
 
@@ -198,6 +201,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		anthropicBeta      string
 		anthropicBetaAllow []string
 		headers            map[string]string
+		requestParams      requestparams.Config
 	}
 	var entries []entry
 
@@ -214,6 +218,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			anthropicBeta:      common.AnthropicBeta,
 			anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 			headers:            CopyHeaders(headers),
+			requestParams:      common.RequestParams.Clone(),
 		})
 	}
 
@@ -237,6 +242,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				anthropicBeta:      common.AnthropicBeta,
 				anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 				headers:            CopyHeaders(headers),
+				requestParams:      common.RequestParams.Clone(),
 			})
 		case map[string]any:
 			if err := RejectUnknown(node, localServerEntryKeys, entryWhere,
@@ -327,6 +333,10 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				srvBeta = mode
 				srvBetaAllow = allow
 			}
+			srvReqParams, err := requestparams.ParseConfig(node, entryWhere)
+			if err != nil {
+				return nil, err
+			}
 			entries = append(entries, entry{
 				probeURL:           probeURL,
 				baseURL:            probeURL + "/v1",
@@ -339,6 +349,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				anthropicBeta:      srvBeta,
 				anthropicBetaAllow: srvBetaAllow,
 				headers:            merged,
+				requestParams:      common.RequestParams.Layer(srvReqParams),
 			})
 		default:
 			return nil, fmt.Errorf("%s: must be a URL string or a table with 'url'", entryWhere)
@@ -362,6 +373,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			anthropicBeta:      common.AnthropicBeta,
 			anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 			headers:            CopyHeaders(headers),
+			requestParams:      common.RequestParams.Clone(),
 		})
 	}
 
@@ -379,6 +391,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 						anthropicBeta:      common.AnthropicBeta,
 						anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 						headers:            CopyHeaders(headers),
+						requestParams:      common.RequestParams.Clone(),
 					})
 				}
 			}
@@ -398,6 +411,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				anthropicBeta:      common.AnthropicBeta,
 				anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 				headers:            CopyHeaders(headers),
+				requestParams:      common.RequestParams.Clone(),
 			})
 		}
 		for i, e := range entries {
@@ -466,6 +480,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			CompatibilityRaw:   compat,
 			ContextFallback:    CopyInt64Ptr(fallback),
 			LimitOverrides:     CloneLimitOverrides(overrides),
+			RequestParams:      e.requestParams.Clone(),
 		})
 	}
 

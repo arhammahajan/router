@@ -31,6 +31,7 @@ import (
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
@@ -51,15 +52,19 @@ func (s *Server) serveAnthropicToGemini(w http.ResponseWriter, r *http.Request, 
 	// canonical native fact, otherwise a diagnosed drop. Strict refuses
 	// pre-I/O via EnforcePolicy, lossy drops and reports. No model-name,
 	// family or URL heuristic is ever consulted.
+	dest := p.ResolveDialect(config.DialectAnthropic, model.Dialect)
 	contract := snap.RequestCapability(model, p)
+	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
 	caps := capability.ReasoningFor(contract)
 	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryGeminiRoute())
 	losses = append(losses, planLosses...)
+	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return rerr.Status
 	}
+	observeRequestParams(r.Context(), report)
 	upstreamBody, rerr := protocol.EncodeGeminiRequestWithPlan(gen, planned)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
@@ -71,7 +76,6 @@ func (s *Server) serveAnthropicToGemini(w http.ResponseWriter, r *http.Request, 
 		method = "streamGenerateContent"
 		alt = "sse"
 	}
-	dest := p.ResolveDialect(config.DialectAnthropic, model.Dialect)
 	url, rerr := transport.GeminiURL(p.BaseURL, model.Upstream, method, alt)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)

@@ -8,6 +8,7 @@ import (
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
@@ -38,7 +39,9 @@ func (s *Server) serveChatToResponses(w http.ResponseWriter, r *http.Request, p 
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
+	dest := p.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
 	contract := snap.RequestCapability(model, p)
+	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
 	caps := capability.ReasoningFor(contract)
 	// Chat ingress to a generated Chat provider never reaches this
 	// translated pair: handleChat routes same-protocol destinations to
@@ -47,18 +50,19 @@ func (s *Server) serveChatToResponses(w http.ResponseWriter, r *http.Request, p 
 	// ordinary here; the reverse bridge owns local native controls.
 	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryRoute())
 	losses = append(losses, planLosses...)
+	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
+	observeRequestParams(r.Context(), report)
 	applySessionPromptCacheKey(gen, p, sess)
 	upstreamBody, rerr := protocol.EncodeResponsesRequest(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
-	dest := p.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
 	url, rerr := transport.GenerationEndpoint(p, dest)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)

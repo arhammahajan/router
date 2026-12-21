@@ -12,6 +12,7 @@ import (
 
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/requestparams"
 )
 
 // Dialects spoken by upstreams and ingress endpoints.
@@ -120,6 +121,10 @@ type Spec struct {
 	SessionMissing            string
 	CompatibilityRaw          string
 	LitellmProvider           string
+	// RequestParams holds optional provider-level default and forced
+	// generation parameters applied to every route of this provider (with
+	// route-level [[models]] settings winning).
+	RequestParams requestparams.Config
 }
 
 // EffectiveKey returns the stripped API key or the unauthenticated placeholder.
@@ -201,6 +206,7 @@ type CommonConfig struct {
 	AnthropicBeta        string
 	AnthropicBetaAllow   []string
 	HasAnthropicBeta     bool
+	RequestParams        requestparams.Config
 }
 
 // LocalServer is one validated local discovery server from [providers.llama_cpp],
@@ -227,6 +233,7 @@ type LocalServer struct {
 	CompatibilityRaw   string
 	ContextFallback    *int64
 	LimitOverrides     map[string]map[string]*int64
+	RequestParams      requestparams.Config
 }
 
 // CLIProxySpec is the validated [providers.cliproxyapi] configuration.
@@ -246,6 +253,7 @@ type CLIProxySpec struct {
 	FirstByteTimeout   float64
 	AnthropicBeta      string
 	AnthropicBetaAllow []string
+	RequestParams      requestparams.Config
 }
 
 // Provider builds the runtime Spec for this CLIProxyAPI configuration.
@@ -278,6 +286,7 @@ func (c *CLIProxySpec) Provider() *Spec {
 		Lossy:              c.Lossy,
 		LitellmProvider:    "openai",
 		CompatibilityRaw:   c.CompatibilityRaw,
+		RequestParams:      c.RequestParams.Clone(),
 	}
 }
 
@@ -298,6 +307,7 @@ type BifrostSpec struct {
 	FirstByteTimeout   float64
 	AnthropicBeta      string
 	AnthropicBetaAllow []string
+	RequestParams      requestparams.Config
 }
 
 // Provider builds the runtime Spec for this Bifrost configuration.
@@ -330,6 +340,7 @@ func (b *BifrostSpec) Provider() *Spec {
 		Lossy:              b.Lossy,
 		LitellmProvider:    "openai",
 		CompatibilityRaw:   b.CompatibilityRaw,
+		RequestParams:      b.RequestParams.Clone(),
 	}
 }
 

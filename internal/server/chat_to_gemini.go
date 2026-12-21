@@ -9,6 +9,7 @@ import (
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
@@ -49,15 +50,19 @@ func (s *Server) serveChatToGemini(w http.ResponseWriter, r *http.Request, p *co
 	// lossy drops and reports. No model-name, family or URL heuristic is
 	// ever consulted. Numeric budgets keep their existing exact
 	// thinkingBudget path; native same-protocol stays raw bypass.
+	dest := p.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
 	contract := snap.RequestCapability(model, p)
+	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
 	caps := capability.ReasoningFor(contract)
 	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryGeminiRoute())
 	losses = append(losses, planLosses...)
+	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
+	observeRequestParams(r.Context(), report)
 	upstreamBody, rerr := protocol.EncodeGeminiRequestWithPlan(gen, planned)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
@@ -69,7 +74,6 @@ func (s *Server) serveChatToGemini(w http.ResponseWriter, r *http.Request, p *co
 		method = "streamGenerateContent"
 		alt = "sse"
 	}
-	dest := p.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
 	url, rerr := transport.GeminiURL(p.BaseURL, model.Upstream, method, alt)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)

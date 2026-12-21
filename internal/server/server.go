@@ -16,9 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/telemetry"
 	"github.com/arhammahajan/router/internal/transport"
@@ -674,7 +676,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if dest == config.DialectAnthropic {
 		r2 := r.WithContext(ctx)
 		r2.Header = compatHdr
-		status = s.serveTranslated(w, r2, provider, model, effBody, sess)
+		status = s.serveTranslated(w, r2, provider, model, effBody, sess, snap)
 		return
 	}
 	if dest == config.DialectOpenAIResponses {
@@ -740,11 +742,29 @@ func (s *Server) serveNative(w http.ResponseWriter, r *http.Request, p *config.P
 		}
 		upstreamBody = rewritten
 	}
+	// Apply per-provider / per-route defaults and forces minimally via
+	// RawMessage when configured. When nothing applies, upstreamBody stays
+	// byte-identical.
+	dest := p.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
+	var lossHeader string
+	if effParams := effectiveRequestParams(p, model); !effParams.IsZero() {
+		contract := snap.RequestCapability(model, p)
+		scope := provider.ForKind(p.Kind).EffortScope(dest)
+		var kept []protocol.Loss
+		var report requestparams.ApplyReport
+		var perr *protocol.RouterError
+		upstreamBody, kept, report, perr = requestparams.ApplyNative(dest, upstreamBody, effParams, contract, scope, p.IsLossy())
+		if perr != nil {
+			s.writeChatError(w, *perr)
+			return perr.Status
+		}
+		observeRequestParams(r.Context(), report)
+		lossHeader = protocol.EncodeLosses(kept)
+	}
 	// Confirmed LlamaCpp only: consume the native effort member into the
 	// exact thinking controls. Never a validation, capability gate, loss
 	// header or error; Strata/Unobserved/ordinary stay byte-identical.
 	// The same pinned snapshot supplies runtime, route and provider.
-	dest := p.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
 	upstreamBody, _ = provider.ForKind(p.Kind).PrepareNativeBody(dest, upstreamBody)
 	var wantStream bool
 	_ = json.Unmarshal(probe["stream"], &wantStream)
@@ -765,6 +785,9 @@ func (s *Server) serveNative(w http.ResponseWriter, r *http.Request, p *config.P
 		}
 		s.writeChatError(w, *rerr)
 		return rerr.Status
+	}
+	if lossHeader != "" {
+		w.Header().Set("X-Model-Router-Loss", lossHeader)
 	}
 	if wantStream {
 		defer res.Stream.Close()
@@ -901,24 +924,34 @@ func (s *Server) copyNativeStream(w http.ResponseWriter, r *http.Request, res *t
 // serveTranslated decodes Chat, plans losses, encodes Anthropic, dispatches
 // under the absolute deadline and translates the response.
 func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *config.Provider,
-	model *config.Model, body []byte, sess router.Session) int {
+	model *config.Model, body []byte, sess router.Session, snap *router.Snapshot) int {
 	lim := protocol.DefaultLimits()
 	gen, losses, rerr := protocol.DecodeChatRequest(body, lim)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
+	dest := p.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
+	contract := snap.RequestCapability(model, p)
+	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
+	if gen.Reasoning.IsPresent() {
+		caps := capability.ReasoningFor(contract)
+		scope := provider.ForKind(p.Kind).EffortScope(dest)
+		planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
+		losses = append(losses, planLosses...)
+		requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
+	}
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
+	observeRequestParams(r.Context(), report)
 	upstreamBody, rerr := protocol.EncodeAnthropicRequest(gen, model.Upstream)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
-	dest := p.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
 	url, rerr := transport.GenerationEndpoint(p, dest)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)

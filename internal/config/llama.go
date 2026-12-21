@@ -86,6 +86,7 @@ func (l *LlamaConfig) LlamaProviders() map[string]*Provider {
 			Lossy:              lossy,
 			LitellmProvider:    "openai",
 			CompatibilityRaw:   compat,
+			RequestParams:      s.RequestParams.Clone(),
 		}
 	}
 	return out
