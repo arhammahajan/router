@@ -64,21 +64,36 @@ func NormalizeSessionSource(source string) string {
 
 // Normalized error classes for provider-invariant failure grouping.
 const (
-	ErrClassNone            = ""
-	ErrClassRateLimit       = "rate_limit"
-	ErrClassAuthExpired     = "auth_expired"
-	ErrClassUpstreamReset   = "upstream_reset"
-	ErrClassClientCanceled  = "client_canceled"
-	ErrClassTimeout         = "timeout"
-	ErrClassStreamStalled   = "stream_stalled"
-	ErrClassBadRequest      = "bad_request"
-	ErrClassModelNotFound   = "model_not_found"
-	ErrClassOverloaded      = "overloaded"
-	ErrClassServerError     = "server_error"
-	ErrClassContextOverflow = "context_overflow"
-	ErrClassQuotaExhausted  = "quota_exhausted"
-	ErrClassContentFilter   = "content_filter"
+	ErrClassNone              = ""
+	ErrClassRateLimit         = "rate_limit"
+	ErrClassAuthExpired       = "auth_expired"
+	ErrClassUpstreamReset     = "upstream_reset"
+	ErrClassUpstreamInvalid   = "upstream_invalid"
+	ErrClassUpstreamTruncated = "upstream_truncated"
+	ErrClassClientCanceled    = "client_canceled"
+	ErrClassTimeout           = "timeout"
+	ErrClassStreamStalled     = "stream_stalled"
+	ErrClassBadRequest        = "bad_request"
+	ErrClassModelNotFound     = "model_not_found"
+	ErrClassOverloaded        = "overloaded"
+	ErrClassServerError       = "server_error"
+	ErrClassContextOverflow   = "context_overflow"
+	ErrClassQuotaExhausted    = "quota_exhausted"
+	ErrClassContentFilter     = "content_filter"
 )
+
+// Usage carries normalized token counts captured from an authoritative decoded
+// upstream response (for example when downstream Chat SSE omits usage because
+// stream_options.include_usage was false). Input includes CacheRead and
+// excludes CacheWrite; Output excludes Reasoning.
+type Usage struct {
+	Input        int64
+	CacheRead    int64
+	CacheWrite   int64
+	CacheWrite1h int64
+	Output       int64
+	Reasoning    int64
+}
 
 // RequestRecord is one completed generation stored in SQLite.
 // Strictly metadata-only: never carries prompt text, bodies, headers, or raw secrets.
@@ -316,6 +331,47 @@ func ClassifyErrorWithUpstream(status int, clientCanceled bool, upstreamClass up
 		return ErrClassOverloaded, "Upstream overloaded"
 	}
 	return ClassifyError(status, clientCanceled)
+}
+
+// ClassifyErrorByRouterCode maps a typed protocol/transport RouterError.Code
+// to a normalized error class and static privacy-safe detail label. Returns
+// ok=false when code has no specific override so callers fall back to
+// upstreamerr.Class or HTTP status classification.
+func ClassifyErrorByRouterCode(code string) (class, detail string, ok bool) {
+	switch code {
+	case "upstream_response_invalid":
+		return ErrClassUpstreamInvalid, "Upstream response invalid", true
+	case "upstream_truncated":
+		return ErrClassUpstreamTruncated, "Upstream stream truncated", true
+	case "upstream_stream_stalled":
+		return ErrClassStreamStalled, "Upstream stream stalled", true
+	case "request_deadline_exceeded":
+		return ErrClassTimeout, "Upstream timeout", true
+	case "upstream_reset":
+		return ErrClassUpstreamReset, "Upstream connection error", true
+	case "context_length_exceeded":
+		return ErrClassContextOverflow, "Context window exceeded", true
+	case "vision_fallback_timeout":
+		return ErrClassTimeout, "Vision fallback timeout", true
+	default:
+		return "", "", false
+	}
+}
+
+// ClassifyErrorDetailed combines HTTP status, client cancellation, an optional
+// body-aware upstreamerr.Class, and an optional typed RouterError.Code into a
+// normalized error class and static privacy-safe detail label. Client
+// cancellation always wins; otherwise RouterError.Code is classified before
+// falling back to upstreamerr.Class and HTTP status. Raw upstream text never
+// enters telemetry.
+func ClassifyErrorDetailed(status int, clientCanceled bool, upstreamClass upstreamerr.Class, routerErrCode string) (class, detail string) {
+	if clientCanceled || status == 499 {
+		return ErrClassClientCanceled, "Client closed request"
+	}
+	if class, detail, ok := ClassifyErrorByRouterCode(routerErrCode); ok {
+		return class, detail
+	}
+	return ClassifyErrorWithUpstream(status, clientCanceled, upstreamClass)
 }
 
 // SanitizeClientName extracts a safe, compact client product token from a

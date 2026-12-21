@@ -88,6 +88,7 @@ type attemptResponseWriter struct {
 	dst               http.ResponseWriter
 	hdr               http.Header
 	onCommit          func(status int, dstHdr http.Header)
+	probe             *telemetry.RequestProbe
 	committed         bool
 	capturing         bool
 	status            int
@@ -198,13 +199,24 @@ func (a *attemptResponseWriter) replayTo(dst http.ResponseWriter, writeTimeout t
 }
 
 // noteAttemptRouterError records the typed RouterError.Code on an active
-// attemptResponseWriter so the fallback loop detects pre-I/O strict
-// translation_loss across all ingress error envelopes (including Anthropic's,
-// which does not serialize rerr.Code into JSON).
+// attemptResponseWriter (so the fallback loop detects pre-I/O strict
+// translation_loss across all ingress envelopes) and on the active telemetry
+// RequestProbe (so telemetry classifies by typed RouterError.Code before
+// falling back to HTTP status). Stops at attemptResponseWriter so failed
+// fallback attempts never pollute the outer request probe.
 func noteAttemptRouterError(w http.ResponseWriter, code string) {
 	for w != nil {
 		if a, ok := w.(*attemptResponseWriter); ok {
 			a.lastRouterErrCode = code
+			if a.probe != nil {
+				a.probe.SetRouterErrorCode(code)
+			}
+			return
+		}
+		if c, ok := w.(*responseCapture); ok {
+			if c.probe != nil {
+				c.probe.SetRouterErrorCode(code)
+			}
 			return
 		}
 		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
@@ -503,6 +515,7 @@ func (s *Server) runWithFallback(
 				dstHdr.Set(AttemptsHeaderName, commitHeader)
 			}
 		})
+		aw.probe = attemptProbe
 
 		status := tryTarget(aw, r.WithContext(attemptCtx), cand.model, cand.prov)
 		actualAttempts++

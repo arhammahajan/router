@@ -238,7 +238,7 @@ func writeChatErrorWithTimeout(w http.ResponseWriter, rerr protocol.RouterError,
 // stable sanitized status message.
 func upstreamErrorDetail(res *transport.Result) *protocol.RouterError {
 	if res == nil {
-		return &protocol.RouterError{Status: 502, Code: protocol.CodeUpstreamBad, Msg: "Upstream request failed"}
+		return &protocol.RouterError{Status: 502, Code: protocol.CodeUpstreamReset, Msg: "Upstream request failed"}
 	}
 	cls := res.Classification
 	if cls.Class == "" {
@@ -256,13 +256,26 @@ func upstreamErrorDetail(res *transport.Result) *protocol.RouterError {
 	return upstreamDetail(res.Status, res.Body)
 }
 
-// observeStreamRouterError records a translated in-band context overflow on
-// the active telemetry probe so SQLite telemetry classifies it accurately.
+// observeStreamRouterError records a translated stream terminal RouterError
+// on the active telemetry probe so SQLite telemetry classifies post-commit
+// failures (context overflow, stalls, truncation, invalid payloads, timeouts)
+// accurately even when HTTP 200 was already committed downstream.
 func observeStreamRouterError(ctx context.Context, rerr *protocol.RouterError) {
-	if rerr != nil && rerr.Code == protocol.CodeContextLengthExceeded {
-		if probe := telemetry.ProbeFromContext(ctx); probe != nil {
-			probe.SetUpstreamClass(upstreamerr.ClassContextOverflow)
-		}
+	if rerr == nil {
+		return
+	}
+	probe := telemetry.ProbeFromContext(ctx)
+	if probe == nil {
+		return
+	}
+	if rerr.Code != "" {
+		probe.SetRouterErrorCode(rerr.Code)
+	}
+	switch rerr.Code {
+	case protocol.CodeContextLengthExceeded:
+		probe.SetUpstreamClass(upstreamerr.ClassContextOverflow)
+	case protocol.CodeUpstreamStreamStalled:
+		probe.MarkStreamStalled()
 	}
 }
 
@@ -1075,6 +1088,7 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 	committer := &chatDownstreamCommitter{
 		w: w, rc: rc, timeout: timeout,
 		lossHeader: lossHeader, retryHeader: res.Header,
+		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}
 	flushFailed := false
@@ -1095,7 +1109,7 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 			rc.SetWriteDeadline(time.Now().Add(timeout))
 		}
 	}); rerr != nil || flushFailed || committer.failed {
-		observeStreamRouterError(r.Context(), rerr)
+		observeStreamFailure(r.Context(), tracker, rerr, flushFailed || committer.failed)
 		if !committer.committed {
 			tracker.Close()
 			if terr, ok := precommitStreamTimeoutError(tracker, r.Context()); ok {

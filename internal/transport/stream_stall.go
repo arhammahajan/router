@@ -2,7 +2,6 @@ package transport
 
 import (
 	"context"
-	"errors"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -14,12 +13,12 @@ import (
 // ErrStreamStalled marks an upstream stream that failed to produce its first
 // byte within first_byte_timeout or went silent during a Read after the first
 // byte for longer than stream_idle_timeout.
-var ErrStreamStalled = errors.New("upstream stream stalled")
+var ErrStreamStalled = protocol.ErrStreamStalled
 
 const (
 	// CodeUpstreamStreamStalled is the machine error code for pre-commit 504
 	// responses caused by a stalled upstream stream.
-	CodeUpstreamStreamStalled = "upstream_stream_stalled"
+	CodeUpstreamStreamStalled = protocol.CodeUpstreamStreamStalled
 	// MsgUpstreamStreamStalled is the fixed sanitized error message for
 	// pre-commit 504 responses caused by a stalled upstream stream.
 	MsgUpstreamStreamStalled = "Upstream stream stalled; no data received within the configured timeout."

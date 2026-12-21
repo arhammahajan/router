@@ -42,6 +42,7 @@ package protocol
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"strings"
 )
@@ -102,7 +103,11 @@ func frameBoundExceeded() *RouterError {
 }
 
 func frameTruncated() *RouterError {
-	return &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream stream ended without completion"}
+	return &RouterError{Status: 502, Code: CodeUpstreamTruncated, Msg: "Upstream stream ended without completion"}
+}
+
+func frameStalled() *RouterError {
+	return &RouterError{Status: 504, Code: CodeUpstreamStreamStalled, Msg: MsgUpstreamStreamStalled}
 }
 
 // readFrameLine reads one \n-terminated line bounded by max total bytes
@@ -113,6 +118,9 @@ func readFrameLine(br *bufio.Reader, max int) (string, bool, *RouterError) {
 	for {
 		c, err := br.ReadByte()
 		if err != nil {
+			if errors.Is(err, ErrStreamStalled) {
+				return "", false, frameStalled()
+			}
 			if sb.Len() == 0 {
 				return "", true, nil
 			}
@@ -226,7 +234,7 @@ func NewJSONArrayFrameReader(r io.Reader, lim Limits) *JSONArrayFrameReader {
 }
 
 func arrayTruncated() *RouterError {
-	return &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream stream ended without completion"}
+	return &RouterError{Status: 502, Code: CodeUpstreamTruncated, Msg: "Upstream stream ended without completion"}
 }
 
 func arrayInvalid() *RouterError {
@@ -252,6 +260,9 @@ func (f *JSONArrayFrameReader) Next() (Frame, *RouterError) {
 		for {
 			nb, err := readArrayByte(f.br)
 			if err != nil {
+				if errors.Is(err, ErrStreamStalled) {
+					return Frame{}, frameStalled()
+				}
 				return Frame{}, arrayTruncated()
 			}
 			if nb == ' ' || nb == '\n' || nb == '\r' || nb == '\t' {
@@ -273,6 +284,9 @@ func (f *JSONArrayFrameReader) Next() (Frame, *RouterError) {
 	for {
 		b, err := readArrayByte(f.br)
 		if err != nil {
+			if errors.Is(err, ErrStreamStalled) {
+				return Frame{}, frameStalled()
+			}
 			return Frame{}, arrayTruncated()
 		}
 		if b == ' ' || b == '\n' || b == '\r' || b == '\t' {
@@ -305,6 +319,9 @@ func expectArrayByte(br *bufio.Reader, want byte) *RouterError {
 	for {
 		b, err := br.ReadByte()
 		if err != nil {
+			if errors.Is(err, ErrStreamStalled) {
+				return frameStalled()
+			}
 			return arrayTruncated()
 		}
 		if b == ' ' || b == '\n' || b == '\r' || b == '\t' {
@@ -330,6 +347,9 @@ func readArrayObject(br *bufio.Reader, lim Limits, open byte) ([]byte, *RouterEr
 	for {
 		b, err := br.ReadByte()
 		if err != nil {
+			if errors.Is(err, ErrStreamStalled) {
+				return nil, frameStalled()
+			}
 			return nil, arrayTruncated()
 		}
 		buf = append(buf, b)

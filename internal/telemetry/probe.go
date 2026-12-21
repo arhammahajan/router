@@ -23,7 +23,10 @@ type RequestProbe struct {
 	Retries         int
 	RateLimit       *RateLimitObservation
 	UpstreamClass   upstreamerr.Class
+	RouterErrCode   string
 	StreamStalled   bool
+	hasUsage        bool
+	usage           Usage
 	ParamsApplied   string
 	EffectiveEffort string
 	MatchedRule     string
@@ -105,6 +108,49 @@ func (p *RequestProbe) UpstreamErrorClass() upstreamerr.Class {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.UpstreamClass
+}
+
+// SetRouterErrorCode records the typed protocol/transport RouterError.Code
+// (never raw upstream error text).
+func (p *RequestProbe) SetRouterErrorCode(code string) {
+	if p == nil || code == "" {
+		return
+	}
+	p.mu.Lock()
+	p.RouterErrCode = code
+	p.mu.Unlock()
+}
+
+// RouterErrorCode returns the recorded typed RouterError.Code.
+func (p *RequestProbe) RouterErrorCode() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.RouterErrCode
+}
+
+// SetUsage records normalized authoritative usage decoded from an upstream
+// response or stream.
+func (p *RequestProbe) SetUsage(u Usage) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.usage = u
+	p.hasUsage = true
+	p.mu.Unlock()
+}
+
+// Usage returns the recorded authoritative upstream usage, if any.
+func (p *RequestProbe) Usage() (Usage, bool) {
+	if p == nil {
+		return Usage{}, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.usage, p.hasUsage
 }
 
 // MarkStreamStalled records that the upstream stream stalled (either before

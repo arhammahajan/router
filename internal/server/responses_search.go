@@ -15,6 +15,7 @@ import (
 	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/searxng"
+	"github.com/arhammahajan/router/internal/telemetry"
 	"github.com/arhammahajan/router/internal/transport"
 )
 
@@ -374,6 +375,9 @@ func (s *Server) streamSearchNoCall(w http.ResponseWriter, r *http.Request, resp
 		}
 	}
 	if feedErr != nil || flushFailed || committer.failed {
+		if !flushFailed && !committer.failed && r.Context().Err() != context.Canceled {
+			observeStreamRouterError(r.Context(), feedErr)
+		}
 		if !committer.committed {
 			s.writeIngressError(w, config.DialectOpenAIResponses, *rerrOrUpstream(feedErr))
 			if feedErr != nil {
@@ -389,6 +393,7 @@ func (s *Server) streamSearchNoCall(w http.ResponseWriter, r *http.Request, resp
 		}
 		return 200
 	}
+	observeStreamUsageProbe(telemetry.ProbeFromContext(r.Context()), resp.Usage)
 	return 200
 }
 

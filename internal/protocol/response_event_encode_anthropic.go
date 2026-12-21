@@ -136,9 +136,15 @@ func (e *AnthropicEventEncoder) AbortWithError(w io.Writer, flush func(), rerr *
 	e.aborted = true
 	errType := "api_error"
 	errMsg := "Upstream stream reported an error"
-	if rerr != nil && rerr.Code == CodeContextLengthExceeded {
-		errType = "invalid_request_error"
-		errMsg = AnthropicOverflowMessage(rerr.PromptTokens, rerr.MaxTokens)
+	if rerr != nil {
+		switch rerr.Code {
+		case CodeContextLengthExceeded:
+			errType = "invalid_request_error"
+			errMsg = AnthropicOverflowMessage(rerr.PromptTokens, rerr.MaxTokens)
+		case CodeUpstreamStreamStalled:
+			errType = "api_error"
+			errMsg = MsgUpstreamStreamStalled
+		}
 	}
 	payload := map[string]any{
 		"type":  "error",

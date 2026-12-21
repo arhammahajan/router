@@ -796,7 +796,7 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 			cancel()
 		}
 		return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 502,
-			Code: protocol.CodeUpstreamBad, Msg: "Upstream request failed"}}
+			Code: protocol.CodeUpstreamReset, Msg: "Upstream request failed"}}
 	}
 	// Disable hidden replay: the default Transport replays requests with
 	// GetBody on reused-connection failures. Generations must never replay
@@ -848,7 +848,7 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 		preSend := isPreSend(err)
 		return nil, retry.ConnectErrors && preSend, &attemptError{
 			RouterError: &protocol.RouterError{Status: 502,
-				Code: protocol.CodeUpstreamBad, Msg: "Upstream request failed"},
+				Code: protocol.CodeUpstreamReset, Msg: "Upstream request failed"},
 			detail: attemptDetail{preSend: preSend},
 		}
 	}
@@ -902,7 +902,7 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 			// Oversize error bodies are truncated: never retry, never
 			// preserve the original status.
 			return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 502,
-				Code: protocol.CodeUpstreamBad, Msg: "Upstream response was truncated"}}
+				Code: protocol.CodeUpstreamTruncated, Msg: "Upstream response was truncated"}}
 		}
 		cls := upstreamerr.Classify(resp.StatusCode, resp.Header, b)
 		if strings.TrimSpace(resp.Header.Get("Retry-After")) == "" && cls.RetryDelay > 0 {
@@ -933,7 +933,7 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 		}
 		if int64(len(b)) > 64*1024 {
 			return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 502,
-				Code: protocol.CodeUpstreamBad, Msg: "Upstream response was truncated"}}
+				Code: protocol.CodeUpstreamTruncated, Msg: "Upstream response was truncated"}}
 		}
 		cls := upstreamerr.Classify(resp.StatusCode, resp.Header, b)
 		return &Result{Status: resp.StatusCode, Header: resp.Header,
@@ -1052,7 +1052,7 @@ func bodyReadRouterError(ctx, reqCtx context.Context, err error) *protocol.Route
 			Msg: "Overall upstream request deadline exceeded; generation may have been accepted and billed."}
 	}
 	return &protocol.RouterError{Status: 502,
-		Code: protocol.CodeUpstreamBad, Msg: "Upstream response was truncated"}
+		Code: protocol.CodeUpstreamTruncated, Msg: "Upstream response was truncated"}
 }
 
 func isRedirect(status int) bool {
@@ -1114,7 +1114,7 @@ func ctxErr(ctx context.Context) *protocol.RouterError {
 		return &protocol.RouterError{Status: 504, Code: "request_deadline_exceeded",
 			Msg: "Overall upstream request deadline exceeded; generation may have been accepted and billed."}
 	}
-	return &protocol.RouterError{Status: 502, Code: protocol.CodeUpstreamBad, Msg: "Upstream request failed"}
+	return &protocol.RouterError{Status: 502, Code: protocol.CodeUpstreamReset, Msg: "Upstream request failed"}
 }
 
 func backoff(r config.Retry, attempt int) time.Duration {

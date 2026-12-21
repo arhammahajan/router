@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/telemetry"
 )
 
@@ -160,6 +161,7 @@ func (s *Server) beginTelemetry(
 		ResponseWriter: w,
 		start:          start,
 		wantStream:     wantStream,
+		probe:          probe,
 	}
 	return capture, r, func(status int) {
 		durMS := time.Since(start).Milliseconds()
@@ -202,6 +204,22 @@ func (s *Server) beginTelemetry(
 		}
 		override.mu.Unlock()
 		connectMS, retries, rl := activeProbe.Snapshot()
+		if pu, ok := activeProbe.Usage(); ok {
+			// Prefer authoritative decoded upstream usage when downstream bytes
+			// omit usage (e.g. streaming Chat without stream_options.include_usage),
+			// or when Chat wire format drops a cache_write split while reporting
+			// identical totals. Never overwrite multi-round search aggregates.
+			if usage == (tokenUsage{}) || (pu.CacheWrite > 0 && usage.CacheWrite == 0 && pu.Input+pu.CacheWrite == usage.Input && pu.Output+pu.Reasoning == usage.Output+usage.Reasoning) {
+				usage = tokenUsage{
+					Input:        pu.Input,
+					CacheRead:    pu.CacheRead,
+					CacheWrite:   pu.CacheWrite,
+					CacheWrite1h: pu.CacheWrite1h,
+					Output:       pu.Output,
+					Reasoning:    pu.Reasoning,
+				}
+			}
+		}
 		connectMS += extraConnect
 		retries += extraRetries
 		if rl != nil {
@@ -211,7 +229,7 @@ func (s *Server) beginTelemetry(
 		if status == 0 && clientCanceled {
 			status = 499
 		}
-		errClass, errDetail := telemetry.ClassifyErrorWithUpstream(status, clientCanceled && status >= 400, activeProbe.UpstreamErrorClass())
+		errClass, errDetail := telemetry.ClassifyErrorDetailed(status, clientCanceled && status >= 400, activeProbe.UpstreamErrorClass(), activeProbe.RouterErrorCode())
 		if activeProbe.IsStreamStalled() {
 			errClass = telemetry.ErrClassStreamStalled
 			errDetail = "Upstream stream stalled"
@@ -330,10 +348,60 @@ const (
 	telemetryTailBytes = 128 * 1024
 )
 
+// responseUsageToTelemetry converts canonical protocol.ResponseUsage into
+// telemetry.Usage using the exact same normalization rules as downstream
+// byte extraction: Input includes CacheRead and excludes CacheWrite; Output
+// excludes Reasoning.
+func responseUsageToTelemetry(u protocol.ResponseUsage) telemetry.Usage {
+	var in, cacheRead, cacheWrite, out, reasoning int64
+	if u.Prompt != nil && *u.Prompt > 0 {
+		in = int64(*u.Prompt)
+	}
+	if u.CacheRead != nil && *u.CacheRead > 0 {
+		cacheRead = int64(*u.CacheRead)
+	}
+	if u.CacheCreation != nil && *u.CacheCreation > 0 {
+		cacheWrite = int64(*u.CacheCreation)
+	}
+	if cacheWrite > 0 {
+		if in >= cacheWrite {
+			in -= cacheWrite
+		} else {
+			in = 0
+		}
+	}
+	if u.Completion != nil && *u.Completion > 0 {
+		out = int64(*u.Completion)
+	}
+	if u.Reasoning != nil && *u.Reasoning > 0 {
+		reasoning = int64(*u.Reasoning)
+	} else if u.Thoughts != nil && *u.Thoughts > 0 {
+		reasoning = int64(*u.Thoughts)
+	}
+	if reasoning > 0 && out >= reasoning {
+		out -= reasoning
+	}
+	return telemetry.Usage{
+		Input:      in,
+		CacheRead:  cacheRead,
+		CacheWrite: cacheWrite,
+		Output:     out,
+		Reasoning:  reasoning,
+	}
+}
+
+func observeStreamUsageProbe(probe *telemetry.RequestProbe, u protocol.ResponseUsage) {
+	if probe == nil {
+		return
+	}
+	probe.SetUsage(responseUsageToTelemetry(u))
+}
+
 type responseCapture struct {
 	http.ResponseWriter
 	start      time.Time
 	wantStream bool
+	probe      *telemetry.RequestProbe
 
 	mu         sync.Mutex
 	head       []byte

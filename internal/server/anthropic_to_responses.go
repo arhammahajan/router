@@ -10,6 +10,7 @@ import (
 	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
+	"github.com/arhammahajan/router/internal/telemetry"
 	"github.com/arhammahajan/router/internal/transport"
 )
 
@@ -121,6 +122,7 @@ func (s *Server) copyAnthropicToResponsesStream(w http.ResponseWriter, r *http.R
 	committer := &anthropicStreamCommitter{
 		w: w, rc: rc, timeout: timeout,
 		lossHeader: lossHeader, retryHeader: res.Header,
+		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}
 	flushFailed := false
@@ -141,7 +143,7 @@ func (s *Server) copyAnthropicToResponsesStream(w http.ResponseWriter, r *http.R
 		}
 	})
 	if rerr != nil || flushFailed || committer.failed {
-		observeStreamRouterError(r.Context(), rerr)
+		observeStreamFailure(r.Context(), tracker, rerr, flushFailed || committer.failed)
 		if !committer.committed {
 			// Pre-commit: ordinary Anthropic HTTP error, never an empty
 			// 200. A stalled body past the absolute or provider deadline
@@ -168,7 +170,7 @@ func (s *Server) copyAnthropicToResponsesStream(w http.ResponseWriter, r *http.R
 			return 200
 		}
 		if !committer.errorSent {
-			emitAnthropicStreamError(committer, rc, timeout, rerr)
+			emitAnthropicStreamError(committer, rc, timeout, streamErrOrStalled(tracker, rerr))
 		}
 		tracker.Close()
 		return 200

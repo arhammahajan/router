@@ -35,6 +35,7 @@ import (
 	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
+	"github.com/arhammahajan/router/internal/telemetry"
 	"github.com/arhammahajan/router/internal/transport"
 )
 
@@ -135,9 +136,14 @@ type anthropicStreamCommitter struct {
 	timeout     time.Duration
 	lossHeader  string
 	retryHeader http.Header
+	probe       *telemetry.RequestProbe
 	committed   bool
 	failed      bool
 	errorSent   bool
+}
+
+func (c *anthropicStreamCommitter) ObserveStreamUsage(u protocol.ResponseUsage) {
+	observeStreamUsageProbe(c.probe, u)
 }
 
 func (c *anthropicStreamCommitter) Write(p []byte) (int, error) {
@@ -265,6 +271,49 @@ func precommitStreamTimeoutError(tracker *anthropicStreamReadTracker, ctx contex
 	return protocol.RouterError{}, false
 }
 
+// observeStreamFailure records a translated stream failure on the active
+// telemetry probe, skipping downstream disconnects/cancellations and promoting
+// post-commit stalls or deadline expiries even if the frame reader returned a
+// generic error.
+func observeStreamFailure(ctx context.Context, tracker *anthropicStreamReadTracker, rerr *protocol.RouterError, downstreamFailed bool) {
+	if downstreamFailed || (ctx != nil && ctx.Err() == context.Canceled) {
+		return
+	}
+	if tracker != nil && errors.Is(tracker.firstErr, transport.ErrStreamStalled) {
+		stalled := protocol.RouterError{
+			Status: 504,
+			Code:   protocol.CodeUpstreamStreamStalled,
+			Msg:    protocol.MsgUpstreamStreamStalled,
+		}
+		observeStreamRouterError(ctx, &stalled)
+		return
+	}
+	if isPrecommitStreamTimeout(tracker, ctx) {
+		timedOut := protocol.RouterError{
+			Status: 504,
+			Code:   "request_deadline_exceeded",
+			Msg:    "Overall upstream request deadline exceeded; generation may have been accepted and billed.",
+		}
+		observeStreamRouterError(ctx, &timedOut)
+		return
+	}
+	if rerr == nil {
+		rerr = rerrOrUpstream(nil)
+	}
+	observeStreamRouterError(ctx, rerr)
+}
+
+func streamErrOrStalled(tracker *anthropicStreamReadTracker, rerr *protocol.RouterError) *protocol.RouterError {
+	if tracker != nil && errors.Is(tracker.firstErr, transport.ErrStreamStalled) {
+		return &protocol.RouterError{
+			Status: 504,
+			Code:   protocol.CodeUpstreamStreamStalled,
+			Msg:    protocol.MsgUpstreamStreamStalled,
+		}
+	}
+	return rerr
+}
+
 // copyAnthropicTranslatedStream translates an upstream Chat SSE stream into
 // Anthropic Messages SSE with commitment awareness and bounded downstream
 // writes. It never buffers the whole generation and never repairs/retries.
@@ -279,6 +328,7 @@ func (s *Server) copyAnthropicTranslatedStream(w http.ResponseWriter, r *http.Re
 	committer := &anthropicStreamCommitter{
 		w: w, rc: rc, timeout: timeout,
 		lossHeader: lossHeader, retryHeader: res.Header,
+		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}
 	flushFailed := false
@@ -299,7 +349,7 @@ func (s *Server) copyAnthropicTranslatedStream(w http.ResponseWriter, r *http.Re
 		}
 	})
 	if rerr != nil || flushFailed || committer.failed {
-		observeStreamRouterError(r.Context(), rerr)
+		observeStreamFailure(r.Context(), tracker, rerr, flushFailed || committer.failed)
 		if !committer.committed {
 			// Pre-commit: ordinary Anthropic HTTP error, never an empty
 			// 200. A stalled body past the absolute or provider deadline
@@ -326,7 +376,7 @@ func (s *Server) copyAnthropicTranslatedStream(w http.ResponseWriter, r *http.Re
 			return 200
 		}
 		if !committer.errorSent {
-			emitAnthropicStreamError(committer, rc, timeout, rerr)
+			emitAnthropicStreamError(committer, rc, timeout, streamErrOrStalled(tracker, rerr))
 		}
 		tracker.Close()
 		return 200
@@ -346,9 +396,15 @@ func rerrOrUpstream(rerr *protocol.RouterError) *protocol.RouterError {
 func emitAnthropicStreamError(c *anthropicStreamCommitter, rc *http.ResponseController, timeout time.Duration, rerr *protocol.RouterError) {
 	errType := "api_error"
 	errMsg := "Upstream stream reported an error"
-	if rerr != nil && rerr.Code == protocol.CodeContextLengthExceeded {
-		errType = "invalid_request_error"
-		errMsg = protocol.AnthropicOverflowMessage(rerr.PromptTokens, rerr.MaxTokens)
+	if rerr != nil {
+		switch rerr.Code {
+		case protocol.CodeContextLengthExceeded:
+			errType = "invalid_request_error"
+			errMsg = protocol.AnthropicOverflowMessage(rerr.PromptTokens, rerr.MaxTokens)
+		case protocol.CodeUpstreamStreamStalled:
+			errType = "api_error"
+			errMsg = protocol.MsgUpstreamStreamStalled
+		}
 	}
 	var bodyBuf bytes.Buffer
 	enc := json.NewEncoder(&bodyBuf)
