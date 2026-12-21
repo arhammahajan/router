@@ -186,11 +186,9 @@ func (s *Server) copyChatToResponsesStream(w http.ResponseWriter, r *http.Reques
 			// 504; truncation, invalid frames and client cancellation keep
 			// the existing 502 semantics.
 			tracker.Close()
-			if isPrecommitStreamTimeout(tracker, r.Context()) {
-				s.writeChatError(w, protocol.RouterError{Status: 504,
-					Code: "request_deadline_exceeded",
-					Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."})
-				return 504
+			if terr, ok := precommitStreamTimeoutError(tracker, r.Context()); ok {
+				s.writeChatError(w, terr)
+				return terr.Status
 			}
 			s.writeChatError(w, *rerrOrUpstream(rerr))
 			if rerr != nil {

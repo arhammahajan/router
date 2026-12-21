@@ -16,13 +16,16 @@ type LlamaCppPlugin struct{}
 
 var localFleetAllowedKeys = map[string]bool{
 	"base_url": true, "api_key": true, "api_key_env": true, "api_key_file": true,
-	"auth_header": true, "headers": true, "timeout": true, "compatibility": true,
-	"servers": true, "ports": true, "refresh_seconds": true, "probe_timeout": true,
-	"prefix": true, "aliases": true, "context_fallback": true, "limit_overrides": true,
+	"auth_header": true, "headers": true, "timeout": true,
+	"stream_idle_timeout": true, "first_byte_timeout": true,
+	"compatibility": true, "servers": true, "ports": true,
+	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
+	"aliases": true, "context_fallback": true, "limit_overrides": true,
 }
 
 var localServerEntryKeys = map[string]bool{
 	"url": true, "name": true, "headers": true, "auth_header": true, "timeout": true,
+	"stream_idle_timeout": true, "first_byte_timeout": true,
 	"api_key": true, "api_key_env": true, "api_key_file": true,
 }
 
@@ -182,25 +185,29 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 	}
 
 	type entry struct {
-		probeURL   string
-		baseURL    string
-		name       string
-		key        string
-		authHeader string
-		timeout    float64
-		headers    map[string]string
+		probeURL          string
+		baseURL           string
+		name              string
+		key               string
+		authHeader        string
+		timeout           float64
+		streamIdleTimeout float64
+		firstByteTimeout  float64
+		headers           map[string]string
 	}
 	var entries []entry
 
 	if common.HasBaseURL {
 		probeURL := StripV1Suffix(common.BaseURL)
 		entries = append(entries, entry{
-			probeURL:   probeURL,
-			baseURL:    probeURL + "/v1",
-			key:        common.APIKey,
-			authHeader: common.AuthHeader,
-			timeout:    genTimeout,
-			headers:    CopyHeaders(headers),
+			probeURL:          probeURL,
+			baseURL:           probeURL + "/v1",
+			key:               common.APIKey,
+			authHeader:        common.AuthHeader,
+			timeout:           genTimeout,
+			streamIdleTimeout: common.StreamIdleTimeout,
+			firstByteTimeout:  common.FirstByteTimeout,
+			headers:           CopyHeaders(headers),
 		})
 	}
 
@@ -214,16 +221,18 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			}
 			probeURL := StripV1Suffix(u)
 			entries = append(entries, entry{
-				probeURL:   probeURL,
-				baseURL:    probeURL + "/v1",
-				key:        common.APIKey,
-				authHeader: common.AuthHeader,
-				timeout:    genTimeout,
-				headers:    CopyHeaders(headers),
+				probeURL:          probeURL,
+				baseURL:           probeURL + "/v1",
+				key:               common.APIKey,
+				authHeader:        common.AuthHeader,
+				timeout:           genTimeout,
+				streamIdleTimeout: common.StreamIdleTimeout,
+				firstByteTimeout:  common.FirstByteTimeout,
+				headers:           CopyHeaders(headers),
 			})
 		case map[string]any:
 			if err := RejectUnknown(node, localServerEntryKeys, entryWhere,
-				" (supported: url, name, headers, auth_header, timeout, credentials)"); err != nil {
+				" (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, credentials)"); err != nil {
 				return nil, err
 			}
 			rawURL, ok := node["url"]
@@ -280,14 +289,38 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				}
 				srvTimeout = n
 			}
+			srvStreamIdle := common.StreamIdleTimeout
+			if v, ok := node["stream_idle_timeout"]; ok {
+				n, err := FinitePositive(v, entryWhere, "stream_idle_timeout")
+				if err != nil {
+					return nil, err
+				}
+				srvStreamIdle = n
+			}
+			if srvStreamIdle > srvTimeout {
+				return nil, fmt.Errorf("%s: 'stream_idle_timeout' must not exceed 'timeout'", entryWhere)
+			}
+			srvFirstByte := common.FirstByteTimeout
+			if v, ok := node["first_byte_timeout"]; ok {
+				n, err := FinitePositive(v, entryWhere, "first_byte_timeout")
+				if err != nil {
+					return nil, err
+				}
+				srvFirstByte = n
+			}
+			if srvFirstByte > srvTimeout {
+				return nil, fmt.Errorf("%s: 'first_byte_timeout' must not exceed 'timeout'", entryWhere)
+			}
 			entries = append(entries, entry{
-				probeURL:   probeURL,
-				baseURL:    probeURL + "/v1",
-				name:       name,
-				key:        key,
-				authHeader: ah,
-				timeout:    srvTimeout,
-				headers:    merged,
+				probeURL:          probeURL,
+				baseURL:           probeURL + "/v1",
+				name:              name,
+				key:               key,
+				authHeader:        ah,
+				timeout:           srvTimeout,
+				streamIdleTimeout: srvStreamIdle,
+				firstByteTimeout:  srvFirstByte,
+				headers:           merged,
 			})
 		default:
 			return nil, fmt.Errorf("%s: must be a URL string or a table with 'url'", entryWhere)
@@ -301,12 +334,14 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		}
 		probeURL := fmt.Sprintf("http://127.0.0.1:%d", n)
 		entries = append(entries, entry{
-			probeURL:   probeURL,
-			baseURL:    probeURL + "/v1",
-			key:        common.APIKey,
-			authHeader: common.AuthHeader,
-			timeout:    genTimeout,
-			headers:    CopyHeaders(headers),
+			probeURL:          probeURL,
+			baseURL:           probeURL + "/v1",
+			key:               common.APIKey,
+			authHeader:        common.AuthHeader,
+			timeout:           genTimeout,
+			streamIdleTimeout: common.StreamIdleTimeout,
+			firstByteTimeout:  common.FirstByteTimeout,
+			headers:           CopyHeaders(headers),
 		})
 	}
 
@@ -315,11 +350,13 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			if envVal, ok := env(opts.envFallback); ok {
 				for _, u := range splitServerEnv(envVal) {
 					entries = append(entries, entry{
-						probeURL:   u,
-						key:        common.APIKey,
-						authHeader: common.AuthHeader,
-						timeout:    genTimeout,
-						headers:    CopyHeaders(headers),
+						probeURL:          u,
+						key:               common.APIKey,
+						authHeader:        common.AuthHeader,
+						timeout:           genTimeout,
+						streamIdleTimeout: common.StreamIdleTimeout,
+						firstByteTimeout:  common.FirstByteTimeout,
+						headers:           CopyHeaders(headers),
 					})
 				}
 			}
@@ -330,11 +367,13 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				defURL = DefaultLlamaURL
 			}
 			entries = append(entries, entry{
-				probeURL:   defURL,
-				key:        common.APIKey,
-				authHeader: common.AuthHeader,
-				timeout:    genTimeout,
-				headers:    CopyHeaders(headers),
+				probeURL:          defURL,
+				key:               common.APIKey,
+				authHeader:        common.AuthHeader,
+				timeout:           genTimeout,
+				streamIdleTimeout: common.StreamIdleTimeout,
+				firstByteTimeout:  common.FirstByteTimeout,
+				headers:           CopyHeaders(headers),
 			})
 		}
 		for i, e := range entries {
@@ -382,23 +421,25 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		}
 		seenURL[e.probeURL] = true
 		servers = append(servers, LocalServer{
-			Name:             name,
-			ExplicitName:     explicit,
-			URL:              e.probeURL,
-			BaseURL:          e.baseURL,
-			APIKey:           e.key,
-			AuthHeader:       e.authHeader,
-			Headers:          e.headers,
-			Timeout:          e.timeout,
-			ProbeTimeout:     probeTimeout,
-			RefreshSeconds:   refresh,
-			Kind:             opts.kind,
-			Prefix:           prefix,
-			ExposeAliases:    expose,
-			Lossy:            lossy,
-			CompatibilityRaw: compat,
-			ContextFallback:  CopyInt64Ptr(fallback),
-			LimitOverrides:   CloneLimitOverrides(overrides),
+			Name:              name,
+			ExplicitName:      explicit,
+			URL:               e.probeURL,
+			BaseURL:           e.baseURL,
+			APIKey:            e.key,
+			AuthHeader:        e.authHeader,
+			Headers:           e.headers,
+			Timeout:           e.timeout,
+			StreamIdleTimeout: e.streamIdleTimeout,
+			FirstByteTimeout:  e.firstByteTimeout,
+			ProbeTimeout:      probeTimeout,
+			RefreshSeconds:    refresh,
+			Kind:              opts.kind,
+			Prefix:            prefix,
+			ExposeAliases:     expose,
+			Lossy:             lossy,
+			CompatibilityRaw:  compat,
+			ContextFallback:   CopyInt64Ptr(fallback),
+			LimitOverrides:    CloneLimitOverrides(overrides),
 		})
 	}
 

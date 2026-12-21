@@ -140,11 +140,9 @@ func (s *Server) copyResponsesToAnthropicStream(w http.ResponseWriter, r *http.R
 			// is a 504; truncation, invalid frames and client cancellation
 			// keep the existing 502 semantics.
 			tracker.Close()
-			if isPrecommitStreamTimeout(tracker, r.Context()) {
-				s.writeIngressError(w, config.DialectOpenAIResponses, protocol.RouterError{Status: 504,
-					Code: "request_deadline_exceeded",
-					Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."})
-				return 504
+			if terr, ok := precommitStreamTimeoutError(tracker, r.Context()); ok {
+				s.writeIngressError(w, config.DialectOpenAIResponses, terr)
+				return terr.Status
 			}
 			s.writeIngressError(w, config.DialectOpenAIResponses, *rerrOrUpstream(rerr))
 			if rerr != nil {

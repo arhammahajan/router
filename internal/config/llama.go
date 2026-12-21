@@ -79,6 +79,8 @@ func (l *LlamaConfig) LlamaProviders() map[string]*Provider {
 			AuthHeader:        s.AuthHeader,
 			Headers:           provider.CopyHeaders(s.Headers),
 			Timeout:           timeout,
+			StreamIdleTimeout: s.StreamIdleTimeout,
+			FirstByteTimeout:  s.FirstByteTimeout,
 			Lossy:             lossy,
 			LitellmProvider:   "openai",
 			CompatibilityRaw:  compat,

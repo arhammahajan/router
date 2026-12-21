@@ -88,8 +88,14 @@ type Spec struct {
 	// unconfigured.
 	TranslatedHeaders map[string]string
 	Timeout           float64
-	Lossy             bool // compatibility = "lossy" (or legacy drop_params = true)
-	SessionHeader     string
+	// StreamIdleTimeout bounds silence between stream reads once the first
+	// byte has been received (seconds; 0 = disabled).
+	StreamIdleTimeout float64
+	// FirstByteTimeout bounds the wait from dispatch until the first byte of
+	// a stream body including response headers (seconds; 0 = disabled).
+	FirstByteTimeout float64
+	Lossy            bool // compatibility = "lossy" (or legacy drop_params = true)
+	SessionHeader    string
 	// Session affinity routing: SessionHeader plus an ordered subset of the
 	// reviewed native source headers, an optional prompt_cache_key fallback,
 	// optional translated-body prompt_cache_key emission, and omit|reject
@@ -155,54 +161,62 @@ func (p *Spec) ResolveDialect(ingress, modelOverride string) string {
 // CommonConfig holds fields parsed once from every [providers.<name>] table
 // before dispatching to the provider plugin.
 type CommonConfig struct {
-	Name             string
-	BaseURL          string
-	HasBaseURL       bool
-	APIKey           string
-	HasAPIKey        bool
-	AuthHeader       string
-	Headers          map[string]string
-	CompatibilityRaw string
-	Lossy            *bool
-	Timeout          float64
-	HasTimeout       bool
+	Name                 string
+	BaseURL              string
+	HasBaseURL           bool
+	APIKey               string
+	HasAPIKey            bool
+	AuthHeader           string
+	Headers              map[string]string
+	CompatibilityRaw     string
+	Lossy                *bool
+	Timeout              float64
+	HasTimeout           bool
+	StreamIdleTimeout    float64
+	HasStreamIdleTimeout bool
+	FirstByteTimeout     float64
+	HasFirstByteTimeout  bool
 }
 
 // LocalServer is one validated local discovery server from [providers.llama_cpp],
 // [providers.strata], or [providers.basalt].
 type LocalServer struct {
-	Name             string
-	ExplicitName     bool
-	URL              string // probe URL, trailing slash and /v1 stripped
-	BaseURL          string // generation URL, with /v1 suffix
-	APIKey           string
-	AuthHeader       string
-	Headers          map[string]string
-	Timeout          float64 // generation timeout (default 600.0)
-	ProbeTimeout     float64 // discovery probe timeout (default 2.0)
-	RefreshSeconds   float64 // discovery refresh cadence (default 30.0)
-	Kind             string  // KindLlamaCpp, KindStrata, or KindBasalt
-	Prefix           string
-	ExposeAliases    bool
-	Lossy            bool
-	CompatibilityRaw string
-	ContextFallback  *int64
-	LimitOverrides   map[string]map[string]*int64
+	Name              string
+	ExplicitName      bool
+	URL               string // probe URL, trailing slash and /v1 stripped
+	BaseURL           string // generation URL, with /v1 suffix
+	APIKey            string
+	AuthHeader        string
+	Headers           map[string]string
+	Timeout           float64 // generation timeout (default 600.0)
+	StreamIdleTimeout float64 // per-read idle timeout after first byte (0 = disabled)
+	FirstByteTimeout  float64 // dispatch-to-first-byte timeout (0 = disabled)
+	ProbeTimeout      float64 // discovery probe timeout (default 2.0)
+	RefreshSeconds    float64 // discovery refresh cadence (default 30.0)
+	Kind              string  // KindLlamaCpp, KindStrata, or KindBasalt
+	Prefix            string
+	ExposeAliases     bool
+	Lossy             bool
+	CompatibilityRaw  string
+	ContextFallback   *int64
+	LimitOverrides    map[string]map[string]*int64
 }
 
 // CLIProxySpec is the validated [providers.cliproxyapi] configuration.
 type CLIProxySpec struct {
-	BaseURL          string
-	APIKey           string
-	ConfigPath       string
-	Lossy            bool
-	Passthrough      bool
-	CompatibilityRaw string
-	RefreshSeconds   float64
-	ProbeTimeout     float64
-	AuthHeader       string
-	Headers          map[string]string
-	Timeout          float64
+	BaseURL           string
+	APIKey            string
+	ConfigPath        string
+	Lossy             bool
+	Passthrough       bool
+	CompatibilityRaw  string
+	RefreshSeconds    float64
+	ProbeTimeout      float64
+	AuthHeader        string
+	Headers           map[string]string
+	Timeout           float64
+	StreamIdleTimeout float64
+	FirstByteTimeout  float64
 }
 
 // Provider builds the runtime Spec for this CLIProxyAPI configuration.
@@ -228,6 +242,8 @@ func (c *CLIProxySpec) Provider() *Spec {
 		AuthHeader:        c.AuthHeader,
 		Headers:           CopyHeaders(c.Headers),
 		Timeout:           timeout,
+		StreamIdleTimeout: c.StreamIdleTimeout,
+		FirstByteTimeout:  c.FirstByteTimeout,
 		Lossy:             c.Lossy,
 		LitellmProvider:   "openai",
 		CompatibilityRaw:  c.CompatibilityRaw,
@@ -236,17 +252,19 @@ func (c *CLIProxySpec) Provider() *Spec {
 
 // BifrostSpec is the validated [providers.bifrost] configuration.
 type BifrostSpec struct {
-	BaseURL          string
-	APIKey           string
-	ConfigPath       string
-	Lossy            bool
-	Passthrough      bool
-	CompatibilityRaw string
-	RefreshSeconds   float64
-	ProbeTimeout     float64
-	AuthHeader       string
-	Headers          map[string]string
-	Timeout          float64
+	BaseURL           string
+	APIKey            string
+	ConfigPath        string
+	Lossy             bool
+	Passthrough       bool
+	CompatibilityRaw  string
+	RefreshSeconds    float64
+	ProbeTimeout      float64
+	AuthHeader        string
+	Headers           map[string]string
+	Timeout           float64
+	StreamIdleTimeout float64
+	FirstByteTimeout  float64
 }
 
 // Provider builds the runtime Spec for this Bifrost configuration.
@@ -272,6 +290,8 @@ func (b *BifrostSpec) Provider() *Spec {
 		AuthHeader:        b.AuthHeader,
 		Headers:           CopyHeaders(b.Headers),
 		Timeout:           timeout,
+		StreamIdleTimeout: b.StreamIdleTimeout,
+		FirstByteTimeout:  b.FirstByteTimeout,
 		Lossy:             b.Lossy,
 		LitellmProvider:   "openai",
 		CompatibilityRaw:  b.CompatibilityRaw,
