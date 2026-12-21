@@ -23,7 +23,7 @@ var localFleetAllowedKeys = map[string]bool{
 	"compatibility": true, "servers": true, "ports": true,
 	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
 	"aliases": true, "context_fallback": true, "limit_overrides": true,
-	"prompt_cache_hints": true, "defaults": true, "force": true,
+	"prompt_cache_hints": true, "strip_claude_billing_header": true, "defaults": true, "force": true,
 }
 
 var localServerEntryKeys = map[string]bool{
@@ -31,7 +31,7 @@ var localServerEntryKeys = map[string]bool{
 	"stream_idle_timeout": true, "first_byte_timeout": true,
 	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"api_key": true, "api_key_env": true, "api_key_file": true,
-	"prompt_cache_hints": true, "defaults": true, "force": true,
+	"prompt_cache_hints": true, "strip_claude_billing_header": true, "defaults": true, "force": true,
 }
 
 var llamaSwapFleetAllowedKeys = map[string]bool{
@@ -43,7 +43,7 @@ var llamaSwapFleetAllowedKeys = map[string]bool{
 	"compatibility": true, "servers": true, "ports": true,
 	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
 	"aliases": true, "context_fallback": true, "limit_overrides": true,
-	"prompt_cache_hints": true, "defaults": true, "force": true,
+	"prompt_cache_hints": true, "strip_claude_billing_header": true, "defaults": true, "force": true,
 }
 
 var llamaSwapServerEntryKeys = map[string]bool{
@@ -52,7 +52,7 @@ var llamaSwapServerEntryKeys = map[string]bool{
 	"load_timeout": true, "probe_loaded_props": true, "telemetry_slots": true,
 	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"api_key": true, "api_key_env": true, "api_key_file": true,
-	"prompt_cache_hints": true, "defaults": true, "force": true,
+	"prompt_cache_hints": true, "strip_claude_billing_header": true, "defaults": true, "force": true,
 }
 
 func (*LlamaCppPlugin) Kind() string { return KindLlamaCpp }
@@ -118,11 +118,11 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 	where := "providers." + common.Name
 	allowedKeys := localFleetAllowedKeys
 	allowedHint := " (supported: base_url, headers, auth_header, timeout, probe_timeout, refresh_seconds, " +
-		"anthropic_beta, anthropic_beta_allow, prompt_cache_hints, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
+		"anthropic_beta, anthropic_beta_allow, prompt_cache_hints, strip_claude_billing_header, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
 	if opts.isLlamaSwap {
 		allowedKeys = llamaSwapFleetAllowedKeys
 		allowedHint = " (supported: base_url, headers, auth_header, timeout, load_timeout, probe_loaded_props, telemetry_slots, probe_timeout, refresh_seconds, " +
-			"anthropic_beta, anthropic_beta_allow, prompt_cache_hints, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
+			"anthropic_beta, anthropic_beta_allow, prompt_cache_hints, strip_claude_billing_header, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
 	}
 	if err := RejectUnknown(raw, allowedKeys, where, allowedHint); err != nil {
 		return nil, err
@@ -261,41 +261,43 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 	}
 
 	type entry struct {
-		probeURL           string
-		baseURL            string
-		name               string
-		key                string
-		authHeader         string
-		timeout            float64
-		streamIdleTimeout  float64
-		firstByteTimeout   float64
-		probeLoadedProps   bool
-		telemetrySlots     bool
-		anthropicBeta      string
-		anthropicBetaAllow []string
-		headers            map[string]string
-		promptCacheHints   bool
-		requestParams      requestparams.Config
+		probeURL                 string
+		baseURL                  string
+		name                     string
+		key                      string
+		authHeader               string
+		timeout                  float64
+		streamIdleTimeout        float64
+		firstByteTimeout         float64
+		probeLoadedProps         bool
+		telemetrySlots           bool
+		anthropicBeta            string
+		anthropicBetaAllow       []string
+		headers                  map[string]string
+		promptCacheHints         bool
+		stripClaudeBillingHeader *bool
+		requestParams            requestparams.Config
 	}
 	var entries []entry
 
 	if common.HasBaseURL {
 		probeURL := StripV1Suffix(common.BaseURL)
 		entries = append(entries, entry{
-			probeURL:           probeURL,
-			baseURL:            probeURL + "/v1",
-			key:                common.APIKey,
-			authHeader:         common.AuthHeader,
-			timeout:            genTimeout,
-			streamIdleTimeout:  common.StreamIdleTimeout,
-			firstByteTimeout:   fleetFirstByte,
-			probeLoadedProps:   probeLoadedProps,
-			telemetrySlots:     telemetrySlots,
-			anthropicBeta:      common.AnthropicBeta,
-			anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
-			headers:            CopyHeaders(headers),
-			promptCacheHints:   common.PromptCacheHints,
-			requestParams:      common.RequestParams.Clone(),
+			probeURL:                 probeURL,
+			baseURL:                  probeURL + "/v1",
+			key:                      common.APIKey,
+			authHeader:               common.AuthHeader,
+			timeout:                  genTimeout,
+			streamIdleTimeout:        common.StreamIdleTimeout,
+			firstByteTimeout:         fleetFirstByte,
+			probeLoadedProps:         probeLoadedProps,
+			telemetrySlots:           telemetrySlots,
+			anthropicBeta:            common.AnthropicBeta,
+			anthropicBetaAllow:       CopyStrings(common.AnthropicBetaAllow),
+			headers:                  CopyHeaders(headers),
+			promptCacheHints:         common.PromptCacheHints,
+			stripClaudeBillingHeader: CopyBoolPtr(common.StripClaudeBillingHeader),
+			requestParams:            common.RequestParams.Clone(),
 		})
 	}
 
@@ -309,27 +311,28 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			}
 			probeURL := StripV1Suffix(u)
 			entries = append(entries, entry{
-				probeURL:           probeURL,
-				baseURL:            probeURL + "/v1",
-				key:                common.APIKey,
-				authHeader:         common.AuthHeader,
-				timeout:            genTimeout,
-				streamIdleTimeout:  common.StreamIdleTimeout,
-				firstByteTimeout:   fleetFirstByte,
-				probeLoadedProps:   probeLoadedProps,
-				telemetrySlots:     telemetrySlots,
-				anthropicBeta:      common.AnthropicBeta,
-				anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
-				headers:            CopyHeaders(headers),
-				promptCacheHints:   common.PromptCacheHints,
-				requestParams:      common.RequestParams.Clone(),
+				probeURL:                 probeURL,
+				baseURL:                  probeURL + "/v1",
+				key:                      common.APIKey,
+				authHeader:               common.AuthHeader,
+				timeout:                  genTimeout,
+				streamIdleTimeout:        common.StreamIdleTimeout,
+				firstByteTimeout:         fleetFirstByte,
+				probeLoadedProps:         probeLoadedProps,
+				telemetrySlots:           telemetrySlots,
+				anthropicBeta:            common.AnthropicBeta,
+				anthropicBetaAllow:       CopyStrings(common.AnthropicBetaAllow),
+				headers:                  CopyHeaders(headers),
+				promptCacheHints:         common.PromptCacheHints,
+				stripClaudeBillingHeader: CopyBoolPtr(common.StripClaudeBillingHeader),
+				requestParams:            common.RequestParams.Clone(),
 			})
 		case map[string]any:
 			entryAllowed := localServerEntryKeys
-			entryHint := " (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, anthropic_beta, anthropic_beta_allow, credentials)"
+			entryHint := " (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, anthropic_beta, anthropic_beta_allow, prompt_cache_hints, strip_claude_billing_header, defaults, force, credentials)"
 			if opts.isLlamaSwap {
 				entryAllowed = llamaSwapServerEntryKeys
-				entryHint = " (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, load_timeout, probe_loaded_props, telemetry_slots, anthropic_beta, anthropic_beta_allow, credentials)"
+				entryHint = " (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, load_timeout, probe_loaded_props, telemetry_slots, anthropic_beta, anthropic_beta_allow, prompt_cache_hints, strip_claude_billing_header, defaults, force, credentials)"
 			}
 			if err := RejectUnknown(node, entryAllowed, entryWhere, entryHint); err != nil {
 				return nil, err
@@ -463,26 +466,35 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				}
 				srvPromptCacheHints = b
 			}
+			srvStripBilling := CopyBoolPtr(common.StripClaudeBillingHeader)
+			if v, ok := node["strip_claude_billing_header"]; ok {
+				b, ok := AsBool(v)
+				if !ok {
+					return nil, fmt.Errorf("%s: 'strip_claude_billing_header' must be boolean", entryWhere)
+				}
+				srvStripBilling = &b
+			}
 			srvReqParams, err := requestparams.ParseConfig(node, entryWhere)
 			if err != nil {
 				return nil, err
 			}
 			entries = append(entries, entry{
-				probeURL:           probeURL,
-				baseURL:            probeURL + "/v1",
-				name:               name,
-				key:                key,
-				authHeader:         ah,
-				timeout:            srvTimeout,
-				streamIdleTimeout:  srvStreamIdle,
-				firstByteTimeout:   srvFirstByte,
-				probeLoadedProps:   srvProbeLoaded,
-				telemetrySlots:     srvTelemetrySlots,
-				anthropicBeta:      srvBeta,
-				anthropicBetaAllow: srvBetaAllow,
-				headers:            merged,
-				promptCacheHints:   srvPromptCacheHints,
-				requestParams:      common.RequestParams.Layer(srvReqParams),
+				probeURL:                 probeURL,
+				baseURL:                  probeURL + "/v1",
+				name:                     name,
+				key:                      key,
+				authHeader:               ah,
+				timeout:                  srvTimeout,
+				streamIdleTimeout:        srvStreamIdle,
+				firstByteTimeout:         srvFirstByte,
+				probeLoadedProps:         srvProbeLoaded,
+				telemetrySlots:           srvTelemetrySlots,
+				anthropicBeta:            srvBeta,
+				anthropicBetaAllow:       srvBetaAllow,
+				headers:                  merged,
+				promptCacheHints:         srvPromptCacheHints,
+				stripClaudeBillingHeader: srvStripBilling,
+				requestParams:            common.RequestParams.Layer(srvReqParams),
 			})
 		default:
 			return nil, fmt.Errorf("%s: must be a URL string or a table with 'url'", entryWhere)
@@ -496,20 +508,21 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		}
 		probeURL := fmt.Sprintf("http://127.0.0.1:%d", n)
 		entries = append(entries, entry{
-			probeURL:           probeURL,
-			baseURL:            probeURL + "/v1",
-			key:                common.APIKey,
-			authHeader:         common.AuthHeader,
-			timeout:            genTimeout,
-			streamIdleTimeout:  common.StreamIdleTimeout,
-			firstByteTimeout:   fleetFirstByte,
-			probeLoadedProps:   probeLoadedProps,
-			telemetrySlots:     telemetrySlots,
-			anthropicBeta:      common.AnthropicBeta,
-			anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
-			headers:            CopyHeaders(headers),
-			promptCacheHints:   common.PromptCacheHints,
-			requestParams:      common.RequestParams.Clone(),
+			probeURL:                 probeURL,
+			baseURL:                  probeURL + "/v1",
+			key:                      common.APIKey,
+			authHeader:               common.AuthHeader,
+			timeout:                  genTimeout,
+			streamIdleTimeout:        common.StreamIdleTimeout,
+			firstByteTimeout:         fleetFirstByte,
+			probeLoadedProps:         probeLoadedProps,
+			telemetrySlots:           telemetrySlots,
+			anthropicBeta:            common.AnthropicBeta,
+			anthropicBetaAllow:       CopyStrings(common.AnthropicBetaAllow),
+			headers:                  CopyHeaders(headers),
+			promptCacheHints:         common.PromptCacheHints,
+			stripClaudeBillingHeader: CopyBoolPtr(common.StripClaudeBillingHeader),
+			requestParams:            common.RequestParams.Clone(),
 		})
 	}
 
@@ -518,19 +531,20 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			if envVal, ok := env(opts.envFallback); ok {
 				for _, u := range splitServerEnv(envVal) {
 					entries = append(entries, entry{
-						probeURL:           u,
-						key:                common.APIKey,
-						authHeader:         common.AuthHeader,
-						timeout:            genTimeout,
-						streamIdleTimeout:  common.StreamIdleTimeout,
-						firstByteTimeout:   fleetFirstByte,
-						probeLoadedProps:   probeLoadedProps,
-						telemetrySlots:     telemetrySlots,
-						anthropicBeta:      common.AnthropicBeta,
-						anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
-						headers:            CopyHeaders(headers),
-						promptCacheHints:   common.PromptCacheHints,
-						requestParams:      common.RequestParams.Clone(),
+						probeURL:                 u,
+						key:                      common.APIKey,
+						authHeader:               common.AuthHeader,
+						timeout:                  genTimeout,
+						streamIdleTimeout:        common.StreamIdleTimeout,
+						firstByteTimeout:         fleetFirstByte,
+						probeLoadedProps:         probeLoadedProps,
+						telemetrySlots:           telemetrySlots,
+						anthropicBeta:            common.AnthropicBeta,
+						anthropicBetaAllow:       CopyStrings(common.AnthropicBetaAllow),
+						headers:                  CopyHeaders(headers),
+						promptCacheHints:         common.PromptCacheHints,
+						stripClaudeBillingHeader: CopyBoolPtr(common.StripClaudeBillingHeader),
+						requestParams:            common.RequestParams.Clone(),
 					})
 				}
 			}
@@ -541,19 +555,20 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				defURL = DefaultLlamaURL
 			}
 			entries = append(entries, entry{
-				probeURL:           defURL,
-				key:                common.APIKey,
-				authHeader:         common.AuthHeader,
-				timeout:            genTimeout,
-				streamIdleTimeout:  common.StreamIdleTimeout,
-				firstByteTimeout:   fleetFirstByte,
-				probeLoadedProps:   probeLoadedProps,
-				telemetrySlots:     telemetrySlots,
-				anthropicBeta:      common.AnthropicBeta,
-				anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
-				headers:            CopyHeaders(headers),
-				promptCacheHints:   common.PromptCacheHints,
-				requestParams:      common.RequestParams.Clone(),
+				probeURL:                 defURL,
+				key:                      common.APIKey,
+				authHeader:               common.AuthHeader,
+				timeout:                  genTimeout,
+				streamIdleTimeout:        common.StreamIdleTimeout,
+				firstByteTimeout:         fleetFirstByte,
+				probeLoadedProps:         probeLoadedProps,
+				telemetrySlots:           telemetrySlots,
+				anthropicBeta:            common.AnthropicBeta,
+				anthropicBetaAllow:       CopyStrings(common.AnthropicBetaAllow),
+				headers:                  CopyHeaders(headers),
+				promptCacheHints:         common.PromptCacheHints,
+				stripClaudeBillingHeader: CopyBoolPtr(common.StripClaudeBillingHeader),
+				requestParams:            common.RequestParams.Clone(),
 			})
 		}
 		for i, e := range entries {
@@ -602,31 +617,32 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		}
 		seenURL[e.probeURL] = true
 		servers = append(servers, LocalServer{
-			Name:               name,
-			ExplicitName:       explicit,
-			URL:                e.probeURL,
-			BaseURL:            e.baseURL,
-			APIKey:             e.key,
-			AuthHeader:         e.authHeader,
-			Headers:            e.headers,
-			Timeout:            e.timeout,
-			StreamIdleTimeout:  e.streamIdleTimeout,
-			FirstByteTimeout:   e.firstByteTimeout,
-			AnthropicBeta:      e.anthropicBeta,
-			AnthropicBetaAllow: CopyStrings(e.anthropicBetaAllow),
-			ProbeTimeout:       probeTimeout,
-			RefreshSeconds:     refresh,
-			Kind:               opts.kind,
-			Prefix:             prefix,
-			ExposeAliases:      expose,
-			ProbeLoadedProps:   e.probeLoadedProps,
-			TelemetrySlots:     e.telemetrySlots,
-			Lossy:              lossy,
-			CompatibilityRaw:   compat,
-			ContextFallback:    CopyInt64Ptr(fallback),
-			LimitOverrides:     CloneLimitOverrides(overrides),
-			PromptCacheHints:   e.promptCacheHints,
-			RequestParams:      e.requestParams.Clone(),
+			Name:                     name,
+			ExplicitName:             explicit,
+			URL:                      e.probeURL,
+			BaseURL:                  e.baseURL,
+			APIKey:                   e.key,
+			AuthHeader:               e.authHeader,
+			Headers:                  e.headers,
+			Timeout:                  e.timeout,
+			StreamIdleTimeout:        e.streamIdleTimeout,
+			FirstByteTimeout:         e.firstByteTimeout,
+			AnthropicBeta:            e.anthropicBeta,
+			AnthropicBetaAllow:       CopyStrings(e.anthropicBetaAllow),
+			ProbeTimeout:             probeTimeout,
+			RefreshSeconds:           refresh,
+			Kind:                     opts.kind,
+			Prefix:                   prefix,
+			ExposeAliases:            expose,
+			ProbeLoadedProps:         e.probeLoadedProps,
+			TelemetrySlots:           e.telemetrySlots,
+			Lossy:                    lossy,
+			CompatibilityRaw:         compat,
+			ContextFallback:          CopyInt64Ptr(fallback),
+			LimitOverrides:           CloneLimitOverrides(overrides),
+			PromptCacheHints:         e.promptCacheHints,
+			StripClaudeBillingHeader: CopyBoolPtr(e.stripClaudeBillingHeader),
+			RequestParams:            e.requestParams.Clone(),
 		})
 	}
 

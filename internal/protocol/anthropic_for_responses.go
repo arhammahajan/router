@@ -31,8 +31,15 @@
 package protocol
 
 // DecodeAnthropicForResponses decodes raw JSON Anthropic Messages request
-// bytes into the IR plus the Responses-destination loss plan. It performs no
-// I/O.
+// bytes into the IR plus the Responses-destination loss plan using
+// DefaultAnthropicDecodeOptions. It performs no I/O.
 func DecodeAnthropicForResponses(raw []byte, lim Limits) (*Generation, []Loss, *RouterError) {
-	return decodeAnthropicSource(raw, lim, anthropicDestResponses)
+	return DecodeAnthropicForResponsesWithOptions(raw, lim, DefaultAnthropicDecodeOptions())
+}
+
+// DecodeAnthropicForResponsesWithOptions decodes raw JSON Anthropic Messages
+// request bytes into the IR plus the Responses-destination loss plan with
+// explicit options. It performs no I/O.
+func DecodeAnthropicForResponsesWithOptions(raw []byte, lim Limits, opts AnthropicDecodeOptions) (*Generation, []Loss, *RouterError) {
+	return decodeAnthropicSourceWithOptions(raw, lim, anthropicDestResponses, false, opts)
 }

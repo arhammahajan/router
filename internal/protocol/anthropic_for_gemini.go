@@ -53,10 +53,17 @@
 package protocol
 
 // DecodeAnthropicForGemini decodes raw JSON Anthropic Messages request
-// bytes into the IR plus the Gemini-destination loss plan. It performs no
-// I/O. The caller renders the IR once via EncodeGeminiRequest; the public
-// model and the streaming method live in the HTTP URL and are never
-// emitted in the body.
+// bytes into the IR plus the Gemini-destination loss plan using
+// DefaultAnthropicDecodeOptions. It performs no I/O. The caller renders the IR
+// once via EncodeGeminiRequest; the public model and the streaming method live
+// in the HTTP URL and are never emitted in the body.
 func DecodeAnthropicForGemini(raw []byte, lim Limits) (*Generation, []Loss, *RouterError) {
-	return decodeAnthropicSource(raw, lim, anthropicDestGemini)
+	return DecodeAnthropicForGeminiWithOptions(raw, lim, DefaultAnthropicDecodeOptions())
+}
+
+// DecodeAnthropicForGeminiWithOptions decodes raw JSON Anthropic Messages
+// request bytes into the IR plus the Gemini-destination loss plan with
+// explicit options. It performs no I/O.
+func DecodeAnthropicForGeminiWithOptions(raw []byte, lim Limits, opts AnthropicDecodeOptions) (*Generation, []Loss, *RouterError) {
+	return decodeAnthropicSourceWithOptions(raw, lim, anthropicDestGemini, false, opts)
 }

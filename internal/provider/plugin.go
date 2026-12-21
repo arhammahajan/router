@@ -127,8 +127,13 @@ type Spec struct {
 	// deterministic prefix-hash prompt_cache_key). Default false. Native
 	// passthrough routes are never modified.
 	PromptCacheHints bool
-	CompatibilityRaw string
-	LitellmProvider  string
+	// StripClaudeBillingHeader controls whether translated non-Anthropic
+	// routes strip Claude Code's leading system[0] x-anthropic-billing-header:
+	// text block (nil defaults to true). Native Anthropic passthrough is never
+	// modified regardless of this setting.
+	StripClaudeBillingHeader *bool
+	CompatibilityRaw         string
+	LitellmProvider          string
 	// RequestParams holds optional provider-level default and forced
 	// generation parameters applied to every route of this provider (with
 	// route-level [[models]] settings winning).
@@ -158,6 +163,16 @@ func (p *Spec) EffectiveAnthropicBeta() string {
 		return AnthropicBetaPassthrough
 	}
 	return p.AnthropicBeta
+}
+
+// EffectiveStripClaudeBillingHeader reports whether translated non-Anthropic
+// routes strip Claude Code's leading x-anthropic-billing-header: system block
+// (defaults to true when omitted).
+func (p *Spec) EffectiveStripClaudeBillingHeader() bool {
+	if p != nil && p.StripClaudeBillingHeader != nil {
+		return *p.StripClaudeBillingHeader
+	}
+	return true
 }
 
 // SupportsDialect reports whether the provider natively accepts dialect.
@@ -196,77 +211,80 @@ func (p *Spec) ResolveDialect(ingress, modelOverride string) string {
 // CommonConfig holds fields parsed once from every [providers.<name>] table
 // before dispatching to the provider plugin.
 type CommonConfig struct {
-	Name                 string
-	BaseURL              string
-	HasBaseURL           bool
-	APIKey               string
-	HasAPIKey            bool
-	AuthHeader           string
-	Headers              map[string]string
-	CompatibilityRaw     string
-	Lossy                *bool
-	Timeout              float64
-	HasTimeout           bool
-	StreamIdleTimeout    float64
-	HasStreamIdleTimeout bool
-	FirstByteTimeout     float64
-	HasFirstByteTimeout  bool
-	AnthropicBeta        string
-	AnthropicBetaAllow   []string
-	HasAnthropicBeta     bool
-	PromptCacheHints     bool
-	RequestParams        requestparams.Config
+	Name                     string
+	BaseURL                  string
+	HasBaseURL               bool
+	APIKey                   string
+	HasAPIKey                bool
+	AuthHeader               string
+	Headers                  map[string]string
+	CompatibilityRaw         string
+	Lossy                    *bool
+	Timeout                  float64
+	HasTimeout               bool
+	StreamIdleTimeout        float64
+	HasStreamIdleTimeout     bool
+	FirstByteTimeout         float64
+	HasFirstByteTimeout      bool
+	AnthropicBeta            string
+	AnthropicBetaAllow       []string
+	HasAnthropicBeta         bool
+	PromptCacheHints         bool
+	StripClaudeBillingHeader *bool
+	RequestParams            requestparams.Config
 }
 
 // LocalServer is one validated local discovery server from [providers.llama_cpp],
 // [providers.strata], [providers.basalt], or [providers.llama_swap].
 type LocalServer struct {
-	Name               string
-	ExplicitName       bool
-	URL                string // probe URL, trailing slash and /v1 stripped
-	BaseURL            string // generation URL, with /v1 suffix
-	APIKey             string
-	AuthHeader         string
-	Headers            map[string]string
-	Timeout            float64 // generation timeout (default 600.0)
-	StreamIdleTimeout  float64 // per-read idle timeout after first byte (0 = disabled)
-	FirstByteTimeout   float64 // dispatch-to-first-byte timeout (0 = disabled)
-	AnthropicBeta      string
-	AnthropicBetaAllow []string
-	ProbeTimeout       float64 // discovery probe timeout (default 2.0)
-	RefreshSeconds     float64 // discovery refresh cadence (default 30.0)
-	Kind               string  // KindLlamaCpp, KindStrata, KindBasalt, or KindLlamaSwap
-	Prefix             string
-	ExposeAliases      bool
-	ProbeLoadedProps   bool // llama_swap: enrich loaded models once per load from /upstream/<model>/props
-	TelemetrySlots     bool // llama_swap: opt-in telemetry polling of /upstream/<model>/slots (resets llama-swap TTL)
-	Lossy              bool
-	CompatibilityRaw   string
-	ContextFallback    *int64
-	LimitOverrides     map[string]map[string]*int64
-	PromptCacheHints   bool
-	RequestParams      requestparams.Config
+	Name                     string
+	ExplicitName             bool
+	URL                      string // probe URL, trailing slash and /v1 stripped
+	BaseURL                  string // generation URL, with /v1 suffix
+	APIKey                   string
+	AuthHeader               string
+	Headers                  map[string]string
+	Timeout                  float64 // generation timeout (default 600.0)
+	StreamIdleTimeout        float64 // per-read idle timeout after first byte (0 = disabled)
+	FirstByteTimeout         float64 // dispatch-to-first-byte timeout (0 = disabled)
+	AnthropicBeta            string
+	AnthropicBetaAllow       []string
+	ProbeTimeout             float64 // discovery probe timeout (default 2.0)
+	RefreshSeconds           float64 // discovery refresh cadence (default 30.0)
+	Kind                     string  // KindLlamaCpp, KindStrata, KindBasalt, or KindLlamaSwap
+	Prefix                   string
+	ExposeAliases            bool
+	ProbeLoadedProps         bool // llama_swap: enrich loaded models once per load from /upstream/<model>/props
+	TelemetrySlots           bool // llama_swap: opt-in telemetry polling of /upstream/<model>/slots (resets llama-swap TTL)
+	Lossy                    bool
+	CompatibilityRaw         string
+	ContextFallback          *int64
+	LimitOverrides           map[string]map[string]*int64
+	PromptCacheHints         bool
+	StripClaudeBillingHeader *bool
+	RequestParams            requestparams.Config
 }
 
 // CLIProxySpec is the validated [providers.cliproxyapi] configuration.
 type CLIProxySpec struct {
-	BaseURL            string
-	APIKey             string
-	ConfigPath         string
-	Lossy              bool
-	Passthrough        bool
-	CompatibilityRaw   string
-	RefreshSeconds     float64
-	ProbeTimeout       float64
-	AuthHeader         string
-	Headers            map[string]string
-	Timeout            float64
-	StreamIdleTimeout  float64
-	FirstByteTimeout   float64
-	AnthropicBeta      string
-	AnthropicBetaAllow []string
-	PromptCacheHints   bool
-	RequestParams      requestparams.Config
+	BaseURL                  string
+	APIKey                   string
+	ConfigPath               string
+	Lossy                    bool
+	Passthrough              bool
+	CompatibilityRaw         string
+	RefreshSeconds           float64
+	ProbeTimeout             float64
+	AuthHeader               string
+	Headers                  map[string]string
+	Timeout                  float64
+	StreamIdleTimeout        float64
+	FirstByteTimeout         float64
+	AnthropicBeta            string
+	AnthropicBetaAllow       []string
+	PromptCacheHints         bool
+	StripClaudeBillingHeader *bool
+	RequestParams            requestparams.Config
 }
 
 // Provider builds the runtime Spec for this CLIProxyAPI configuration.
@@ -283,46 +301,48 @@ func (c *CLIProxySpec) Provider() *Spec {
 		supported = []string{DialectOpenAIChat, DialectOpenAIResponses, DialectAnthropic}
 	}
 	return &Spec{
-		Name:               CLIProxyAPIProviderName,
-		Kind:               KindCLIProxyAPI,
-		DefaultDialect:     DialectOpenAIChat,
-		SupportedDialects:  supported,
-		BaseURL:            c.BaseURL,
-		APIKey:             c.APIKey,
-		AuthHeader:         c.AuthHeader,
-		Headers:            CopyHeaders(c.Headers),
-		Timeout:            timeout,
-		StreamIdleTimeout:  c.StreamIdleTimeout,
-		FirstByteTimeout:   c.FirstByteTimeout,
-		AnthropicBeta:      c.AnthropicBeta,
-		AnthropicBetaAllow: CopyStrings(c.AnthropicBetaAllow),
-		Lossy:              c.Lossy,
-		PromptCacheHints:   c.PromptCacheHints,
-		LitellmProvider:    "openai",
-		CompatibilityRaw:   c.CompatibilityRaw,
-		RequestParams:      c.RequestParams.Clone(),
+		Name:                     CLIProxyAPIProviderName,
+		Kind:                     KindCLIProxyAPI,
+		DefaultDialect:           DialectOpenAIChat,
+		SupportedDialects:        supported,
+		BaseURL:                  c.BaseURL,
+		APIKey:                   c.APIKey,
+		AuthHeader:               c.AuthHeader,
+		Headers:                  CopyHeaders(c.Headers),
+		Timeout:                  timeout,
+		StreamIdleTimeout:        c.StreamIdleTimeout,
+		FirstByteTimeout:         c.FirstByteTimeout,
+		AnthropicBeta:            c.AnthropicBeta,
+		AnthropicBetaAllow:       CopyStrings(c.AnthropicBetaAllow),
+		Lossy:                    c.Lossy,
+		PromptCacheHints:         c.PromptCacheHints,
+		StripClaudeBillingHeader: CopyBoolPtr(c.StripClaudeBillingHeader),
+		LitellmProvider:          "openai",
+		CompatibilityRaw:         c.CompatibilityRaw,
+		RequestParams:            c.RequestParams.Clone(),
 	}
 }
 
 // BifrostSpec is the validated [providers.bifrost] configuration.
 type BifrostSpec struct {
-	BaseURL            string
-	APIKey             string
-	ConfigPath         string
-	Lossy              bool
-	Passthrough        bool
-	CompatibilityRaw   string
-	RefreshSeconds     float64
-	ProbeTimeout       float64
-	AuthHeader         string
-	Headers            map[string]string
-	Timeout            float64
-	StreamIdleTimeout  float64
-	FirstByteTimeout   float64
-	AnthropicBeta      string
-	AnthropicBetaAllow []string
-	PromptCacheHints   bool
-	RequestParams      requestparams.Config
+	BaseURL                  string
+	APIKey                   string
+	ConfigPath               string
+	Lossy                    bool
+	Passthrough              bool
+	CompatibilityRaw         string
+	RefreshSeconds           float64
+	ProbeTimeout             float64
+	AuthHeader               string
+	Headers                  map[string]string
+	Timeout                  float64
+	StreamIdleTimeout        float64
+	FirstByteTimeout         float64
+	AnthropicBeta            string
+	AnthropicBetaAllow       []string
+	PromptCacheHints         bool
+	StripClaudeBillingHeader *bool
+	RequestParams            requestparams.Config
 }
 
 // Provider builds the runtime Spec for this Bifrost configuration.
@@ -339,24 +359,25 @@ func (b *BifrostSpec) Provider() *Spec {
 		supported = []string{DialectOpenAIChat, DialectOpenAIResponses, DialectAnthropic}
 	}
 	return &Spec{
-		Name:               BifrostProviderName,
-		Kind:               KindBifrost,
-		DefaultDialect:     DialectOpenAIChat,
-		SupportedDialects:  supported,
-		BaseURL:            b.BaseURL,
-		APIKey:             b.APIKey,
-		AuthHeader:         b.AuthHeader,
-		Headers:            CopyHeaders(b.Headers),
-		Timeout:            timeout,
-		StreamIdleTimeout:  b.StreamIdleTimeout,
-		FirstByteTimeout:   b.FirstByteTimeout,
-		AnthropicBeta:      b.AnthropicBeta,
-		AnthropicBetaAllow: CopyStrings(b.AnthropicBetaAllow),
-		Lossy:              b.Lossy,
-		PromptCacheHints:   b.PromptCacheHints,
-		LitellmProvider:    "openai",
-		CompatibilityRaw:   b.CompatibilityRaw,
-		RequestParams:      b.RequestParams.Clone(),
+		Name:                     BifrostProviderName,
+		Kind:                     KindBifrost,
+		DefaultDialect:           DialectOpenAIChat,
+		SupportedDialects:        supported,
+		BaseURL:                  b.BaseURL,
+		APIKey:                   b.APIKey,
+		AuthHeader:               b.AuthHeader,
+		Headers:                  CopyHeaders(b.Headers),
+		Timeout:                  timeout,
+		StreamIdleTimeout:        b.StreamIdleTimeout,
+		FirstByteTimeout:         b.FirstByteTimeout,
+		AnthropicBeta:            b.AnthropicBeta,
+		AnthropicBetaAllow:       CopyStrings(b.AnthropicBetaAllow),
+		Lossy:                    b.Lossy,
+		PromptCacheHints:         b.PromptCacheHints,
+		StripClaudeBillingHeader: CopyBoolPtr(b.StripClaudeBillingHeader),
+		LitellmProvider:          "openai",
+		CompatibilityRaw:         b.CompatibilityRaw,
+		RequestParams:            b.RequestParams.Clone(),
 	}
 }
 

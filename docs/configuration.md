@@ -105,7 +105,8 @@ api_key = "replace-this-proxy-key"
 `[providers.cliproxyapi]` accepts all shared `[providers.<name>]` common fields
 (`base_url`, `api_key`, `api_key_env`, `api_key_file`, `auth_header`, `headers`,
 `compatibility`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`,
-`anthropic_beta`, `anthropic_beta_allow`, `prompt_cache_hints`) plus these CLIProxyAPI-specific keys:
+`anthropic_beta`, `anthropic_beta_allow`, `prompt_cache_hints`,
+`strip_claude_billing_header`) plus these CLIProxyAPI-specific keys:
 
 | Key | Description |
 | --- | --- |
@@ -177,7 +178,8 @@ base_url = "http://127.0.0.1:8080/v1"
 `[providers.bifrost]` accepts all shared `[providers.<name>]` common fields
 (`base_url`, `api_key`, `api_key_env`, `api_key_file`, `auth_header`, `headers`,
 `compatibility`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`,
-`anthropic_beta`, `anthropic_beta_allow`, `prompt_cache_hints`) plus these Bifrost-specific keys:
+`anthropic_beta`, `anthropic_beta_allow`, `prompt_cache_hints`,
+`strip_claude_billing_header`) plus these Bifrost-specific keys:
 
 | Key | Description |
 | --- | --- |
@@ -235,6 +237,7 @@ Every `[providers.<name>]` table (built-in or custom) accepts these common field
 | `anthropic_beta` | Optional policy for filtering inbound `anthropic-beta` request headers. Supported values are `passthrough` (default, leaves existing behavior unchanged), `drop` (removes inbound `anthropic-beta`), and `allowlist` (keeps only tokens listed in `anthropic_beta_allow`, filtering the comma-separated header value token-by-token, trimming whitespace, deduplicating in first-seen order, and omitting the header when nothing remains). Applies on native Anthropic passthrough, translated requests targeting Anthropic, route-level `dialect = "anthropic"` overrides, and `count_tokens`. Static provider `headers` still override inbound headers. |
 | `anthropic_beta_allow` | Required non-empty array of beta token strings when `anthropic_beta = "allowlist"`; rejected at startup with any other `anthropic_beta` mode (or when `anthropic_beta` is omitted). Each token must be unique and match `^[A-Za-z0-9][A-Za-z0-9._-]*$` (up to 256 characters, no whitespace, commas, or wildcards). |
 | `prompt_cache_hints` | Optional boolean opting this provider into automatic prompt-cache hints on **translated** requests (default `false`; overridable per route on `[[models]]`). Never modifies native same-protocol passthrough requests or Gemini destinations. See [Prompt-cache hints on translated routes](#prompt-cache-hints-on-translated-routes). |
+| `strip_claude_billing_header` | Optional boolean controlling whether **translated** non-Anthropic routes (`Anthropic -> Chat`, `Anthropic -> Responses`, `Anthropic -> Gemini`, and translated Anthropic `count_tokens`) strip Claude Code's leading `system[0]` text block when its text starts with `x-anthropic-billing-header:`. Defaults to `true` (overridable per route on `[[models]]`). Native Anthropic passthrough is never modified, and routing rules (`claude_code_subagent`) still evaluate on the raw ingress body before translation. Set to `false` to preserve `system[0]` verbatim on translated routes. |
 | `defaults`, `force` | Optional nested tables (`[providers.<name>.defaults]` and `[providers.<name>.force]`) supplying provider-wide default and forced generation parameters for every route of this provider (including catalog-discovered, local fleet, and dynamic routes). Route-level `[models.defaults]` and `[models.force]` win per parameter. See [Default and forced request parameters](#default-and-forced-request-parameters). |
 
 ### Custom provider fields
@@ -337,6 +340,7 @@ Configure explicit model routes with `[[models]]` tables.
 | `enabled` | Boolean controlling route availability. Defaults to `true`. |
 | `dialect` | Optional upstream dialect override. Supported values are `openai-chat`, `openai-responses`, `anthropic`, and `gemini`. |
 | `prompt_cache_hints` | Optional boolean overriding the provider's `prompt_cache_hints` setting for this route (omitted inherits from the provider). |
+| `strip_claude_billing_header` | Optional boolean overriding the provider's `strip_claude_billing_header` setting for this route (omitted inherits from the provider, which defaults to `true`). |
 | `defaults` | Optional nested table (`[models.defaults]`) applied only when the client omitted the parameter (or sent explicit `null`). Overrides provider-level `defaults`/`force` for the configured keys. |
 | `force` | Optional nested table (`[models.force]`) always applied, replacing any client-supplied value. Overrides provider-level `defaults`/`force` for the configured keys. |
 | `fallbacks` | Optional ordered list of fallback route names (resolved via `router.Snapshot.Resolve`) tried only on eligible pre-commit failures. Targets may live on different providers and different upstream dialects. Non-transitive (a fallback's own `fallbacks` are not followed). |
@@ -558,7 +562,7 @@ header = { "x-routing-tier" = "fast" }
 | `has_images` | Boolean | Whether the request includes image input parts (`image_url`/`input_image`/`image` blocks or Gemini `image/*` inline/file data). |
 | `has_thinking` | Boolean | Whether the request asks for reasoning/thinking (`reasoning_effort` != `none`, `reasoning.effort` != `none`, Anthropic `thinking.type` in `enabled`/`adaptive` or `output_config.effort` != `none`, Gemini `thinkingBudget > 0` / non-unspecified `thinkingLevel` / `includeThoughts = true`). |
 | `stream` | Boolean | Whether streaming is requested (body `stream` on Chat/Responses/Anthropic; `:streamGenerateContent` on Gemini; always `false` on `count_tokens`). |
-| `claude_code_subagent` | Boolean | Matches Claude Code subagent requests detected via any of: `<CCR-SUBAGENT-MODEL>` in system prompt or first two user messages, Anthropic first system block `x-anthropic-billing-header:` containing `cc_is_subagent=true` (semicolon `k=v` or JSON), or header `X-Claude-Code-Subagent: true`/`1`. Request bodies are never modified or stripped. |
+| `claude_code_subagent` | Boolean | Matches Claude Code subagent requests detected via any of: `<CCR-SUBAGENT-MODEL>` in system prompt or first two user messages, Anthropic first system block `x-anthropic-billing-header:` containing `cc_is_subagent=true` (semicolon `k=v` or JSON), or header `X-Claude-Code-Subagent: true`/`1`. Routing evaluation inspects the raw ingress body without modifying it (native Anthropic passthrough remains byte-identical; translated non-Anthropic routes may subsequently strip `system[0]` per `strip_claude_billing_header`). |
 | `system_contains` | Non-empty string | Literal substring match against extracted system prompt text across any ingress dialect. |
 | `header_present` | String or array of header names | Every listed header (must appear in `routing.allowed_headers`) is present with a non-empty trimmed value. |
 | `header` | Table `{ name = "exact_value" }` | Every listed header (must appear in `routing.allowed_headers`) equals the exact string value. Header values are never logged, stored in telemetry, or returned by explain. |
@@ -654,7 +658,7 @@ given.
 | Key | Description |
 | --- | --- |
 | `base_url` | Single local server URL. Cannot be combined with `servers` or `ports`. |
-| `servers`, `ports` | Configured local servers and ports to probe. Each server entry accepts `url`, `name`, `headers`, `auth_header`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`, `anthropic_beta`, `anthropic_beta_allow`, `prompt_cache_hints`, `api_key`, `api_key_env`, and `api_key_file`. |
+| `servers`, `ports` | Configured local servers and ports to probe. Each server entry accepts `url`, `name`, `headers`, `auth_header`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`, `anthropic_beta`, `anthropic_beta_allow`, `prompt_cache_hints`, `strip_claude_billing_header`, `api_key`, `api_key_env`, and `api_key_file`. |
 | `headers`, `auth_header`, `api_key`, `api_key_env`, `api_key_file` | Trusted fleet-wide headers, auth header override, and credentials applied to all probes and generation requests unless overridden per server. |
 | `prefix` | Optional prefix added to discovered model names. Defaults to `""` (empty) for `llama_cpp`, `strata`, and `basalt`. |
 | `aliases` | Optional boolean exposing unprefixed aliases for discovered models. Defaults to `true`. |
@@ -733,7 +737,8 @@ probe_loaded_props = true
 `servers`, `ports`, `api_key`, `api_key_env`, `api_key_file`, `auth_header`,
 `headers`, `prefix`, `aliases`, `compatibility`, `timeout`,
 `stream_idle_timeout`, `first_byte_timeout`, `probe_timeout`,
-`refresh_seconds`, `anthropic_beta`, `anthropic_beta_allow`, `defaults`,
+`refresh_seconds`, `anthropic_beta`, `anthropic_beta_allow`,
+`prompt_cache_hints`, `strip_claude_billing_header`, `defaults`,
 `force`, `context_fallback`, and `[providers.llama_swap.limit_overrides.<id>]`),
 plus these llama-swap-specific keys (also overridable per entry in `servers`):
 

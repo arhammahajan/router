@@ -31,7 +31,7 @@ import (
 // a synthetic message_stop.
 func (s *Server) serveAnthropicToResponses(w http.ResponseWriter, r *http.Request, p *config.Provider, model *config.Model, body []byte, sess router.Session, snap *router.Snapshot) int {
 	lim := protocol.DefaultLimits()
-	gen, losses, rerr := protocol.DecodeAnthropicForResponses(body, lim)
+	gen, losses, rerr := protocol.DecodeAnthropicForResponsesWithOptions(body, lim, anthropicDecodeOptions(p, model))
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return rerr.Status

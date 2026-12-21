@@ -126,6 +126,11 @@ type Model struct {
 	// PromptCacheHints optionally overrides the provider's prompt_cache_hints
 	// setting for this route (nil means inherit from the provider).
 	PromptCacheHints *bool `json:",omitempty"`
+	// StripClaudeBillingHeader optionally overrides the provider's
+	// strip_claude_billing_header setting for this route (nil inherits from the
+	// provider, which defaults to true). Applies to translated non-Anthropic
+	// routes only; native Anthropic passthrough is never modified.
+	StripClaudeBillingHeader *bool `json:",omitempty"`
 	// RequestParams holds optional route-level default and forced generation
 	// parameters ([models.defaults] and [models.force]), overriding any
 	// provider-level settings for the same parameter.
@@ -176,6 +181,20 @@ func (m *Model) EffectivePromptCacheHints(p *Provider) bool {
 		return p.PromptCacheHints
 	}
 	return false
+}
+
+// EffectiveStripClaudeBillingHeader reports whether translated non-Anthropic
+// routes strip Claude Code's leading system[0] x-anthropic-billing-header:
+// block: an explicit route-level override wins over the provider setting, which
+// defaults to true when omitted.
+func (m *Model) EffectiveStripClaudeBillingHeader(p *Provider) bool {
+	if m != nil && m.StripClaudeBillingHeader != nil {
+		return *m.StripClaudeBillingHeader
+	}
+	if p != nil {
+		return p.EffectiveStripClaudeBillingHeader()
+	}
+	return true
 }
 
 // Config is the validated router configuration.
@@ -885,7 +904,8 @@ func resolveCredential(where string, keys map[string]any) (string, error) {
 var modelKeys = map[string]bool{
 	"name": true, "provider": true, "model": true, "dialect": true,
 	"metadata": true, "enabled": true, "aliases": true,
-	"prompt_cache_hints": true, "defaults": true, "force": true,
+	"prompt_cache_hints": true, "strip_claude_billing_header": true,
+	"defaults": true, "force": true,
 	"fallbacks": true, "context_window_fallbacks": true,
 	"fallback_strategy": true, "sticky_session": true,
 	"sticky_session_ttl": true, "fallback_on_first_byte_timeout": true,
@@ -896,7 +916,7 @@ func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model,
 	for k := range m {
 		if !modelKeys[k] {
 			return nil, fmt.Errorf("%s: unsupported key %q in this build "+
-				"(supported: name, provider, model, dialect, enabled, aliases, metadata, prompt_cache_hints, defaults, force, fallbacks, context_window_fallbacks, fallback_strategy, sticky_session, sticky_session_ttl, fallback_on_first_byte_timeout)", where, k)
+				"(supported: name, provider, model, dialect, enabled, aliases, metadata, prompt_cache_hints, strip_claude_billing_header, defaults, force, fallbacks, context_window_fallbacks, fallback_strategy, sticky_session, sticky_session_ttl, fallback_on_first_byte_timeout)", where, k)
 		}
 	}
 	get := func(k string) (string, error) {
@@ -984,6 +1004,13 @@ func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model,
 			return nil, fmt.Errorf("%s: 'prompt_cache_hints' must be boolean", where)
 		}
 		model.PromptCacheHints = &b
+	}
+	if v, ok := m["strip_claude_billing_header"]; ok {
+		b, ok := asBool(v)
+		if !ok {
+			return nil, fmt.Errorf("%s: 'strip_claude_billing_header' must be boolean", where)
+		}
+		model.StripClaudeBillingHeader = &b
 	}
 	reqParams, err := requestparams.ParseConfig(m, where)
 	if err != nil {

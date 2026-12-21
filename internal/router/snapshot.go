@@ -222,6 +222,10 @@ func copyModel(m config.Model) config.Model {
 		b := *m.PromptCacheHints
 		out.PromptCacheHints = &b
 	}
+	if m.StripClaudeBillingHeader != nil {
+		b := *m.StripClaudeBillingHeader
+		out.StripClaudeBillingHeader = &b
+	}
 	out.RequestParams = m.RequestParams.Clone()
 	if m.Fallbacks != nil {
 		out.Fallbacks = append([]string(nil), m.Fallbacks...)
@@ -262,6 +266,10 @@ func copyProvider(p *config.Provider) *config.Provider {
 	if p.CountTokens != nil {
 		b := *p.CountTokens
 		out.CountTokens = &b
+	}
+	if p.StripClaudeBillingHeader != nil {
+		b := *p.StripClaudeBillingHeader
+		out.StripClaudeBillingHeader = &b
 	}
 	out.RequestParams = p.RequestParams.Clone()
 	return &out
