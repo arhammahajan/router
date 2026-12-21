@@ -669,7 +669,16 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 			return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 502,
 				Code: protocol.CodeUpstreamBad, Msg: "Upstream response encoding is not supported"}}
 		}
-		wrapped := &streamBody{rc: resp.Body, cancel: cancel}
+		body := resp.Body
+		if resp.StatusCode == http.StatusOK {
+			inspected, errRes, retryable, aerr := inspectStreamStart(ctx, reqCtx, retry, resp)
+			if aerr != nil {
+				cancel()
+				return errRes, retryable, aerr
+			}
+			body = inspected
+		}
+		wrapped := &streamBody{rc: body, cancel: cancel}
 		return &Result{Status: resp.StatusCode, Header: resp.Header, Stream: wrapped}, false, nil
 	}
 	b, rerr := readBounded(resp.Body, maxBytes+1, resp.Header.Get("Content-Encoding"))
