@@ -24,6 +24,33 @@ type ExplainOverride struct {
 	Kind   string `json:"kind"`
 }
 
+// ExplainFallbackTarget describes one fallback or context-window fallback
+// target resolved against the pinned snapshot using the same Resolve and
+// ResolveDialect functions as request handling.
+type ExplainFallbackTarget struct {
+	Route           string `json:"route"`
+	Resolved        bool   `json:"resolved"`
+	ErrorCode       string `json:"error_code,omitempty"`
+	Provider        string `json:"provider,omitempty"`
+	UpstreamModel   string `json:"upstream_model,omitempty"`
+	UpstreamDialect string `json:"upstream_dialect,omitempty"`
+	Mode            string `json:"mode,omitempty"` // "native" | "translated"
+	Healthy         bool   `json:"healthy"`
+	QuotaScore      string `json:"quota_score,omitempty"`
+	QuotaSkipped    string `json:"quota_skipped,omitempty"`
+}
+
+// ExplainFallbacks summarizes the resolved route's fallback configuration and
+// per-target resolution (metadata only; no credentials or request data).
+type ExplainFallbacks struct {
+	Strategy                   string                  `json:"strategy"`
+	StickySession              bool                    `json:"sticky_session"`
+	StickySessionTTL           float64                 `json:"sticky_session_ttl,omitempty"`
+	FallbackOnFirstByteTimeout bool                    `json:"fallback_on_first_byte_timeout"`
+	Targets                    []ExplainFallbackTarget `json:"targets,omitempty"`
+	ContextWindowTargets       []ExplainFallbackTarget `json:"context_window_targets,omitempty"`
+}
+
 // ExplainResult is the complete metadata-only routing and capability
 // explanation produced by Snapshot.Explain (RTR-1). It uses the exact same
 // rule evaluation, route resolution, dialect dispatch, and capability contract
@@ -44,6 +71,7 @@ type ExplainResult struct {
 	Mode                string               `json:"mode,omitempty"` // "native" | "translated"
 	Alias               ExplainAlias         `json:"alias"`
 	Routing             *RuleDecision        `json:"routing,omitempty"`
+	Fallbacks           *ExplainFallbacks    `json:"fallbacks,omitempty"`
 	Capabilities        *capability.Contract `json:"capabilities,omitempty"`
 	CapabilityOverrides []ExplainOverride    `json:"capability_overrides,omitempty"`
 }
@@ -131,6 +159,7 @@ func (s *Snapshot) Explain(req RouteRequest, catInterval, llamaInterval float64,
 	res.ProviderDialect = prov.DefaultDialect
 	res.UpstreamDialect = dest
 	res.Mode = mode
+	res.Fallbacks = s.explainFallbacks(model, req.Ingress)
 	res.Capabilities = &rendered
 
 	if len(overrides) > 0 {
@@ -151,6 +180,64 @@ func (s *Snapshot) Explain(req RouteRequest, catInterval, llamaInterval float64,
 	}
 
 	return res
+}
+
+func (s *Snapshot) explainFallbacks(model *config.Model, ingress string) *ExplainFallbacks {
+	if !model.HasFallbackConfig() && !model.StickySession && !model.FallbackOnFirstByteTimeout {
+		return nil
+	}
+	fb := &ExplainFallbacks{
+		Strategy:                   model.EffectiveFallbackStrategy(),
+		StickySession:              model.StickySession,
+		StickySessionTTL:           model.EffectiveStickySessionTTL(),
+		FallbackOnFirstByteTimeout: model.FallbackOnFirstByteTimeout,
+	}
+	if len(model.Fallbacks) > 0 {
+		fb.Targets = make([]ExplainFallbackTarget, 0, len(model.Fallbacks))
+		for _, name := range model.Fallbacks {
+			fb.Targets = append(fb.Targets, s.resolveExplainFallbackTarget(name, ingress))
+		}
+	}
+	if len(model.ContextWindowFallbacks) > 0 {
+		fb.ContextWindowTargets = make([]ExplainFallbackTarget, 0, len(model.ContextWindowFallbacks))
+		for _, name := range model.ContextWindowFallbacks {
+			fb.ContextWindowTargets = append(fb.ContextWindowTargets, s.resolveExplainFallbackTarget(name, ingress))
+		}
+	}
+	return fb
+}
+
+func (s *Snapshot) resolveExplainFallbackTarget(name, ingress string) ExplainFallbackTarget {
+	m, p, fault := s.Resolve(name)
+	if fault != Found || m == nil || p == nil {
+		code := "model_not_found"
+		switch fault {
+		case UnmappedCatalog:
+			code = "model_endpoint_unknown"
+		case DisabledReserved:
+			code = "disabled_reserved"
+		}
+		return ExplainFallbackTarget{
+			Route:     name,
+			Resolved:  false,
+			ErrorCode: code,
+			Healthy:   false,
+		}
+	}
+	dest := p.ResolveDialect(ingress, m.Dialect)
+	mode := "translated"
+	if dest == ingress {
+		mode = "native"
+	}
+	return ExplainFallbackTarget{
+		Route:           m.Name,
+		Resolved:        true,
+		Provider:        p.Name,
+		UpstreamModel:   m.Upstream,
+		UpstreamDialect: dest,
+		Mode:            mode,
+		Healthy:         !s.IsUnreachable(p.Name),
+	}
 }
 
 func (s *Snapshot) routeSourceOf(canonicalName string) string {

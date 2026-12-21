@@ -444,3 +444,63 @@ func TestExplainUsesSameResolutionAndCapabilities(t *testing.T) {
 		t.Fatalf("unexpected missing explain: %+v", exMissing)
 	}
 }
+
+func TestExplainIncludesFallbackConfiguration(t *testing.T) {
+	cfg := routingTestConfig(nil, config.ContextWindowCheckOff, nil)
+	cfg.Models = append(cfg.Models,
+		config.Model{
+			Name:                       "primary-fb",
+			Provider:                   "anth",
+			Upstream:                   "claude-sonnet-4-5",
+			Fallbacks:                  []string{"small-8k", "missing-target"},
+			ContextWindowFallbacks:     []string{"long-200k"},
+			FallbackStrategy:           config.FallbackStrategyQuota,
+			StickySession:              true,
+			StickySessionTTL:           600,
+			FallbackOnFirstByteTimeout: true,
+		},
+	)
+	snap := New(cfg)
+	snap.unreachable["chat"] = struct{}{}
+	sample := Sample{Mono: 10, Wall: 1700000000}
+
+	// Route without fallback config omits Fallbacks completely.
+	exPlain := snap.Explain(RouteRequest{
+		Ingress: config.DialectAnthropic,
+		Model:   "small-8k",
+	}, 0, 0, sample)
+	if !exPlain.Resolved || exPlain.Fallbacks != nil {
+		t.Fatalf("expected nil Fallbacks on plain route, got %+v", exPlain.Fallbacks)
+	}
+
+	// Route with fallbacks, context_window_fallbacks, quota strategy, sticky, and first-byte fallback.
+	ex := snap.Explain(RouteRequest{
+		Ingress: config.DialectAnthropic,
+		Model:   "primary-fb",
+	}, 0, 0, sample)
+	if !ex.Resolved || ex.Fallbacks == nil {
+		t.Fatalf("expected Fallbacks section, got %+v", ex)
+	}
+	fb := ex.Fallbacks
+	if fb.Strategy != config.FallbackStrategyQuota || !fb.StickySession || fb.StickySessionTTL != 600 || !fb.FallbackOnFirstByteTimeout {
+		t.Fatalf("unexpected fallback settings: %+v", fb)
+	}
+	if len(fb.Targets) != 2 {
+		t.Fatalf("expected 2 targets, got %+v", fb.Targets)
+	}
+	t0 := fb.Targets[0]
+	if !t0.Resolved || t0.Route != "small-8k" || t0.Provider != "chat" || t0.UpstreamDialect != config.DialectOpenAIChat || t0.Mode != "translated" || t0.Healthy {
+		t.Fatalf("unexpected target[0]: %+v", t0)
+	}
+	t1 := fb.Targets[1]
+	if t1.Resolved || t1.Route != "missing-target" || t1.ErrorCode != "model_not_found" || t1.Healthy {
+		t.Fatalf("unexpected target[1]: %+v", t1)
+	}
+	if len(fb.ContextWindowTargets) != 1 {
+		t.Fatalf("expected 1 context_window target, got %+v", fb.ContextWindowTargets)
+	}
+	cw0 := fb.ContextWindowTargets[0]
+	if !cw0.Resolved || cw0.Route != "long-200k" || cw0.Provider != "gem" || cw0.UpstreamDialect != config.DialectGemini || cw0.Mode != "translated" || !cw0.Healthy {
+		t.Fatalf("unexpected context_window_targets[0]: %+v", cw0)
+	}
+}

@@ -39,6 +39,19 @@ func TestModelsExplainCLI(t *testing.T) {
 				"target": "big-chat",
 				"matched_conditions": ["model_scope", "min_estimated_tokens"]
 			},
+			"fallbacks": {
+				"strategy": "quota",
+				"sticky_session": true,
+				"sticky_session_ttl": 600,
+				"fallback_on_first_byte_timeout": true,
+				"targets": [
+					{"route": "backup-gem", "resolved": true, "provider": "gem", "upstream_model": "gemini-2.5-pro", "upstream_dialect": "gemini", "mode": "translated", "healthy": true, "quota_score": "0.450"},
+					{"route": "backup-missing", "resolved": false, "error_code": "model_not_found", "healthy": false}
+				],
+				"context_window_targets": [
+					{"route": "long-anth", "resolved": true, "provider": "anth", "upstream_model": "claude-opus-4", "upstream_dialect": "anthropic", "mode": "translated", "healthy": false, "quota_score": "unknown", "quota_skipped": "over_budget"}
+				]
+			},
 			"capability_overrides": [
 				{"path": "limits.context_window", "source": "override.limits.context_window", "kind": "override"}
 			],
@@ -80,6 +93,10 @@ func TestModelsExplainCLI(t *testing.T) {
 		"rule:       long-context -> big-chat",
 		"canonical:  big-chat",
 		"dialect:    openai-chat (translated)",
+		"fallbacks:  strategy=quota, sticky_session=true (ttl=600s), fallback_on_first_byte_timeout=true",
+		"target: backup-gem -> gem/gemini-2.5-pro (gemini, translated, healthy, score=0.450)",
+		"target: backup-missing (unresolved: model_not_found)",
+		"context_window: long-anth -> anth/claude-opus-4 (anthropic, translated, unhealthy, score=unknown, skipped=over_budget)",
 		"limits.context_window = 256000 [override: override.limits.context_window]",
 	} {
 		if !strings.Contains(stdout, want) {

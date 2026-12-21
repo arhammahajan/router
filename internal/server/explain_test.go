@@ -6,9 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/telemetry"
 )
 
 func explainTestServer(keys ...string) *Server {
@@ -206,5 +208,158 @@ func TestDiagnosticsExplainPostAndPrivacy(t *testing.T) {
 	srv.Handler().ServeHTTP(disRec, disReq)
 	if disRec.Code != 200 || !strings.Contains(disRec.Body.String(), `"disabled_reserved"`) {
 		t.Fatalf("disabled explain = %d %s", disRec.Code, disRec.Body.String())
+	}
+}
+
+func TestDiagnosticsExplainFallbacksAndQuotaScores(t *testing.T) {
+	cfg := explainTestServer("router-secret-key").cfg
+	cfg.Providers["gem"] = &config.Provider{
+		Name:           "gem",
+		DefaultDialect: config.DialectGemini,
+		BaseURL:        "https://gem.example.invalid",
+		APIKey:         "sk-gem-secret-key",
+	}
+	cfg.Models = append(cfg.Models,
+		config.Model{Name: "gem-backup", Provider: "gem", Upstream: "gemini-2.5-pro"},
+		config.Model{
+			Name:                       "quota-route",
+			Provider:                   "anth",
+			Upstream:                   "claude-sonnet-4-5",
+			Fallbacks:                  []string{"big-chat", "gem-backup"},
+			ContextWindowFallbacks:     []string{"gem-backup"},
+			FallbackStrategy:           config.FallbackStrategyQuota,
+			StickySession:              true,
+			FallbackOnFirstByteTimeout: true,
+		},
+		config.Model{
+			Name:      "ordered-route",
+			Provider:  "anth",
+			Upstream:  "claude-sonnet-4-5",
+			Fallbacks: []string{"big-chat"},
+		},
+	)
+	srv := New(cfg)
+
+	now := time.Now().UTC()
+	in2h := now.Add(2 * time.Hour).UnixMilli()
+	remZero := 0.0
+	rem50 := 50.0
+	srv.SetQuotaSource(telemetry.NewStaticQuotaSource(
+		telemetry.TargetSnapshot{
+			Provider:     "anth",
+			TargetID:     "anth",
+			Status:       "ok",
+			RemainingPct: &rem50,
+			ResetAt:      &in2h,
+		},
+		telemetry.TargetSnapshot{
+			Provider:     "chat",
+			TargetID:     "chat",
+			Status:       "ok",
+			RemainingPct: &remZero,
+			ResetAt:      &in2h,
+		},
+		telemetry.TargetSnapshot{
+			Provider:     "gem",
+			TargetID:     "gem",
+			Status:       "ok",
+			RemainingPct: &rem50,
+			ResetAt:      &in2h,
+		},
+	))
+
+	// Plain route omits fallbacks key.
+	plainReq := httptest.NewRequest(http.MethodGet, "/diagnostics/explain?model=big-chat&ingress=chat", nil)
+	plainReq.Header.Set("Authorization", "Bearer router-secret-key")
+	plainRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(plainRec, plainReq)
+	if plainRec.Code != 200 || strings.Contains(plainRec.Body.String(), `"fallbacks"`) {
+		t.Fatalf("plain route should omit fallbacks: %d %s", plainRec.Code, plainRec.Body.String())
+	}
+
+	// Quota fallback route includes full fallback config, target resolution, and live quota scores.
+	req := httptest.NewRequest(http.MethodGet, "/diagnostics/explain?model=quota-route&ingress=anthropic", nil)
+	req.Header.Set("Authorization", "Bearer router-secret-key")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("explain failed: %d %s", rec.Code, rec.Body.String())
+	}
+	raw := rec.Body.String()
+	for _, secret := range []string{"router-secret-key", "sk-super-secret-provider-key", "sk-another-secret-key", "sk-gem-secret-key"} {
+		if strings.Contains(raw, secret) {
+			t.Fatalf("explain leaked secret %q: %s", secret, raw)
+		}
+	}
+
+	var doc struct {
+		Fallbacks *struct {
+			Strategy                   string  `json:"strategy"`
+			StickySession              bool    `json:"sticky_session"`
+			StickySessionTTL           float64 `json:"sticky_session_ttl"`
+			FallbackOnFirstByteTimeout bool    `json:"fallback_on_first_byte_timeout"`
+			Targets                    []struct {
+				Route           string `json:"route"`
+				Resolved        bool   `json:"resolved"`
+				Provider        string `json:"provider"`
+				UpstreamModel   string `json:"upstream_model"`
+				UpstreamDialect string `json:"upstream_dialect"`
+				Mode            string `json:"mode"`
+				Healthy         bool   `json:"healthy"`
+				QuotaScore      string `json:"quota_score"`
+				QuotaSkipped    string `json:"quota_skipped"`
+			} `json:"targets"`
+			ContextWindowTargets []struct {
+				Route           string `json:"route"`
+				Resolved        bool   `json:"resolved"`
+				Provider        string `json:"provider"`
+				UpstreamModel   string `json:"upstream_model"`
+				UpstreamDialect string `json:"upstream_dialect"`
+				Mode            string `json:"mode"`
+				Healthy         bool   `json:"healthy"`
+				QuotaScore      string `json:"quota_score"`
+				QuotaSkipped    string `json:"quota_skipped"`
+			} `json:"context_window_targets"`
+		} `json:"fallbacks"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Fallbacks == nil {
+		t.Fatalf("expected fallbacks section in %s", raw)
+	}
+	fb := doc.Fallbacks
+	if fb.Strategy != "quota" || !fb.StickySession || fb.StickySessionTTL != config.DefaultStickySessionTTL || !fb.FallbackOnFirstByteTimeout {
+		t.Fatalf("unexpected fallback settings: %+v", fb)
+	}
+	if len(fb.Targets) != 2 {
+		t.Fatalf("expected 2 targets, got %+v", fb.Targets)
+	}
+	if fb.Targets[0].Route != "big-chat" || !fb.Targets[0].Resolved || fb.Targets[0].Mode != "translated" ||
+		fb.Targets[0].Healthy || fb.Targets[0].QuotaSkipped != telemetry.QuotaSkipZeroHeadroom || fb.Targets[0].QuotaScore != "unknown" {
+		t.Fatalf("unexpected exhausted target[0]: %+v", fb.Targets[0])
+	}
+	if fb.Targets[1].Route != "gem-backup" || !fb.Targets[1].Resolved || fb.Targets[1].Mode != "translated" ||
+		!fb.Targets[1].Healthy || fb.Targets[1].QuotaSkipped != "" || fb.Targets[1].QuotaScore == "" || fb.Targets[1].QuotaScore == "unknown" {
+		t.Fatalf("unexpected scored target[1]: %+v", fb.Targets[1])
+	}
+	if len(fb.ContextWindowTargets) != 1 || !fb.ContextWindowTargets[0].Healthy || fb.ContextWindowTargets[0].QuotaScore == "" {
+		t.Fatalf("unexpected context_window_targets: %+v", fb.ContextWindowTargets)
+	}
+
+	// Verify ordered route omits quota scores and leaves sticky_session_ttl omitted when sticky is false.
+	ordReq := httptest.NewRequest(http.MethodGet, "/diagnostics/explain?model=ordered-route&ingress=anthropic", nil)
+	ordReq.Header.Set("Authorization", "Bearer router-secret-key")
+	ordRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(ordRec, ordReq)
+	if ordRec.Code != 200 {
+		t.Fatalf("ordered explain failed: %d %s", ordRec.Code, ordRec.Body.String())
+	}
+	ordRaw := ordRec.Body.String()
+	if strings.Contains(ordRaw, `"quota_score"`) || strings.Contains(ordRaw, `"sticky_session_ttl"`) {
+		t.Fatalf("ordered non-sticky explain should omit quota_score and sticky_session_ttl: %s", ordRaw)
+	}
+	if !strings.Contains(ordRaw, `"strategy":"ordered"`) {
+		t.Fatalf("ordered explain missing strategy: %s", ordRaw)
 	}
 }

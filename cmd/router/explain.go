@@ -176,6 +176,14 @@ func printExplain(raw json.RawMessage) {
 				TargetContextWindow int64  `json:"target_context_window"`
 			} `json:"skipped_rules"`
 		} `json:"routing"`
+		Fallbacks *struct {
+			Strategy                   string                  `json:"strategy"`
+			StickySession              bool                    `json:"sticky_session"`
+			StickySessionTTL           float64                 `json:"sticky_session_ttl"`
+			FallbackOnFirstByteTimeout bool                    `json:"fallback_on_first_byte_timeout"`
+			Targets                    []explainFallbackTarget `json:"targets"`
+			ContextWindowTargets       []explainFallbackTarget `json:"context_window_targets"`
+		} `json:"fallbacks"`
 		Capabilities        map[string]any `json:"capabilities"`
 		CapabilityOverrides []struct {
 			Path   string `json:"path"`
@@ -226,6 +234,26 @@ func printExplain(raw json.RawMessage) {
 	if doc.RouteSource != "" {
 		fmt.Printf("source:     %s\n", doc.RouteSource)
 	}
+	if doc.Fallbacks != nil {
+		flags := []string{"strategy=" + doc.Fallbacks.Strategy}
+		if doc.Fallbacks.StickySession {
+			if doc.Fallbacks.StickySessionTTL > 0 {
+				flags = append(flags, fmt.Sprintf("sticky_session=true (ttl=%gs)", doc.Fallbacks.StickySessionTTL))
+			} else {
+				flags = append(flags, "sticky_session=true")
+			}
+		}
+		if doc.Fallbacks.FallbackOnFirstByteTimeout {
+			flags = append(flags, "fallback_on_first_byte_timeout=true")
+		}
+		fmt.Printf("fallbacks:  %s\n", strings.Join(flags, ", "))
+		for _, t := range doc.Fallbacks.Targets {
+			printExplainFallbackTarget("target", t)
+		}
+		for _, t := range doc.Fallbacks.ContextWindowTargets {
+			printExplainFallbackTarget("context_window", t)
+		}
+	}
 	if len(doc.CapabilityOverrides) > 0 {
 		fmt.Println("overrides:")
 		for _, ov := range doc.CapabilityOverrides {
@@ -241,6 +269,42 @@ func printExplain(raw json.RawMessage) {
 			}
 		}
 	}
+}
+
+type explainFallbackTarget struct {
+	Route           string `json:"route"`
+	Resolved        bool   `json:"resolved"`
+	ErrorCode       string `json:"error_code"`
+	Provider        string `json:"provider"`
+	UpstreamModel   string `json:"upstream_model"`
+	UpstreamDialect string `json:"upstream_dialect"`
+	Mode            string `json:"mode"`
+	Healthy         bool   `json:"healthy"`
+	QuotaScore      string `json:"quota_score"`
+	QuotaSkipped    string `json:"quota_skipped"`
+}
+
+func printExplainFallbackTarget(label string, t explainFallbackTarget) {
+	if !t.Resolved {
+		if t.ErrorCode != "" {
+			fmt.Printf("  %s: %s (unresolved: %s)\n", label, t.Route, t.ErrorCode)
+		} else {
+			fmt.Printf("  %s: %s (unresolved)\n", label, t.Route)
+		}
+		return
+	}
+	health := "healthy"
+	if !t.Healthy {
+		health = "unhealthy"
+	}
+	details := []string{t.UpstreamDialect, t.Mode, health}
+	if t.QuotaScore != "" {
+		details = append(details, "score="+t.QuotaScore)
+	}
+	if t.QuotaSkipped != "" {
+		details = append(details, "skipped="+t.QuotaSkipped)
+	}
+	fmt.Printf("  %s: %s -> %s/%s (%s)\n", label, t.Route, t.Provider, t.UpstreamModel, strings.Join(details, ", "))
 }
 
 func summarizeCapabilities(caps map[string]any) []string {

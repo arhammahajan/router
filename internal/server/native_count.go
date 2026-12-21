@@ -99,7 +99,7 @@ func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return
 	}
-	url, rerr := transport.CountTokensURL(prov.BaseURL)
+	url, rerr := transport.CountTokensEndpoint(prov, dest, model.Upstream)
 	if rerr != nil {
 		status = rerr.Status
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)

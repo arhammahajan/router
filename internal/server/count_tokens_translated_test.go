@@ -215,6 +215,18 @@ model = "resp-via-anth"
 dialect = "openai-responses"
 
 [[models]]
+name = "anth-override-gemini"
+provider = "anth_on"
+model = "gem-via-anth"
+dialect = "gemini"
+
+[[models]]
+name = "anth-override-same"
+provider = "anth_on"
+model = "claude-same"
+dialect = "anthropic"
+
+[[models]]
 name = "resp-override-chat"
 provider = "resp_on"
 model = "chat-via-resp"
@@ -581,60 +593,27 @@ func TestCountTokensTranslatedBadUpstreamPayloadReturns502(t *testing.T) {
 func TestCountTokensRouteDialectOverrides(t *testing.T) {
 	h := newCountTranslatedHarness(t, translatedCountCfgTemplate)
 
-	// 1. Responses provider (count_tokens=true) overriding to Gemini -> translates to Gemini :countTokens.
-	// Single-dialect generic provider auth follows provider default dialect (Bearer).
+	// Explicit override matching the provider's own default dialect stays allowed.
 	h.reset()
 	status, _, data := postNative(t, h.router.URL+"/v1/messages/count_tokens",
-		`{"model":"resp-override-gemini","messages":[{"role":"user","content":"Hi"}]}`, nil)
-	if status != 200 || string(data) != `{"input_tokens":88}` {
-		t.Fatalf("resp->gemini override: status=%d body=%s", status, data)
+		`{"model":"anth-override-same","messages":[{"role":"user","content":"Hi"}]}`, nil)
+	if status != 200 || string(data) != `{"input_tokens":17}` {
+		t.Fatalf("anth->anth explicit override: status=%d body=%s", status, data)
 	}
 	h.mu.Lock()
-	if h.lastPath != "/v1/models/gemini-via-resp:countTokens" {
-		t.Fatalf("resp->gemini path=%q", h.lastPath)
-	}
-	if h.lastHdr.Get("Authorization") != "Bearer resp-secret" {
-		t.Fatalf("resp->gemini auth=%q", h.lastHdr.Get("Authorization"))
+	if h.lastPath != "/v1/messages/count_tokens" {
+		t.Fatalf("anth->anth path=%q", h.lastPath)
 	}
 	h.mu.Unlock()
 
-	// 2. Gemini provider (count_tokens=true) overriding to Responses -> translates to /responses/input_tokens.
-	h.reset()
-	status, _, data = postNative(t, h.router.URL+"/v1/messages/count_tokens",
-		`{"model":"gem-override-responses","messages":[{"role":"user","content":"Hi"}]}`, nil)
-	if status != 200 || string(data) != `{"input_tokens":42}` {
-		t.Fatalf("gem->responses override: status=%d body=%s", status, data)
-	}
-	h.mu.Lock()
-	if h.lastPath != "/responses/input_tokens" {
-		t.Fatalf("gem->responses path=%q", h.lastPath)
-	}
-	if h.lastHdr.Get("X-Goog-Api-Key") != "gem-secret" {
-		t.Fatalf("gem->responses auth=%q", h.lastHdr.Get("X-Goog-Api-Key"))
-	}
-	h.mu.Unlock()
-
-	// 3. Anthropic provider (count_tokens=true) overriding to Responses -> translates to /responses/input_tokens.
-	h.reset()
-	status, _, data = postNative(t, h.router.URL+"/v1/messages/count_tokens",
-		`{"model":"anth-override-responses","messages":[{"role":"user","content":"Hi"}]}`, nil)
-	if status != 200 || string(data) != `{"input_tokens":42}` {
-		t.Fatalf("anth->responses override: status=%d body=%s", status, data)
-	}
-	h.mu.Lock()
-	if h.lastPath != "/responses/input_tokens" {
-		t.Fatalf("anth->responses path=%q", h.lastPath)
-	}
-	if h.lastHdr.Get("X-Api-Key") != "anth-secret" {
-		t.Fatalf("anth->responses auth=%q", h.lastHdr.Get("X-Api-Key"))
-	}
-	h.mu.Unlock()
-
-	// 4. Overrides that must be refused with 0 upstream I/O:
-	//    - count-enabled responses/gemini overriding to openai-chat
-	//    - openai-chat provider overriding to responses/gemini
-	//    - first-party anthropic (count_tokens omitted) overriding to responses
+	// KB-8: single-dialect generic providers overriding away from their default
+	// dialect must be refused with 400 count_tokens_unsupported and 0 upstream I/O
+	// (including anth_on with count_tokens=true overridden to gemini or responses).
 	for _, model := range []string{
+		"resp-override-gemini",
+		"gem-override-responses",
+		"anth-override-responses",
+		"anth-override-gemini",
 		"resp-override-chat",
 		"gem-override-chat",
 		"chat-override-responses",
@@ -647,6 +626,15 @@ func TestCountTokensRouteDialectOverrides(t *testing.T) {
 				`{"model":"`+model+`","messages":[{"role":"user","content":"Hi"}]}`, nil)
 			if status != 400 {
 				t.Fatalf("%s: status=%d body=%s, want 400", model, status, data)
+			}
+			var payload struct {
+				Type  string `json:"type"`
+				Error struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(data, &payload); err != nil || payload.Type != "error" {
+				t.Fatalf("%s: expected anthropic error envelope, got %s", model, data)
 			}
 			h.mu.Lock()
 			calls := h.calls

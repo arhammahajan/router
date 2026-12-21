@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
@@ -32,6 +34,13 @@ const (
 	emptyStreamMessage = "upstream returned an empty stream"
 )
 
+// defaultStreamStartInspectCap bounds how long stream-start inspection waits
+// for the first data: event after at least one byte (e.g. keepalive comments)
+// arrives when neither first_byte_timeout nor stream_idle_timeout is configured.
+// On expiry, held bytes are released uninspected and the stream continues.
+// Tests may override this variable synchronously.
+var defaultStreamStartInspectCap = 10 * time.Second
+
 // embeddedErrorResourceKeys identify JSON objects that represent normal API
 // responses or stream events rather than bare error payloads.
 var embeddedErrorResourceKeys = [...]string{
@@ -50,6 +59,108 @@ func (b *streamPrefixBody) Close() error {
 	return b.closer.Close()
 }
 
+type streamChunk struct {
+	data []byte
+	err  error
+}
+
+// streamPump reads chunks from an upstream body on a single background
+// goroutine so inspectCap can stop inspecting without racing the underlying
+// Reader or losing in-flight bytes.
+type streamPump struct {
+	ch        chan streamChunk
+	done      chan struct{}
+	closer    io.Closer
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func newStreamPump(rc io.ReadCloser) *streamPump {
+	p := &streamPump{
+		ch:     make(chan streamChunk),
+		done:   make(chan struct{}),
+		closer: rc,
+	}
+	go func() {
+		defer close(p.ch)
+		for {
+			buf := make([]byte, streamStartPeekBytes)
+			n, err := rc.Read(buf)
+			if n > 0 {
+				select {
+				case p.ch <- streamChunk{data: buf[:n], err: err}:
+				case <-p.done:
+					return
+				}
+			}
+			if err != nil {
+				if n == 0 {
+					select {
+					case p.ch <- streamChunk{err: err}:
+					case <-p.done:
+					}
+				}
+				return
+			}
+		}
+	}()
+	return p
+}
+
+func (p *streamPump) Close() error {
+	p.closeOnce.Do(func() {
+		close(p.done)
+		p.closeErr = p.closer.Close()
+	})
+	return p.closeErr
+}
+
+type streamPumpReader struct {
+	prefix     []byte
+	pendingErr error
+	pump       *streamPump
+	eof        bool
+}
+
+func (r *streamPumpReader) Read(p []byte) (int, error) {
+	if len(r.prefix) > 0 {
+		n := copy(p, r.prefix)
+		r.prefix = r.prefix[n:]
+		return n, nil
+	}
+	if r.pendingErr != nil {
+		err := r.pendingErr
+		r.pendingErr = nil
+		r.eof = true
+		return 0, err
+	}
+	if r.eof {
+		return 0, io.EOF
+	}
+	c, ok := <-r.pump.ch
+	if !ok {
+		r.eof = true
+		return 0, io.EOF
+	}
+	if len(c.data) > 0 {
+		n := copy(p, c.data)
+		if n < len(c.data) {
+			r.prefix = c.data[n:]
+			r.pendingErr = c.err
+			return n, nil
+		}
+		if c.err != nil {
+			r.eof = true
+		}
+		return n, c.err
+	}
+	if c.err != nil {
+		r.eof = true
+		return 0, c.err
+	}
+	return 0, nil
+}
+
 // inspectStreamStart checks the beginning of an HTTP 200 streaming response
 // before the caller commits downstream response headers:
 //   - For any Content-Type, an empty body fails with pre-commit HTTP 502.
@@ -60,6 +171,10 @@ func (b *streamPrefixBody) Close() error {
 //     data payload is an in-band error, it is mapped to an HTTP status and
 //     returned as a Failed result eligible for the retry policy. If the stream
 //     ends cleanly before any data event, it fails with pre-commit HTTP 502.
+//   - When inspectCap > 0 (neither first_byte_timeout nor stream_idle_timeout
+//     is configured) and the cap elapses while waiting for the first data:
+//     event after at least one byte has arrived, inspection stops and held
+//     bytes are released uninspected so the stream continues normally.
 //   - Any non-EOF read error during inspection surfaces as a pre-commit read
 //     failure (504 on timeout/deadline, 502 truncated otherwise) and is never
 //     retried.
@@ -67,7 +182,7 @@ func (b *streamPrefixBody) Close() error {
 //     the live stream.
 //
 // On error, resp.Body is closed before returning.
-func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *http.Response) (io.ReadCloser, *Result, bool, *attemptError) {
+func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *http.Response, inspectCap time.Duration) (io.ReadCloser, *Result, bool, *attemptError) {
 	reader := bufio.NewReaderSize(resp.Body, streamStartPeekBytes)
 	if _, err := reader.Peek(1); err != nil {
 		resp.Body.Close()
@@ -91,15 +206,88 @@ func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *h
 		return &streamPrefixBody{Reader: reader, closer: resp.Body}, nil, false, nil
 	}
 
-	head, payload, ended, readErr := readFirstSSEData(reader, maxStreamStartBytes)
+	if inspectCap > 0 {
+		n := reader.Buffered()
+		initial := make([]byte, n)
+		_, _ = io.ReadFull(reader, initial)
+		scanner := newSSEStartScanner(maxStreamStartBytes)
+		done, rest, payload, ended := scanner.feed(initial, false)
+		if done {
+			tail := io.Reader(resp.Body)
+			if len(rest) > 0 {
+				tail = io.MultiReader(bytes.NewReader(rest), resp.Body)
+			}
+			return finalizeStreamStart(retry, resp, scanner.head, payload, ended, tail, resp.Body)
+		}
+		return inspectStreamStartWithCap(ctx, reqCtx, retry, resp, scanner, inspectCap)
+	}
+
+	head, rest, payload, ended, readErr := readFirstSSEData(reader, maxStreamStartBytes)
 	if readErr != nil {
 		resp.Body.Close()
 		return nil, nil, false, &attemptError{
 			RouterError: bodyReadRouterError(ctx, reqCtx, readErr),
 		}
 	}
+	tail := io.Reader(reader)
+	if len(rest) > 0 {
+		tail = io.MultiReader(bytes.NewReader(rest), reader)
+	}
+	return finalizeStreamStart(retry, resp, head, payload, ended, tail, resp.Body)
+}
+
+func inspectStreamStartWithCap(ctx, reqCtx context.Context, retry config.Retry, resp *http.Response, scanner *sseStartScanner, inspectCap time.Duration) (io.ReadCloser, *Result, bool, *attemptError) {
+	pump := newStreamPump(resp.Body)
+	timer := time.NewTimer(inspectCap)
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-timer.C:
+			return &streamPrefixBody{
+				Reader: &streamPumpReader{prefix: scanner.head, pump: pump},
+				closer: pump,
+			}, nil, false, nil
+		case c, ok := <-pump.ch:
+			if !ok {
+				_, _, payload, ended := scanner.feed(nil, true)
+				return finalizeStreamStart(retry, resp, scanner.head, payload, ended, &streamPumpReader{pump: pump}, pump)
+			}
+			var feedErr error
+			isEOF := false
+			if c.err != nil {
+				if errors.Is(c.err, io.EOF) {
+					isEOF = true
+				} else {
+					feedErr = c.err
+				}
+			}
+			if len(c.data) > 0 || isEOF {
+				done, rest, payload, ended := scanner.feed(c.data, isEOF)
+				if done {
+					if feedErr != nil && payload == nil && !ended {
+						_ = pump.Close()
+						return nil, nil, false, &attemptError{
+							RouterError: bodyReadRouterError(ctx, reqCtx, feedErr),
+						}
+					}
+					r := &streamPumpReader{prefix: rest, pendingErr: c.err, pump: pump}
+					return finalizeStreamStart(retry, resp, scanner.head, payload, ended, r, pump)
+				}
+			}
+			if feedErr != nil {
+				_ = pump.Close()
+				return nil, nil, false, &attemptError{
+					RouterError: bodyReadRouterError(ctx, reqCtx, feedErr),
+				}
+			}
+		}
+	}
+}
+
+func finalizeStreamStart(retry config.Retry, resp *http.Response, head, payload []byte, ended bool, tail io.Reader, closer io.Closer) (io.ReadCloser, *Result, bool, *attemptError) {
 	if ended {
-		resp.Body.Close()
+		_ = closer.Close()
 		return nil, nil, retryableStatus(retry, http.StatusBadGateway), &attemptError{
 			RouterError: &protocol.RouterError{
 				Status: http.StatusBadGateway,
@@ -112,7 +300,7 @@ func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *h
 	}
 	if payload != nil {
 		if embedded := parseEmbeddedStreamError(payload); embedded != nil {
-			resp.Body.Close()
+			_ = closer.Close()
 			errHeader := resp.Header.Clone()
 			errHeader.Set("Content-Type", "application/json")
 			ra := parseRetryAfter(resp.Header.Get("Retry-After"))
@@ -135,8 +323,8 @@ func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *h
 	}
 
 	return &streamPrefixBody{
-		Reader: io.MultiReader(bytes.NewReader(head), reader),
-		closer: resp.Body,
+		Reader: io.MultiReader(bytes.NewReader(head), tail),
+		closer: closer,
 	}, nil, false, nil
 }
 
@@ -151,121 +339,193 @@ func isSSEContentType(ct string) bool {
 	return strings.EqualFold(ct, "text/event-stream")
 }
 
-// readFirstSSEData reads whole lines from r until the first complete SSE event
-// carrying a data: field, returning the exact held bytes and joined data
-// payload. ended is true when r reaches io.EOF before any data: field.
+// sseStartScanner incrementally parses SSE bytes up to the first complete
+// event carrying a data: field, while bounding buffered memory to limit.
 //
-// While waiting for the first data event, comment lines (starting with ':')
-// and blank lines are held and replayed when total buffered bytes stay within
-// limit; if pure keepalive comments/blank lines push past limit, the leading
-// keepalive prefix is dropped so inspection continues in bounded memory. If a
-// single line or non-comment event preamble exceeds limit, inspection stops
-// and all held bytes are returned for unchanged passthrough.
-func readFirstSSEData(r *bufio.Reader, limit int) (head, payload []byte, ended bool, err error) {
-	var data [][]byte
-	fields := false   // pending event has at least one non-comment field
-	eventStart := 0   // byte offset in head where the pending event starts
-	firstLine := true // strip optional UTF-8 BOM when parsing line 1 only
+// Comment lines (starting with ':') and blank lines are held and replayed when
+// total buffered bytes stay within limit; if pure keepalive comments/blank
+// lines push past limit, the leading keepalive prefix is dropped so inspection
+// continues in bounded memory. If a single line or non-comment event preamble
+// exceeds limit, inspection stops and held bytes are returned for unchanged
+// passthrough.
+type sseStartScanner struct {
+	limit      int
+	head       []byte
+	data       [][]byte
+	fields     bool // pending event has at least one non-comment field
+	eventStart int  // byte offset in head where the pending event starts
+	lineStart  int  // byte offset in head where the current line starts
+	firstLine  bool // strip optional UTF-8 BOM when parsing line 1 only
+}
 
-	for {
-		lineStart := len(head)
-		line, readErr := r.ReadSlice('\n')
-		for errors.Is(readErr, bufio.ErrBufferFull) {
-			if len(head)+len(line) >= limit {
-				if len(data) == 0 {
-					dropBefore := eventStart
-					if !fields {
-						dropBefore = lineStart
+func newSSEStartScanner(limit int) *sseStartScanner {
+	return &sseStartScanner{
+		limit:     limit,
+		firstLine: true,
+	}
+}
+
+func (s *sseStartScanner) dropPrefix(n int) {
+	s.head = append(s.head[:0], s.head[n:]...)
+	s.lineStart -= n
+	s.eventStart -= n
+	if s.eventStart < 0 {
+		s.eventStart = 0
+	}
+}
+
+func (s *sseStartScanner) feed(chunk []byte, eof bool) (done bool, rest, payload []byte, ended bool) {
+	pos := 0
+	for pos < len(chunk) {
+		nl := bytes.IndexByte(chunk[pos:], '\n')
+		if nl < 0 {
+			rem := chunk[pos:]
+			if len(s.head)+len(rem) >= s.limit {
+				if len(s.data) == 0 {
+					dropBefore := s.eventStart
+					if !s.fields {
+						dropBefore = s.lineStart
 					}
 					if dropBefore > 0 {
-						head = append(head[:0], head[dropBefore:]...)
-						lineStart -= dropBefore
-						eventStart = 0
+						s.dropPrefix(dropBefore)
 					}
 				}
-				if len(head)+len(line) >= limit {
-					break
+				if len(s.head)+len(rem) >= s.limit {
+					space := s.limit - len(s.head)
+					if space > 0 {
+						s.head = append(s.head, rem[:space]...)
+						pos += space
+					}
+					return true, chunk[pos:], nil, false
 				}
 			}
-			head = append(head, line...)
-			line, readErr = r.ReadSlice('\n')
+			s.head = append(s.head, rem...)
+			pos = len(chunk)
+			break
 		}
-		head = append(head, line...)
-		if errors.Is(readErr, bufio.ErrBufferFull) {
-			return head, nil, false, nil
+		lineEnd := pos + nl + 1
+		part := chunk[pos:lineEnd]
+		pos = lineEnd
+		if len(s.head)+len(part) >= s.limit && len(s.data) == 0 {
+			dropBefore := s.eventStart
+			if !s.fields {
+				dropBefore = s.lineStart
+			}
+			if dropBefore > 0 {
+				s.dropPrefix(dropBefore)
+			}
 		}
+		s.head = append(s.head, part...)
+		if done, payload = s.finishLine(false); done {
+			return true, chunk[pos:], payload, false
+		}
+	}
+	if eof {
+		if len(s.head) > s.lineStart {
+			if done, payload = s.finishLine(true); done {
+				return true, nil, payload, false
+			}
+		}
+		if len(s.data) > 0 {
+			return true, nil, bytes.Join(s.data, []byte("\n")), false
+		}
+		return true, nil, nil, true
+	}
+	return false, nil, nil, false
+}
 
-		// If a keepalive prefix sits ahead of a pending event and this line
-		// pushed total held bytes past limit, drop only the leading keepalive
-		// comments/blank lines before extracting data slices.
-		if len(head) > limit && len(data) == 0 && eventStart > 0 {
-			head = append(head[:0], head[eventStart:]...)
-			lineStart -= eventStart
-			eventStart = 0
-		}
+func (s *sseStartScanner) finishLine(atEOF bool) (done bool, payload []byte) {
+	if len(s.head) > s.limit && len(s.data) == 0 && s.eventStart > 0 {
+		s.dropPrefix(s.eventStart)
+	}
+	rawLine := s.head[s.lineStart:]
+	if s.firstLine {
+		s.firstLine = false
+		rawLine = bytes.TrimPrefix(rawLine, []byte{0xEF, 0xBB, 0xBF})
+	}
+	trimmed := bytes.TrimRight(rawLine, "\r\n")
+	curLineStart := s.lineStart
+	s.lineStart = len(s.head)
 
-		rawLine := head[lineStart:]
-		if firstLine {
-			firstLine = false
-			rawLine = bytes.TrimPrefix(rawLine, []byte{0xEF, 0xBB, 0xBF})
+	if value, ok := bytes.CutPrefix(trimmed, []byte("data:")); ok {
+		if !s.fields {
+			s.fields = true
+			s.eventStart = curLineStart
 		}
-		trimmed := bytes.TrimRight(rawLine, "\r\n")
+		s.data = append(s.data, bytes.Clone(bytes.TrimPrefix(value, []byte(" "))))
+	}
 
-		if value, ok := bytes.CutPrefix(trimmed, []byte("data:")); ok {
-			if !fields {
-				fields = true
-				eventStart = lineStart
-			}
-			data = append(data, bytes.Clone(bytes.TrimPrefix(value, []byte(" "))))
+	if atEOF {
+		if len(s.data) > 0 {
+			return true, bytes.Join(s.data, []byte("\n"))
 		}
+		return false, nil
+	}
 
-		if readErr != nil {
-			if !errors.Is(readErr, io.EOF) {
-				return head, nil, false, readErr
-			}
-			// A final SSE event may end at EOF without a trailing blank line.
-			if len(data) > 0 {
-				return head, bytes.Join(data, []byte("\n")), false, nil
-			}
-			return head, nil, true, nil
+	if len(s.data) > 0 {
+		if len(trimmed) == 0 {
+			return true, bytes.Join(s.data, []byte("\n"))
 		}
-
-		if len(data) > 0 {
-			if len(trimmed) == 0 {
-				return head, bytes.Join(data, []byte("\n")), false, nil
-			}
-			if len(head) > limit {
-				return head, nil, false, nil
-			}
-			continue
+		if len(s.head) > s.limit {
+			return true, nil
 		}
+		return false, nil
+	}
 
-		switch {
-		case len(trimmed) == 0:
-			// A blank line ends a data-less event; nothing pending belongs to
-			// the event that will carry the first data field.
-			fields = false
-			eventStart = len(head)
-		case trimmed[0] != ':':
-			if !fields {
-				fields = true
-				eventStart = lineStart
+	switch {
+	case len(trimmed) == 0:
+		// A blank line ends a data-less event; nothing pending belongs to
+		// the event that will carry the first data field.
+		s.fields = false
+		s.eventStart = len(s.head)
+	case trimmed[0] != ':':
+		if !s.fields {
+			s.fields = true
+			s.eventStart = curLineStart
+		}
+	}
+
+	if len(s.head) > s.limit {
+		if !s.fields {
+			if curLineStart == 0 {
+				return true, nil
+			}
+			s.head = s.head[:0]
+			s.lineStart = 0
+			s.eventStart = 0
+			return false, nil
+		}
+		if s.eventStart > 0 {
+			s.dropPrefix(s.eventStart)
+		}
+		if len(s.head) > s.limit {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// readFirstSSEData reads from r until the first complete SSE event carrying a
+// data: field, returning the exact held bytes, any unconsumed bytes from the
+// final read, and the joined data payload. ended is true when r reaches io.EOF
+// before any data: field.
+func readFirstSSEData(r *bufio.Reader, limit int) (head, rest, payload []byte, ended bool, err error) {
+	scanner := newSSEStartScanner(limit)
+	buf := make([]byte, streamStartPeekBytes)
+	for {
+		n, readErr := r.Read(buf)
+		isEOF := errors.Is(readErr, io.EOF)
+		if n > 0 || isEOF {
+			done, rem, pay, end := scanner.feed(buf[:n], isEOF)
+			if done {
+				if readErr != nil && !isEOF && pay == nil && !end {
+					return scanner.head, nil, nil, false, readErr
+				}
+				return scanner.head, rem, pay, end, nil
 			}
 		}
-
-		if len(head) > limit {
-			if !fields {
-				head = head[:0]
-				eventStart = 0
-				continue
-			}
-			if eventStart > 0 {
-				head = append(head[:0], head[eventStart:]...)
-				eventStart = 0
-			}
-			if len(head) > limit {
-				return head, nil, false, nil
-			}
+		if readErr != nil && !isEOF {
+			return scanner.head, nil, nil, false, readErr
 		}
 	}
 }
