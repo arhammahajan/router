@@ -143,7 +143,7 @@ func (*GenericPlugin) EffortScope(destDialect string) protocol.RouteScope {
 	case DialectGemini:
 		return protocol.OrdinaryGeminiRoute()
 	case DialectAnthropic:
-		return protocol.CompatAnthropicRoute()
+		return protocol.OrdinaryAnthropicRoute(nil, false)
 	default:
 		return protocol.OrdinaryRoute()
 	}

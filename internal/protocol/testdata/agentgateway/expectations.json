@@ -266,11 +266,8 @@
       "ag_compare": "router_refused"
     },
     "requests/completions/reasoning-\u003eanthropic": {
-      "strict": "refused:400:translation_loss",
+      "strict": "ok",
       "lossy": "ok",
-      "losses": [
-        "reasoning_effort:dropped"
-      ],
       "ag_compare": "match"
     },
     "requests/completions/reasoning-\u003egemini": {
@@ -293,11 +290,8 @@
       ]
     },
     "requests/completions/reasoning-adaptive-\u003eanthropic": {
-      "strict": "refused:400:translation_loss",
+      "strict": "ok",
       "lossy": "ok",
-      "losses": [
-        "reasoning_effort:dropped"
-      ],
       "ag_compare": "known_difference",
       "ag_diffs": [
         "max_tokens(r=8192,ag=4096)",
@@ -321,11 +315,8 @@
       "ag_compare": "match"
     },
     "requests/completions/reasoning_max-\u003eanthropic": {
-      "strict": "refused:400:translation_loss",
+      "strict": "ok",
       "lossy": "ok",
-      "losses": [
-        "reasoning_effort:dropped"
-      ],
       "ag_compare": "known_difference",
       "ag_diffs": [
         "max_tokens(r=12288,ag=4096)",

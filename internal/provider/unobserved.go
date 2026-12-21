@@ -35,7 +35,7 @@ func (*UnobservedPlugin) EffortScope(destDialect string) protocol.RouteScope {
 	case DialectOpenAIResponses:
 		return protocol.LocalResponsesRoute(capability.RuntimeUnobserved)
 	case DialectAnthropic:
-		return protocol.CompatAnthropicRoute()
+		return protocol.OrdinaryAnthropicRoute(nil, false)
 	case DialectGemini:
 		return protocol.OrdinaryGeminiRoute()
 	default:

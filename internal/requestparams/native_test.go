@@ -104,11 +104,11 @@ func TestApplyNativeAnthropicEffortCapabilityAndLossPolicy(t *testing.T) {
 
 	// 1. Unknown capability contract: named effort is unmappable -> strict 400, lossy drops with loss record.
 	cfg := Config{Defaults: Params{ReasoningEffort: strPtr("low")}}
-	_, _, _, rerr := ApplyNative(DialectAnthropic, raw, cfg, capability.Empty(DialectAnthropic), protocol.CompatAnthropicRoute(), false)
+	_, _, _, rerr := ApplyNative(DialectAnthropic, raw, cfg, capability.Empty(DialectAnthropic), protocol.OrdinaryAnthropicRoute(nil, false), false)
 	if rerr == nil || rerr.Status != 400 || rerr.Code != protocol.CodeTranslationLoss {
 		t.Fatalf("strict unmappable Anthropic effort = %+v, want 400 translation_loss", rerr)
 	}
-	out, losses, rep, rerr := ApplyNative(DialectAnthropic, raw, cfg, capability.Empty(DialectAnthropic), protocol.CompatAnthropicRoute(), true)
+	out, losses, rep, rerr := ApplyNative(DialectAnthropic, raw, cfg, capability.Empty(DialectAnthropic), protocol.OrdinaryAnthropicRoute(nil, false), true)
 	if rerr != nil || len(losses) != 1 || losses[0].Field != "reasoning_effort" {
 		t.Fatalf("lossy unmappable Anthropic effort: losses=%+v err=%v", losses, rerr)
 	}
@@ -125,7 +125,7 @@ func TestApplyNativeAnthropicEffortCapabilityAndLossPolicy(t *testing.T) {
 		"reasoning.effort.values":           effortList,
 		"reasoning.effort.native_parameter": capability.NativeValue(np),
 	})
-	out, losses, rep, rerr = ApplyNative(DialectAnthropic, raw, cfg, capsAdaptive, protocol.CompatAnthropicRoute(), false)
+	out, losses, rep, rerr = ApplyNative(DialectAnthropic, raw, cfg, capsAdaptive, protocol.OrdinaryAnthropicRoute(nil, false), false)
 	if rerr != nil || len(losses) != 0 {
 		t.Fatalf("adaptive Anthropic effort failed: losses=%v err=%v", losses, rerr)
 	}
@@ -151,7 +151,7 @@ func TestApplyNativeAnthropicEffortCapabilityAndLossPolicy(t *testing.T) {
 		"reasoning.effort.values":           effortList,
 		"reasoning.effort.native_parameter": capability.NativeValue(budgetNP),
 	})
-	out, losses, _, rerr = ApplyNative(DialectAnthropic, raw, Config{Force: Params{ReasoningEffort: strPtr("high")}}, capsBudget, protocol.CompatAnthropicRoute(), false)
+	out, losses, _, rerr = ApplyNative(DialectAnthropic, raw, Config{Force: Params{ReasoningEffort: strPtr("high")}}, capsBudget, protocol.OrdinaryAnthropicRoute(nil, false), false)
 	if rerr != nil || len(losses) != 0 {
 		t.Fatalf("budget Anthropic effort failed: losses=%v err=%v", losses, rerr)
 	}
@@ -164,7 +164,7 @@ func TestApplyNativeAnthropicEffortCapabilityAndLossPolicy(t *testing.T) {
 
 	// 4. Disable thinking ("none") -> thinking = {"type":"disabled"} and strips output_config.effort on force.
 	rawWithEffort := []byte(`{"model":"claude","max_tokens":1024,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"adaptive"},"output_config":{"effort":"high"}}`)
-	out, losses, _, rerr = ApplyNative(DialectAnthropic, rawWithEffort, Config{Force: Params{ReasoningEffort: strPtr("none")}}, capsAdaptive, protocol.CompatAnthropicRoute(), false)
+	out, losses, _, rerr = ApplyNative(DialectAnthropic, rawWithEffort, Config{Force: Params{ReasoningEffort: strPtr("none")}}, capsAdaptive, protocol.OrdinaryAnthropicRoute(nil, false), false)
 	if rerr != nil || len(losses) != 0 {
 		t.Fatalf("disable Anthropic thinking failed: losses=%v err=%v", losses, rerr)
 	}
@@ -240,7 +240,7 @@ func TestApplyNativeGeminiSnakeCaseAndThinkingConfig(t *testing.T) {
 func TestApplyNativeAnthropicUnknownCapabilityUsesSharedBudgetTable(t *testing.T) {
 	raw := []byte(`{"model":"claude","max_tokens":8000,"messages":[{"role":"user","content":"hi"}],"output_config":{"format":{"type":"json_schema","schema":{}}}}`)
 	cfg := Config{Defaults: Params{ReasoningEffort: strPtr("medium")}}
-	out, losses, rep, rerr := ApplyNative(DialectAnthropic, raw, cfg, capability.Empty(DialectAnthropic), protocol.CompatAnthropicRoute(), false)
+	out, losses, rep, rerr := ApplyNative(DialectAnthropic, raw, cfg, capability.Empty(DialectAnthropic), protocol.OrdinaryAnthropicRoute(nil, false), false)
 	if rerr != nil || len(losses) != 0 || rep.EffectiveEffort != "medium" {
 		t.Fatalf("unknown-capability native effort: losses=%+v rep=%+v err=%v", losses, rep, rerr)
 	}
@@ -258,7 +258,7 @@ func TestApplyNativeAnthropicUnknownCapabilityUsesSharedBudgetTable(t *testing.T
 
 	// max_tokens at or below the 1024 floor cannot host a thinking budget: dropped with a loss, body unchanged.
 	small := []byte(`{"model":"claude","max_tokens":512,"messages":[{"role":"user","content":"hi"}]}`)
-	out, losses, rep, rerr = ApplyNative(DialectAnthropic, small, cfg, capability.Empty(DialectAnthropic), protocol.CompatAnthropicRoute(), true)
+	out, losses, rep, rerr = ApplyNative(DialectAnthropic, small, cfg, capability.Empty(DialectAnthropic), protocol.OrdinaryAnthropicRoute(nil, false), true)
 	if rerr != nil || len(losses) != 1 || rep.AnyApplied() || !bytes.Equal(out, small) {
 		t.Fatalf("small max_tokens: losses=%+v rep=%+v err=%v out=%s", losses, rep, rerr, out)
 	}

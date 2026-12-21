@@ -86,7 +86,7 @@ func (*LlamaCppPlugin) EffortScope(destDialect string) protocol.RouteScope {
 	case DialectOpenAIResponses:
 		return protocol.LocalResponsesRoute(capability.RuntimeLlamaCpp)
 	case DialectAnthropic:
-		return protocol.CompatAnthropicRoute()
+		return protocol.OrdinaryAnthropicRoute(nil, false)
 	case DialectGemini:
 		return protocol.OrdinaryGeminiRoute()
 	default:

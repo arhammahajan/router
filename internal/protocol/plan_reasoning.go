@@ -75,9 +75,7 @@ func (p PlannedEffort) Budget() (int64, bool) {
 // EffortTarget is the closed planning destination. Chat covers ordinary
 // and local Chat routes; Responses covers ordinary and local Responses
 // routes; Gemini covers the Gemini generateContent route; Anthropic covers
-// translated Anthropic Messages routes; CompatAnthropic is the explicit
-// bearer-compat unsupported-loss policy (validated carrier diagnosed
-// dropped, never an adapter approximation).
+// translated Anthropic Messages routes.
 type EffortTarget int
 
 const (
@@ -89,8 +87,6 @@ const (
 	TargetGemini
 	// TargetAnthropic plans for a translated Anthropic Messages destination.
 	TargetAnthropic
-	// TargetCompatAnthropic is the bearer-compat terminal dropped-loss policy.
-	TargetCompatAnthropic
 )
 
 // AnthropicMinThinkingBudget is Anthropic's minimum valid thinking.budget_tokens
@@ -110,10 +106,10 @@ const AnthropicMinThinkingBudget int64 = 1024
 // Messages policy (disable toggle, adaptive output_config.effort on
 // capability-declared routes, or enabled budget_tokens with max_tokens
 // bounds); MaxTokens carries an explicit client token cap (> 0) when
-// supplied (0 means absent, so the bridge default applies). CompatAnthropic
-// selects the terminal compat policy: every present intent drops as a
-// diagnosed loss with the static compat header origin, strict refuses
-// pre-I/O, lossy continues without a control.
+// supplied (0 means absent, so the bridge default applies). Lossy is retained
+// for caller compatibility; translated Anthropic handlers treat returned
+// private thinking/redacted_thinking blocks as a declared, non-lossy omission
+// so strict routes can enable thinking without pre-I/O refusal.
 type RouteScope struct {
 	Local     bool
 	Runtime   capability.LocalRuntime
@@ -148,11 +144,12 @@ func LocalResponsesRoute(rt capability.LocalRuntime) RouteScope {
 
 // OrdinaryAnthropicRoute plans a translated request targeting an Anthropic
 // Messages upstream. maxTokens is the client's explicit output cap when
-// supplied (nil means absent, so the bridge default applies). lossy reflects
-// the provider's compatibility setting: strict routes (lossy == false)
-// refuse requests that would enable Anthropic thinking before upstream I/O
-// because returned thinking blocks cannot be represented strictly (avoiding
-// a billed 502), while disable intents still succeed strictly.
+// supplied (nil means absent, so the bridge default applies). lossy is
+// retained for compatibility; private thinking/redacted_thinking blocks
+// returned by Anthropic have no wire representation on translated Chat,
+// Responses, or Gemini destinations and are treated as a declared, non-lossy
+// omission, so strict routes can enable thinking when the request itself
+// maps without loss.
 func OrdinaryAnthropicRoute(maxTokens *int, lossy bool) RouteScope {
 	sc := RouteScope{Target: TargetAnthropic, Lossy: lossy}
 	if maxTokens != nil && *maxTokens > 0 {
@@ -160,11 +157,6 @@ func OrdinaryAnthropicRoute(maxTokens *int, lossy bool) RouteScope {
 	}
 	return sc
 }
-
-// CompatAnthropicRoute plans a bearer-compat carrier for the Anthropic
-// destination: the terminal diagnosed dropped-loss policy. No local runtime
-// mapping applies and no adapter budget is invented.
-func CompatAnthropicRoute() RouteScope { return RouteScope{Target: TargetCompatAnthropic} }
 
 func droppedEffortLoss(field, reason string) Loss {
 	return Loss{Field: field, Reason: reason, Action: "dropped"}
@@ -174,9 +166,9 @@ func approximatedEffortLoss(field, reason string) Loss {
 	return Loss{Field: field, Reason: reason, Action: "approximated"}
 }
 
-// PlanEffort plans one validated intent for the OpenAI destinations, the
-// Gemini generateContent destination and the bearer-compat Anthropic
-// terminal policy from the canonical trusted capability facts. It is the
+// PlanEffort plans one validated intent for the OpenAI, Gemini
+// generateContent, and translated Anthropic Messages destinations from the
+// canonical trusted capability facts. It is the
 // single generalized planner for ordinary named effort, Off, explicit
 // budgets and local native controls; there are no pair-owned gates. Branch
 // ordering mirrors Python reasoning.plan_reasoning: reasoning.supported=false first (Off
@@ -203,13 +195,6 @@ func PlanEffort(intent ReasoningIntent, caps capability.ReasoningCapabilities, s
 	}
 	origin := intent.Origin()
 
-	// Bearer-compat Anthropic terminal policy: the validated carrier is
-	// diagnosed dropped with the static compat header origin. No adapter
-	// approximation and no model-name heuristic is inferred.
-	if scope.Target == TargetCompatAnthropic {
-		return AbsentEffort(), []Loss{droppedEffortLoss(origin, "no reviewed Anthropic wire mapping; adapter approximation not ported")}
-	}
-
 	if caps.Supported != nil && !*caps.Supported {
 		if intent.IsNone() {
 			return AbsentEffort(), nil
@@ -218,7 +203,7 @@ func PlanEffort(intent ReasoningIntent, caps capability.ReasoningCapabilities, s
 	}
 
 	if scope.Target == TargetAnthropic {
-		return planAnthropicEffort(intent, caps, scope.MaxTokens, scope.Lossy)
+		return planAnthropicEffort(intent, caps, scope.MaxTokens)
 	}
 
 	// Unknown cached local runtime with a present intent: the Gemini
@@ -452,7 +437,7 @@ func nearestListedEffort(level string, listed []string) (string, bool) {
 	return best, true
 }
 
-func planAnthropicEffort(intent ReasoningIntent, caps capability.ReasoningCapabilities, maxTokens int, lossy bool) (PlannedEffort, []Loss) {
+func planAnthropicEffort(intent ReasoningIntent, caps capability.ReasoningCapabilities, maxTokens int) (PlannedEffort, []Loss) {
 	origin := intent.Origin()
 
 	// Disable intent (Chat/Responses "none", Gemini thinkingBudget: 0).
@@ -528,17 +513,6 @@ func planAnthropicEffort(intent ReasoningIntent, caps capability.ReasoningCapabi
 		}
 	}
 
-	// Strict pre-I/O refusal: enabling Anthropic thinking (adaptive or
-	// enabled budget) causes the upstream to return private thinking /
-	// redacted_thinking blocks that strict translated decoders fail closed
-	// on (HTTP 502 after billing). Refuse before I/O on strict routes so
-	// clients switch to compatibility = "lossy" or a same-protocol route.
-	if !lossy && (planned.Kind() == EffortNamed || planned.Kind() == EffortBudget) {
-		if len(losses) == 0 {
-			return AbsentEffort(), []Loss{droppedEffortLoss(origin, "Anthropic thinking blocks returned by upstream have no strict translated representation")}
-		}
-		return AbsentEffort(), losses
-	}
 	return planned, losses
 }
 

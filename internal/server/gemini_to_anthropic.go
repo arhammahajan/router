@@ -30,7 +30,6 @@ package server
 import (
 	"io"
 	"net/http"
-	"slices"
 
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
@@ -64,16 +63,9 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 	contract := snap.RequestCapability(model, p)
 	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
 	if gen.Reasoning.IsPresent() {
+		caps := capability.ReasoningFor(contract)
 		var planLosses []protocol.Loss
-		if compatEffort.IsPresent() && !slices.Contains(report.ForcesApplied, "reasoning_effort") {
-			// Deliberate terminal policy: the validated compat carrier is
-			// diagnosed dropped through the single shared planner with the
-			// explicit closed compat Anthropic destination.
-			planned, planLosses = protocol.PlanEffort(gen.Reasoning, capability.ReasoningCapabilities{}, protocol.CompatAnthropicRoute())
-		} else {
-			caps := capability.ReasoningFor(contract)
-			planned, planLosses = protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens, p.IsLossy()))
-		}
+		planned, planLosses = protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens, p.IsLossy()))
 		losses = append(losses, planLosses...)
 		requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	}
@@ -116,8 +108,11 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 		}
 	}()
 	anthPolicy := protocol.AnthropicResponsePolicy{
-		AllowGatewayBillingDrop:   p.IsLossy(),
-		AllowPrivateReasoningDrop: p.IsLossy(),
+		AllowGatewayBillingDrop: p.IsLossy(),
+		// Private thinking/redacted_thinking blocks have no Gemini wire
+		// representation; treat them as a declared, non-lossy omission on
+		// translated Anthropic responses so strict routes can enable thinking.
+		AllowPrivateReasoningDrop: true,
 	}
 	lossHeader := protocol.EncodeLosses(kept)
 	if !gen.Stream {

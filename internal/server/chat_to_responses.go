@@ -48,7 +48,7 @@ func (s *Server) serveChatToResponses(w http.ResponseWriter, r *http.Request, p 
 	// serveNative. An explicit route cannot name a generated provider
 	// (config rejects unknown providers), so the forward scope is always
 	// ordinary here; the reverse bridge owns local native controls.
-	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryRoute())
+	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryResponsesRoute())
 	losses = append(losses, planLosses...)
 	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())

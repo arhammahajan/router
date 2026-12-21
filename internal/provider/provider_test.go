@@ -426,7 +426,7 @@ func TestBifrostPluginParseAndHooks(t *testing.T) {
 	if sc := plug.EffortScope(provider.DialectOpenAIResponses); sc != protocol.OrdinaryResponsesRoute() {
 		t.Fatalf("EffortScope(openai-responses) = %+v", sc)
 	}
-	if sc := plug.EffortScope(provider.DialectAnthropic); sc != protocol.CompatAnthropicRoute() {
+	if sc := plug.EffortScope(provider.DialectAnthropic); sc != protocol.OrdinaryAnthropicRoute(nil, false) {
 		t.Fatalf("EffortScope(anthropic) = %+v", sc)
 	}
 	if sc := plug.EffortScope(provider.DialectGemini); sc != protocol.OrdinaryGeminiRoute() {
