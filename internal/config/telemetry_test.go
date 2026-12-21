@@ -80,6 +80,9 @@ db_path = "`+db+`"
 	if cfg.Telemetry.PricingSyncIntervalHours != DefaultTelemetryPricingSyncIntervalHours {
 		t.Fatalf("pricing_sync_interval_hours = %d, want %d", cfg.Telemetry.PricingSyncIntervalHours, DefaultTelemetryPricingSyncIntervalHours)
 	}
+	if !cfg.Telemetry.ShouldRecordSessions() {
+		t.Fatal("record_sessions should default to true")
+	}
 }
 
 func TestTelemetryFullConfigAndSecretsRedaction(t *testing.T) {
@@ -183,6 +186,8 @@ func TestTelemetryValidationErrors(t *testing.T) {
 		{"bad-pricing-sync-no-host", "[telemetry]\ndb_path = \"/tmp/t.db\"\npricing_sync_url = \"https://\"\n", "pricing_sync_url"},
 		{"bad-pricing-sync-not-url", "[telemetry]\ndb_path = \"/tmp/t.db\"\npricing_sync_url = \"not-a-url\"\n", "pricing_sync_url"},
 		{"bad-pricing-sync-type", "[telemetry]\ndb_path = \"/tmp/t.db\"\npricing_sync_url = 42\n", "pricing_sync_url"},
+		{"bad-record-sessions-type", "[telemetry]\ndb_path = \"/tmp/t.db\"\nrecord_sessions = \"false\"\n", "record_sessions"},
+		{"bad-record-sessions-int", "[telemetry]\ndb_path = \"/tmp/t.db\"\nrecord_sessions = 0\n", "record_sessions"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -260,4 +265,34 @@ pricing_sync_interval_hours = 0
 			}
 		}
 	})
+}
+
+func TestTelemetryRecordSessionsConfig(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "telemetry.db")
+	for _, tc := range []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"default-omitted", "", true},
+		{"explicit-true", "record_sessions = true\n", true},
+		{"explicit-false", "record_sessions = false\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load(writeTOML(t, telemetryBase+`
+[[models]]
+name = "a"
+provider = "up"
+
+[telemetry]
+db_path = "`+db+`"
+`+tc.line))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := cfg.Telemetry.ShouldRecordSessions(); got != tc.want {
+				t.Fatalf("ShouldRecordSessions() = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

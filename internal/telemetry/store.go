@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS requests (
 	params_applied     TEXT NOT NULL DEFAULT '',
 	matched_rule       TEXT NOT NULL DEFAULT '',
 	prompt_cache_hint  TEXT NOT NULL DEFAULT '',
+	session_key        TEXT NOT NULL DEFAULT '',
+	session_source     TEXT NOT NULL DEFAULT '',
 	routing_ms         INTEGER NOT NULL DEFAULT 0,
 	connect_ms         INTEGER NOT NULL DEFAULT 0,
 	ttft_ms            INTEGER NOT NULL DEFAULT 0,
@@ -178,6 +180,18 @@ func OpenStore(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("telemetry store migrate requests: %w", err)
 	}
+	if err := ensureColumn(db, "requests", "session_key", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetry store migrate requests session_key: %w", err)
+	}
+	if err := ensureColumn(db, "requests", "session_source", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetry store migrate requests session_source: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_requests_session_ts ON requests(session_key, ts DESC);`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetry store index session_key: %w", err)
+	}
 	if err := ensureColumn(db, "pricing_overrides", "cache_write_1h_per_m", "REAL NOT NULL DEFAULT 0"); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("telemetry store migrate pricing_overrides: %w", err)
@@ -270,6 +284,7 @@ func (s *Store) InsertBatch(ctx context.Context, recs []RequestRecord) error {
 			ingress, upstream, endpoint, transport, stream, status,
 			error_class, error_detail, retries, retried_on, attempt_count, fallback_from, fallback_chain,
 			api_key_id, api_key_label, client_name, effort, service_tier, params_applied, matched_rule, prompt_cache_hint,
+			session_key, session_source,
 			routing_ms, connect_ms, ttft_ms, duration_ms,
 			input_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, cost_usd
 		) VALUES (
@@ -277,6 +292,7 @@ func (s *Store) InsertBatch(ctx context.Context, recs []RequestRecord) error {
 			?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?, ?, ?, ?, ?,
+			?, ?,
 			?, ?, ?, ?,
 			?, ?, ?, ?, ?, ?, ?
 		)`)
@@ -312,6 +328,7 @@ func (s *Store) InsertBatch(ctx context.Context, recs []RequestRecord) error {
 			r.Ingress, r.Upstream, r.Endpoint, transport, streamInt, r.Status,
 			r.ErrorClass, r.ErrorDetail, r.Retries, r.RetriedOn, attemptCount, r.FallbackFrom, r.FallbackChain,
 			r.APIKeyID, r.APIKeyLabel, r.ClientName, r.Effort, r.ServiceTier, r.ParamsApplied, r.MatchedRule, r.PromptCacheHint,
+			r.SessionKey, NormalizeSessionSource(r.SessionSource),
 			r.RoutingMS, r.ConnectMS, r.TTFTMS, r.DurationMS,
 			r.InputTokens, r.CacheReadTokens, r.CacheWriteTokens, r.CacheWrite1hTokens, r.OutputTokens, r.ReasoningTokens, r.CostUSD,
 		); err != nil {

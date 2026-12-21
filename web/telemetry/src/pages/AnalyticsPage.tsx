@@ -1,11 +1,12 @@
 import React from 'react'
-import type { AnalyticsResponse } from '../lib/api'
+import type { AnalyticsResponse, CacheMetricsResponse } from '../lib/api'
 import {
   Palette,
   SERIES_KEYS,
   fmtCompact,
   fmtDuration,
   fmtInt,
+  fmtLocalDateTime,
   fmtMoney,
   fmtShortDate,
 } from '../lib/dotmatrix'
@@ -14,6 +15,7 @@ import { DotBar, DotGridSVG, DotScatterPlot, TrafficHeatmap } from '../component
 interface AnalyticsPageProps {
   P: Palette
   data: AnalyticsResponse
+  cache?: CacheMetricsResponse | null
   groupBy: string
   onGroupByChange: (g: string) => void
   providerFilter: string
@@ -30,6 +32,7 @@ interface AnalyticsPageProps {
 export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   P,
   data,
+  cache,
   groupBy,
   onGroupByChange,
   providerFilter,
@@ -383,6 +386,242 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* {04} Prompt cache by route and session */}
+      {cache && (
+        <>
+          <div className="sec-head">
+            <h2 className="sec-title">
+              <span className="num">{'{04}'}</span>
+              Prompt cache <span className="muted">by route &amp; session</span>
+            </h2>
+            <span className="mono" style={{ fontSize: 11, color: P.sub }}>
+              {cache.summary.cache_hit_pct.toFixed(1)}% OVERALL · {fmtInt(cache.summary.usage_requests)} WITH USAGE
+              {cache.summary.no_usage_requests > 0
+                ? ` · ${fmtInt(cache.summary.no_usage_requests)} NO USAGE`
+                : ''}
+              {cache.summary.multi_turn_sessions > 0
+                ? ` · ${fmtInt(cache.summary.sessions_with_subsequent_hit)}/${fmtInt(cache.summary.multi_turn_sessions)} MULTI-TURN HIT`
+                : ''}
+            </span>
+          </div>
+
+          {/* Breakdowns by prompt_cache_hint and routing mode */}
+          {(cache.by_hint.length > 0 || cache.by_routing_mode.length > 0) && (
+            <div className="grid-2" style={{ marginBottom: 14 }}>
+              <div className="card">
+                <div className="card-head" style={{ marginBottom: 12 }}>
+                  <span className="card-label">BY PROMPT CACHE HINT</span>
+                  <span className="card-meta">TOKEN-WEIGHTED HIT RATE</span>
+                </div>
+                {cache.by_hint.length === 0 ? (
+                  <div className="empty-state">No data in this window.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {cache.by_hint.map((b) => (
+                      <div
+                        key={b.key}
+                        className="mono"
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '160px 1fr 64px 72px',
+                          alignItems: 'center',
+                          gap: 10,
+                          fontSize: 11.5,
+                        }}
+                      >
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {b.key}
+                        </span>
+                        <DotBar P={P} pct={b.cache_hit_pct} dots={24} color={b.key === 'none' ? P.dim : P.on} />
+                        <span style={{ textAlign: 'right' }}>{b.cache_hit_pct.toFixed(1)}%</span>
+                        <span style={{ textAlign: 'right', color: P.sub }}>{fmtInt(b.requests)} req</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="card">
+                <div className="card-head" style={{ marginBottom: 12 }}>
+                  <span className="card-label">BY STICKY / FALLBACK MODE</span>
+                  <span className="card-meta">TOKEN-WEIGHTED HIT RATE</span>
+                </div>
+                {cache.by_routing_mode.length === 0 ? (
+                  <div className="empty-state">No data in this window.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {cache.by_routing_mode.map((b) => (
+                      <div
+                        key={b.key}
+                        className="mono"
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '160px 1fr 64px 72px',
+                          alignItems: 'center',
+                          gap: 10,
+                          fontSize: 11.5,
+                        }}
+                      >
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {b.key}
+                        </span>
+                        <DotBar P={P} pct={b.cache_hit_pct} dots={24} color={b.key.startsWith('sticky') ? P.on : P.s2} />
+                        <span style={{ textAlign: 'right' }}>{b.cache_hit_pct.toFixed(1)}%</span>
+                        <span style={{ textAlign: 'right', color: P.sub }}>{fmtInt(b.requests)} req</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Hit rate by route */}
+          <div className="card" style={{ overflowX: 'auto', marginBottom: 14 }}>
+            <div className="card-head" style={{ marginBottom: 12 }}>
+              <span className="card-label">CACHE HIT RATE BY ROUTE · {fmtInt(cache.by_route.length)} ROUTES</span>
+              <span className="card-meta">CACHE_READ / (INPUT + CACHE_WRITE) · EXCL. 0-TOKEN ROWS</span>
+            </div>
+            {cache.by_route.length === 0 ? (
+              <div className="empty-state">No route requests in this window.</div>
+            ) : (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>ROUTE</th>
+                    <th>HIT RATE</th>
+                    <th className="num">HIT %</th>
+                    <th className="num">REQ</th>
+                    <th className="num">CACHE READ</th>
+                    <th className="num">PROMPT</th>
+                    <th className="num">SESSIONS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cache.by_route.map((row, idx) => {
+                    const col = P[SERIES_KEYS[idx % SERIES_KEYS.length]]
+                    return (
+                      <tr key={`${row.provider}:${row.model}`}>
+                        <td>
+                          <div className="mono" style={{ fontWeight: 500 }}>
+                            <span className="model-cell" title={row.model}>
+                              <span className="model-cell-dot" style={{ background: col }} />
+                              <span className="model-cell-name">{row.model}</span>
+                            </span>
+                          </div>
+                          <div className="mono" style={{ fontSize: 10, color: P.sub, marginTop: 2, paddingLeft: 14 }}>
+                            {row.provider.toUpperCase()}
+                            {row.no_usage_requests > 0 ? ` · ${fmtInt(row.no_usage_requests)} NO USAGE` : ''}
+                          </div>
+                        </td>
+                        <td style={{ minWidth: 140 }}>
+                          <DotBar P={P} pct={row.cache_hit_pct} dots={28} color={col} />
+                        </td>
+                        <td className="mono num">
+                          {row.usage_requests > 0 ? `${row.cache_hit_pct.toFixed(1)}%` : '—'}
+                        </td>
+                        <td className="mono num">
+                          {fmtInt(row.usage_requests)}
+                          {row.no_usage_requests > 0 && (
+                            <span style={{ color: P.sub, fontSize: 10 }}> (+{fmtInt(row.no_usage_requests)})</span>
+                          )}
+                        </td>
+                        <td className="mono num">{fmtCompact(row.cache_read_tokens)}</td>
+                        <td className="mono num" style={{ color: P.sub }}>{fmtCompact(row.prompt_tokens)}</td>
+                        <td className="mono num" style={{ color: P.sub }}>{fmtInt(row.distinct_sessions)}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Top sessions (hashed keys only) */}
+          <div className="card" style={{ overflowX: 'auto' }}>
+            <div className="card-head" style={{ marginBottom: 12 }}>
+              <span className="card-label">
+                TOP SESSIONS · {fmtInt(cache.by_session.length)} OF {fmtInt(cache.total_sessions)}
+              </span>
+              <span className="card-meta">HASHED KEYS ONLY · SORTED BY REQUESTS</span>
+            </div>
+            {cache.by_session.length === 0 ? (
+              <div className="empty-state">
+                No session-pinned requests recorded in this window.
+              </div>
+            ) : (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>SESSION KEY</th>
+                    <th>ROUTE</th>
+                    <th className="num">TURNS</th>
+                    <th className="num">HIT %</th>
+                    <th className="num">AFTER TURN 1</th>
+                    <th className="num">CACHE READ</th>
+                    <th>FIRST / LAST SEEN</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cache.by_session.map((s) => (
+                    <tr key={s.session_key}>
+                      <td>
+                        <div className="mono" style={{ fontWeight: 500 }}>
+                          {s.session_key}
+                        </div>
+                        <div className="mono" style={{ fontSize: 10, color: P.sub, marginTop: 2 }}>
+                          {s.session_source}
+                          {s.sticky_used ? ' · STICKY' : ''}
+                          {s.fallback_requests > 0 ? ` · FB:${s.fallback_requests}` : ''}
+                          {s.prompt_cache_hint ? ` · ${s.prompt_cache_hint}` : ''}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="mono" style={{ fontSize: 12 }}>{s.model || '—'}</div>
+                        <div className="mono" style={{ fontSize: 10, color: P.sub, marginTop: 2 }}>
+                          {s.provider.toUpperCase()}
+                        </div>
+                      </td>
+                      <td className="mono num">
+                        {fmtInt(s.requests)}
+                        {s.no_usage_requests > 0 && (
+                          <span style={{ color: P.sub, fontSize: 10 }}> ({fmtInt(s.no_usage_requests)} n/a)</span>
+                        )}
+                      </td>
+                      <td className="mono num">
+                        {s.usage_requests > 0 ? `${s.cache_hit_pct.toFixed(1)}%` : '—'}
+                      </td>
+                      <td className="mono num">
+                        {s.subsequent_turns === 0 ? (
+                          <span style={{ color: P.sub }}>1 TURN</span>
+                        ) : s.subsequent_usage_turns === 0 ? (
+                          <span style={{ color: P.sub }}>NO USAGE</span>
+                        ) : s.subsequent_turns_hit_cache ? (
+                          <span style={{ color: P.on }}>
+                            HIT · {s.subsequent_hit_pct.toFixed(1)}% ({s.subsequent_hit_turns}/{s.subsequent_usage_turns})
+                          </span>
+                        ) : (
+                          <span style={{ color: P.accent }}>
+                            MISS (0/{s.subsequent_usage_turns})
+                          </span>
+                        )}
+                      </td>
+                      <td className="mono num">
+                        {fmtCompact(s.cache_read_tokens)}
+                        <span style={{ color: P.sub }}> / {fmtCompact(s.prompt_tokens)}</span>
+                      </td>
+                      <td className="mono" style={{ fontSize: 11, color: P.sub, whiteSpace: 'nowrap' }}>
+                        {fmtLocalDateTime(s.first_seen_ms)} → {fmtLocalDateTime(s.last_seen_ms)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </>
+      )}
     </>
   )
 }

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   api,
   type AnalyticsResponse,
+  type CacheMetricsResponse,
   type MetaResponse,
   type OverviewResponse,
   type RequestItem,
@@ -96,6 +97,7 @@ export const App: React.FC = () => {
   const [overview, setOverview] = useState<OverviewResponse | null>(null)
   const [requests, setRequests] = useState<RequestsResponse | null>(null)
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null)
+  const [cacheMetrics, setCacheMetrics] = useState<CacheMetricsResponse | null>(null)
   const [targets, setTargets] = useState<TargetsResponse | null>(null)
   const [targetDetail, setTargetDetail] = useState<TargetDetailResponse | null>(null)
   const [liveStats, setLiveStats] = useState<{ rpm: number; tpm: number } | undefined>(undefined)
@@ -212,15 +214,25 @@ export const App: React.FC = () => {
           if (seq !== refreshSeqRef.current) return
           setRequests(d)
         } else if (tab === 'analytics') {
-          const d = await api.analytics({
-            range,
-            end: endMS,
-            group_by: groupBy,
-            provider: providerFilter,
-            api_key: effectiveApiKeyFilter,
-          })
+          const [d, c] = await Promise.all([
+            api.analytics({
+              range,
+              end: endMS,
+              group_by: groupBy,
+              provider: providerFilter,
+              api_key: effectiveApiKeyFilter,
+            }),
+            api.cache({
+              range,
+              end: endMS,
+              provider: providerFilter,
+              api_key: effectiveApiKeyFilter,
+              limit: 25,
+            }),
+          ])
           if (seq !== refreshSeqRef.current) return
           setAnalytics(d)
+          setCacheMetrics(c)
         } else if (tab === 'targets' && !isViewer) {
           const d = await api.targets()
           if (seq !== refreshSeqRef.current) return
@@ -717,6 +729,7 @@ export const App: React.FC = () => {
         <AnalyticsPage
           P={P}
           data={analytics}
+          cache={cacheMetrics}
           groupBy={groupBy}
           onGroupByChange={setGroupBy}
           providerFilter={providerFilter}

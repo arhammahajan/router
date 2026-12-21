@@ -167,10 +167,11 @@ func (s *StickyStore) pruneExpiredLocked(now time.Time) {
 	}
 }
 
-// StickySessionID extracts a best-effort validated session identity from the
-// request for sticky fallback routing. It never mutates the body and never
-// rejects the request (per-target PrepareSession remains authoritative for
-// provider affinity validation and rejection).
+// StickySession extracts a best-effort validated session identity and its
+// closed source classification from the request for sticky fallback routing
+// and telemetry attribution. It never mutates the body and never rejects the
+// request (per-target PrepareSession remains authoritative for provider
+// affinity validation and rejection).
 //
 // Precedence mirrors PrepareSession:
 //  1. primaryProv.SessionHeader (if configured)
@@ -180,7 +181,7 @@ func (s *StickyStore) pruneExpiredLocked(now time.Time) {
 //     true, or when primaryProv has no session_header policy and prompt_cache_key
 //     is a valid session string)
 //  4. compat fallback fb (Gemini bearer_session_compat), if present
-func StickySessionID(primaryProv *config.Provider, hdr http.Header, body []byte, fb CompatFallback) string {
+func StickySession(primaryProv *config.Provider, hdr http.Header, body []byte, fb CompatFallback) Session {
 	nominated := connectionNominated(hdr)
 	var names []string
 	seen := map[string]bool{}
@@ -193,8 +194,10 @@ func StickySessionID(primaryProv *config.Provider, hdr http.Header, body []byte,
 		names = append(names, n)
 	}
 	useBodyPCK := false
+	destHeader := ""
 	if primaryProv != nil && primaryProv.SessionHeader != "" {
-		add(primaryProv.SessionHeader)
+		destHeader = strings.ToLower(strings.TrimSpace(primaryProv.SessionHeader))
+		add(destHeader)
 		sources := primaryProv.SessionSourceHeaders
 		if sources == nil {
 			sources = defaultNativeSourceOrder[:]
@@ -218,19 +221,29 @@ func StickySessionID(primaryProv *config.Provider, hdr http.Header, body []byte,
 			continue
 		}
 		if validSessionValue(values[0]) {
-			return values[0]
+			src := SessionSourceHeaderNative
+			if destHeader != "" && name == destHeader {
+				src = SessionSourceHeaderDest
+			}
+			return Session{ID: values[0], Has: true, Source: src}
 		}
 	}
 	if useBodyPCK {
 		if raw, ok := promptCacheKey(body); ok {
 			var s string
 			if json.Unmarshal(raw, &s) == nil && validSessionValue(s) {
-				return s
+				return Session{ID: s, Has: true, Source: SessionSourceBodyPromptCacheKey}
 			}
 		}
 	}
 	if fb.Has && validSessionValue(fb.ID) {
-		return fb.ID
+		return Session{ID: fb.ID, Has: true, Source: SessionSourceBearerCompat}
 	}
-	return ""
+	return Session{}
+}
+
+// StickySessionID returns the validated session identity selected by
+// StickySession, or "" when none was found.
+func StickySessionID(primaryProv *config.Provider, hdr http.Header, body []byte, fb CompatFallback) string {
+	return StickySession(primaryProv, hdr, body, fb).ID
 }

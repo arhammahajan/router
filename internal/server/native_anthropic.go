@@ -63,6 +63,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			var finishTelemetry func(int)
 			w, r, finishTelemetry = s.beginTelemetry(w, r, config.DialectAnthropic, dest, telemetryModelID(p.model), reqModel, p.provider, wantStream, effort, tier, start)
 			observeMatchedRule(r.Context(), p.matchedRule)
+			s.observeSession(r.Context(), p.provider.Name, sess)
 			defer func() { finishTelemetry(status) }()
 		}
 		status = s.dispatchMessagesPrepared(w, r, p.model, p.provider, dest, mode, effBody, sess, p.snap)
@@ -81,8 +82,8 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		observeMatchedRule(r.Context(), p.matchedRule)
 		defer func() { finishTelemetry(status) }()
 	}
-	sessID := router.StickySessionID(p.provider, r.Header, p.body, router.NoCompatFallback())
-	status = s.runWithFallback(w, r, config.DialectAnthropic, p.snap, p.model, p.provider, sessID,
+	stickySess := router.StickySession(p.provider, r.Header, p.body, router.NoCompatFallback())
+	status = s.runWithFallback(w, r, config.DialectAnthropic, p.snap, p.model, p.provider, stickySess,
 		func(aw http.ResponseWriter, req *http.Request, m *config.Model, prov *config.Provider) int {
 			tdest := prov.ResolveDialect(config.DialectAnthropic, m.Dialect)
 			mode, rerr := dispatchNativeOrTranslated(config.DialectAnthropic, tdest)
@@ -95,6 +96,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 				s.writeIngressError(aw, config.DialectAnthropic, *serr)
 				return serr.Status
 			}
+			s.observeSession(req.Context(), prov.Name, sess)
 			return s.dispatchMessagesPrepared(aw, req, m, prov, tdest, mode, effBody, sess, p.snap)
 		})
 }

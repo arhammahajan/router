@@ -838,11 +838,33 @@ Configure unified SQLite usage telemetry and the optional embedded dot-matrix mo
 | `backup_keep` | Number of most recent backup files retained during rotation (default `7`). |
 | `pricing_sync_url` | Optional OpenRouter-compatible pricing catalog URL (`"openrouter"` expands to `https://openrouter.ai/api/v1/models`; default disabled). |
 | `pricing_sync_interval_hours` | Periodic pricing catalog refresh interval in hours when `pricing_sync_url` is set (default `24`). |
+| `record_sessions` | Optional boolean controlling whether hashed session keys (`session_key`) and closed session-source labels (`session_source`) are recorded on `requests` rows. Defaults to `true` when `[telemetry]` is enabled (because `[telemetry]` is itself opt-in and only stores non-reversible hashes, letting per-session prompt-cache hit metrics work out of the box). Set `record_sessions = false` to omit even hashed session keys while keeping route, provider, hint, and fallback cache-hit metrics. |
 | `[telemetry.key_labels]` | Optional map of router API key (or 12-char SHA-256 fingerprint) to human display label. Raw keys are hashed at load time and never stored in SQLite. |
 | `[telemetry.pricing."<model>"]` | Optional USD per-1M-token overrides (`input`, `output`, `cache_read`, `cache_write`, `cache_write_1h`). Precedence: built-in defaults < bundled LiteLLM fallback (including long-context tiers and 1-hour cache-write rates) < synced < config < UI/SQLite overrides. |
 | `[telemetry.budgets.<provider>]` | Optional cycle budget (`window = "daily"|"weekly"|"monthly"`, `limit_usd`, `limit_requests`, `limit_tokens`, `priority`) for provider-invariant burn-down tracking. |
 
-Telemetry is strictly metadata-only across all four ingress dialects (OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini) and every configured provider. Records capture route/provider metadata, timings (`routing_ms`, `connect_ms`, `ttft_ms`, `duration_ms`), normalized 5-part token mix (`input`, `cache_read`, `cache_write`, `output`, `reasoning`), normalized error class, API list cost, and non-reversible key fingerprints — never prompts, completions, bodies, or raw credentials.
+Telemetry is strictly metadata-only across all four ingress dialects (OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini) and every configured provider. Records capture route/provider metadata, timings (`routing_ms`, `connect_ms`, `ttft_ms`, `duration_ms`), normalized 5-part token mix (`input`, `cache_read`, `cache_write`, `output`, `reasoning`), normalized error class, API list cost, non-reversible key fingerprints, and (unless `record_sessions = false`) a one-way hashed session key and closed session-source enum — never prompts, completions, bodies, raw session IDs, or raw credentials.
+
+### Prompt-cache hit metrics and session attribution
+
+When `[telemetry]` is enabled, the router records two metadata-only session columns on `requests` (migrated automatically on existing databases):
+
+- `session_key`: a 16-lowercase-hex-character (64-bit) prefix of `SHA-256("router:telemetry_session:v1\x00" + provider + "\x00" + session_id)` for the session identity the router actually selected (via provider session affinity or `sticky_session` fallback routing), or `""` when no session was selected or `record_sessions = false`. The domain-separation prefix `router:telemetry_session:v1` is distinct from `session_body_prompt_cache_key`'s `router:prompt_cache_key:v1` (`rtr-pck-*`), so stored telemetry keys cannot be correlated with outbound `prompt_cache_key` values.
+- `session_source`: a closed metadata-only enum naming where the selected identity originated: `header_destination` (provider `session_header`), `header_native` (reviewed native source header), `body_prompt_cache_key` (`prompt_cache_key` body fallback), `bearer_compat` (`server.bearer_session_compat`), or `""` (`none` in aggregates).
+
+Prompt-cache hit ratios are normalized consistently across all four dialects without double-counting:
+
+- At capture time, `input_tokens` already includes `cache_read_tokens` across every dialect (for Anthropic: `uncached input_tokens + cache_read_input_tokens`; for OpenAI Chat, OpenAI Responses, and Gemini: the provider's prompt/input total, which already includes cached tokens), while `cache_write_tokens` stores Anthropic cache-creation tokens separately.
+- Total prompt tokens per request are `prompt_tokens = max(input_tokens, cache_read_tokens) + cache_write_tokens`, and the cache-hit ratio is `cache_read_tokens / prompt_tokens` (token-weighted across aggregations).
+- Rows with `prompt_tokens == 0` (such as failed requests or streaming Chat requests without `stream_options.include_usage`) are excluded from hit-rate denominators and reported separately as `no_usage_requests`.
+
+The telemetry HTTP API exposes prompt-cache analytics (respecting `range` = `24h|7d|30d|90d`, `end`, `provider`, `model`, `api_key`, `session_key`, and scoped viewer auth):
+
+- `GET /api/cache` — summary (overall hit ratio, usage vs. no-usage counts, distinct/multi-turn sessions) plus breakdowns `by_route`, `by_provider`, `by_session` (top `limit` sessions by request count, default `25`, max `200`, including first/last seen and whether turns after the first hit the cache), `by_hint` (`prompt_cache_hint`), `by_session_source`, and `by_routing_mode` (`direct`, `sticky_pin`, `sticky_fallback`, `fallback`).
+- `GET /api/cache/routes` — route and provider cache-hit tables.
+- `GET /api/cache/sessions` — top-N per-session cache-hit table (hashed keys only).
+
+The Analytics view in the embedded telemetry UI includes a **Prompt cache (by route & session)** section displaying these tables alongside hint and sticky/fallback breakdowns.
 
 Built-in provider-invariant `QuotaAdapter`s enrich the Targets view automatically when enabled: embedded CLIProxyAPI surfaces per-account health, cooldowns, passive Codex/Claude/Devin quota windows, and per-account request attribution; local fleets (`llama_cpp`, `strata`, `basalt`, `llama_swap`) report `/slots` utilization and `/props`/`/health` status (with `llama_swap` reporting per-model loaded/unloaded state from `/running` by default, and `/upstream/<model>/slots` only when `telemetry_slots = true`); embedded Bifrost surfaces per-upstream key-pool status. When router client API keys are configured alongside `admin_key`, clients can also sign into the monitor with their own API key for a scoped read-only view filtered to their hashed key fingerprint.
 

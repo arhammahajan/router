@@ -267,8 +267,8 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		hdrNoEffort.Del("X-Model-Router-Reasoning-Effort")
 		_, stickyFB, _, _ = router.PrepareGeminiCompat(hdrNoEffort, r.URL.Query()["key"], body, capability.OptionalStringList{}, "")
 	}
-	sessID := router.StickySessionID(provider, r.Header, body, stickyFB)
-	status = s.runWithFallback(w, r.WithContext(ctx), config.DialectGemini, snap, model, provider, sessID,
+	stickySess := router.StickySession(provider, r.Header, body, stickyFB)
+	status = s.runWithFallback(w, r.WithContext(ctx), config.DialectGemini, snap, model, provider, stickySess,
 		func(aw http.ResponseWriter, req *http.Request, m *config.Model, prov *config.Provider) int {
 			return s.dispatchGeminiTarget(aw, req, m, prov, body, call, alt, snap)
 		})
@@ -307,6 +307,7 @@ func (s *Server) dispatchGeminiTarget(w http.ResponseWriter, r *http.Request, mo
 	if serr != nil {
 		return fail(serr.Status, *serr)
 	}
+	s.observeSession(r.Context(), provider.Name, sess)
 	body = effBody
 	if mode == "gemini_to_chat" {
 		// Branch before native forwarding: the parsed URL model/method

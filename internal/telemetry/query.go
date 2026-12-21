@@ -18,6 +18,7 @@ type QueryFilter struct {
 	Model        string
 	AccountID    string
 	APIKeyID     string
+	SessionKey   string
 	StatusFilter string // "" | "all" | "success" | "errors"
 	Search       string
 	MinLatencyMS int64
@@ -392,9 +393,10 @@ func (s *Store) loadWindowRecords(ctx context.Context, f QueryFilter) ([]Request
 		       ingress, upstream, endpoint, transport, stream, status,
 		       error_class, error_detail, retries, retried_on, attempt_count, fallback_from, fallback_chain,
 		       api_key_id, api_key_label, client_name, effort, service_tier, params_applied, matched_rule, prompt_cache_hint,
+		       session_key, session_source,
 		       routing_ms, connect_ms, ttft_ms, duration_ms,
 		       input_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, cost_usd
-		FROM requests ` + where + ` ORDER BY ts DESC`
+		FROM requests ` + where + ` ORDER BY ts DESC, rowid DESC`
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -416,6 +418,7 @@ func scanRequestRows(rows *sql.Rows) ([]RequestRecord, error) {
 			&r.Ingress, &r.Upstream, &r.Endpoint, &r.Transport, &streamInt, &r.Status,
 			&r.ErrorClass, &r.ErrorDetail, &r.Retries, &r.RetriedOn, &r.AttemptCount, &r.FallbackFrom, &r.FallbackChain,
 			&r.APIKeyID, &r.APIKeyLabel, &r.ClientName, &r.Effort, &r.ServiceTier, &r.ParamsApplied, &r.MatchedRule, &r.PromptCacheHint,
+			&r.SessionKey, &r.SessionSource,
 			&r.RoutingMS, &r.ConnectMS, &r.TTFTMS, &r.DurationMS,
 			&r.InputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.CacheWrite1hTokens, &r.OutputTokens, &r.ReasoningTokens, &r.CostUSD,
 		); err != nil {
@@ -453,6 +456,10 @@ func buildWhere(f QueryFilter, includeStatus bool) (string, []any) {
 	if f.APIKeyID != "" {
 		conds = append(conds, "api_key_id = ?")
 		args = append(args, f.APIKeyID)
+	}
+	if f.SessionKey != "" {
+		conds = append(conds, "session_key = ?")
+		args = append(args, f.SessionKey)
 	}
 	if f.MinLatencyMS > 0 {
 		conds = append(conds, "duration_ms >= ?")
@@ -776,16 +783,17 @@ func (s *Store) QueryAnalytics(ctx context.Context, rangeStr string, endMS int64
 // --- Aggregation helpers ---
 
 type basicAgg struct {
-	requests    int64
-	failed      int64
-	input       int64
-	cacheRead   int64
-	uncached    int64
-	cacheWrite  int64
-	output      int64
-	reasoning   int64
-	totalTokens int64
-	costUSD     float64
+	requests     int64
+	failed       int64
+	input        int64
+	promptTokens int64
+	cacheRead    int64
+	uncached     int64
+	cacheWrite   int64
+	output       int64
+	reasoning    int64
+	totalTokens  int64
+	costUSD      float64
 }
 
 func (a basicAgg) successRate() float64 {
@@ -796,10 +804,10 @@ func (a basicAgg) successRate() float64 {
 }
 
 func (a basicAgg) cacheHitRate() float64 {
-	if a.input == 0 {
+	if a.promptTokens == 0 {
 		return 0
 	}
-	return float64(a.cacheRead) / float64(a.input) * 100
+	return float64(a.cacheRead) / float64(a.promptTokens) * 100
 }
 
 func aggregateBasic(recs []RequestRecord) basicAgg {
@@ -810,7 +818,10 @@ func aggregateBasic(recs []RequestRecord) basicAgg {
 			a.failed++
 		}
 		a.input += r.InputTokens
-		a.cacheRead += r.CacheReadTokens
+		if p := r.PromptTokens(); p > 0 {
+			a.promptTokens += p
+			a.cacheRead += r.CacheReadTokens
+		}
 		a.uncached += r.UncachedInputTokens()
 		a.cacheWrite += r.CacheWriteTokens
 		a.output += r.OutputTokens
@@ -827,8 +838,8 @@ func toRequestItemView(r RequestRecord) RequestItemView {
 		genMS = r.DurationMS - r.TTFTMS
 	}
 	var cachePct float64
-	if r.InputTokens > 0 {
-		cachePct = float64(r.CacheReadTokens) / float64(r.InputTokens) * 100
+	if ratio, ok := r.CacheHitRatio(); ok {
+		cachePct = ratio * 100
 	}
 	return RequestItemView{
 		RequestRecord:  r,
@@ -1246,8 +1257,10 @@ func buildBreakdown(recs []RequestRecord, groupBy string) []BreakdownRow {
 		tok := r.TotalTokens()
 		totalTokens += tok
 		g.tokens += tok
-		g.input += r.InputTokens
-		g.cache += r.CacheReadTokens
+		if p := r.PromptTokens(); p > 0 {
+			g.input += p
+			g.cache += r.CacheReadTokens
+		}
 		g.reqs++
 		if r.Status >= 400 {
 			g.errs++
@@ -1404,11 +1417,13 @@ func buildCacheSeries(recs []RequestRecord, startMS, endMS int64, days int) Cach
 		if idx >= n {
 			idx = n - 1
 		}
-		inArr[idx] += r.InputTokens
-		cacheArr[idx] += r.CacheReadTokens
+		if p := r.PromptTokens(); p > 0 {
+			inArr[idx] += p
+			cacheArr[idx] += r.CacheReadTokens
+			totIn += p
+			totCache += r.CacheReadTokens
+		}
 		reqArr[idx]++
-		totIn += r.InputTokens
-		totCache += r.CacheReadTokens
 	}
 	points := make([]CachePoint, n)
 	var lowPct float64 = 101
