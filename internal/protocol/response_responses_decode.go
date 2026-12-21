@@ -195,6 +195,11 @@ func decodeResponsesResponseWithPolicy(raw []byte, lim Limits, allowPrivateDrop 
 			return Response{}, unrep("response.incomplete_details.reason")
 		}
 	case "failed":
+		if rawErr, ok := obj["error"]; ok && !isNull(rawErr) {
+			if rerr := classifyStreamErrorBytes(rawErr); rerr.Code == CodeContextLengthExceeded {
+				return Response{}, rerr
+			}
+		}
 		return Response{}, &RouterError{Status: 502, Code: CodeUpstreamBad,
 			Msg: "Upstream response reported an error"}
 	default:

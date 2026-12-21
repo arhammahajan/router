@@ -68,7 +68,7 @@ func (s *Server) serveAnthropicToResponses(w http.ResponseWriter, r *http.Reques
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = anthropicUpstreamDetail(res.Status)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return rerr.Status
@@ -85,6 +85,7 @@ func (s *Server) serveAnthropicToResponses(w http.ResponseWriter, r *http.Reques
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateResponsesJSONToAnthropicWithPolicy(res.Body, model.Name, lim, p.IsLossy())
 		if rerr != nil {
+			observeStreamRouterError(r.Context(), rerr)
 			s.writeIngressError(w, config.DialectAnthropic, *rerr)
 			return rerr.Status
 		}
@@ -135,6 +136,7 @@ func (s *Server) copyAnthropicToResponsesStream(w http.ResponseWriter, r *http.R
 		}
 	})
 	if rerr != nil || flushFailed || committer.failed {
+		observeStreamRouterError(r.Context(), rerr)
 		if !committer.committed {
 			// Pre-commit: ordinary Anthropic HTTP error, never an empty
 			// 200. A stalled body past the absolute or provider deadline
@@ -163,7 +165,7 @@ func (s *Server) copyAnthropicToResponsesStream(w http.ResponseWriter, r *http.R
 			return 200
 		}
 		if !committer.errorSent {
-			emitAnthropicStreamError(committer, rc, timeout)
+			emitAnthropicStreamError(committer, rc, timeout, rerr)
 		}
 		tracker.Close()
 		return 200

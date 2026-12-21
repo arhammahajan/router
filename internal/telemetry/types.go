@@ -14,20 +14,25 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/arhammahajan/router/internal/upstreamerr"
 )
 
 // Normalized error classes for provider-invariant failure grouping.
 const (
-	ErrClassNone           = ""
-	ErrClassRateLimit      = "rate_limit"
-	ErrClassAuthExpired    = "auth_expired"
-	ErrClassUpstreamReset  = "upstream_reset"
-	ErrClassClientCanceled = "client_canceled"
-	ErrClassTimeout        = "timeout"
-	ErrClassBadRequest     = "bad_request"
-	ErrClassModelNotFound  = "model_not_found"
-	ErrClassOverloaded     = "overloaded"
-	ErrClassServerError    = "server_error"
+	ErrClassNone            = ""
+	ErrClassRateLimit       = "rate_limit"
+	ErrClassAuthExpired     = "auth_expired"
+	ErrClassUpstreamReset   = "upstream_reset"
+	ErrClassClientCanceled  = "client_canceled"
+	ErrClassTimeout         = "timeout"
+	ErrClassBadRequest      = "bad_request"
+	ErrClassModelNotFound   = "model_not_found"
+	ErrClassOverloaded      = "overloaded"
+	ErrClassServerError     = "server_error"
+	ErrClassContextOverflow = "context_overflow"
+	ErrClassQuotaExhausted  = "quota_exhausted"
+	ErrClassContentFilter   = "content_filter"
 )
 
 // RequestRecord is one completed generation stored in SQLite.
@@ -188,6 +193,36 @@ func ClassifyError(status int, clientCanceled bool) (class, detail string) {
 		}
 		return ErrClassBadRequest, fmt.Sprintf("Client error (HTTP %d)", status)
 	}
+}
+
+// ClassifyErrorWithUpstream combines HTTP status, client cancellation, and an
+// optional body-aware upstreamerr.Class into a normalized error class and
+// static privacy-safe detail label. Raw upstream text never enters telemetry.
+func ClassifyErrorWithUpstream(status int, clientCanceled bool, upstreamClass upstreamerr.Class) (class, detail string) {
+	if clientCanceled || status == 499 {
+		return ErrClassClientCanceled, "Client closed request"
+	}
+	if status < 400 {
+		if upstreamClass == upstreamerr.ClassContextOverflow {
+			return ErrClassContextOverflow, "Context window exceeded"
+		}
+		return ErrClassNone, ""
+	}
+	switch upstreamClass {
+	case upstreamerr.ClassContextOverflow:
+		return ErrClassContextOverflow, "Context window exceeded"
+	case upstreamerr.ClassQuotaExhausted:
+		return ErrClassQuotaExhausted, "Upstream quota exhausted"
+	case upstreamerr.ClassContentFilter:
+		return ErrClassContentFilter, "Content filtered by upstream"
+	case upstreamerr.ClassAuth:
+		return ErrClassAuthExpired, fmt.Sprintf("Authentication failed (HTTP %d)", status)
+	case upstreamerr.ClassRateLimit:
+		return ErrClassRateLimit, "Upstream rate limit"
+	case upstreamerr.ClassOverloaded:
+		return ErrClassOverloaded, "Upstream overloaded"
+	}
+	return ClassifyError(status, clientCanceled)
 }
 
 // SanitizeClientName extracts a safe, compact client product token from a

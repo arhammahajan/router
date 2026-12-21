@@ -122,7 +122,7 @@ func (s *Server) beginTelemetry(
 		if status == 0 && clientCanceled {
 			status = 499
 		}
-		errClass, errDetail := telemetry.ClassifyError(status, clientCanceled && status >= 400)
+		errClass, errDetail := telemetry.ClassifyErrorWithUpstream(status, clientCanceled && status >= 400, probe.UpstreamErrorClass())
 		ttftMS := capture.ttftMS()
 		if ttftMS > durMS {
 			ttftMS = durMS

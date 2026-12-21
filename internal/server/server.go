@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/telemetry"
 	"github.com/arhammahajan/router/internal/transport"
+	"github.com/arhammahajan/router/internal/upstreamerr"
 )
 
 // Server is the configured HTTP router.
@@ -206,6 +208,42 @@ func writeChatErrorWithTimeout(w http.ResponseWriter, rerr protocol.RouterError,
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(rerr.Status)
 	_, _ = w.Write(body)
+}
+
+// upstreamErrorDetail renders a non-retried translated upstream HTTP error.
+// When the bounded upstream error classifies as context_overflow, it emits a
+// sanitized context_length_exceeded RouterError (carrying integer-only token
+// counts if parsed, never raw upstream text) so writeIngressError/writeChatError
+// renders each ingress's native overflow envelope. All other statuses keep the
+// stable sanitized status message.
+func upstreamErrorDetail(res *transport.Result) *protocol.RouterError {
+	if res == nil {
+		return &protocol.RouterError{Status: 502, Code: protocol.CodeUpstreamBad, Msg: "Upstream request failed"}
+	}
+	cls := res.Classification
+	if cls.Class == "" {
+		cls = upstreamerr.Classify(res.Status, res.Header, res.Body)
+	}
+	if cls.Class == upstreamerr.ClassContextOverflow {
+		return &protocol.RouterError{
+			Status:       400,
+			Code:         protocol.CodeContextLengthExceeded,
+			Msg:          protocol.OpenAIOverflowMessage,
+			PromptTokens: cls.Overflow.PromptTokens,
+			MaxTokens:    cls.Overflow.MaxTokens,
+		}
+	}
+	return upstreamDetail(res.Status, res.Body)
+}
+
+// observeStreamRouterError records a translated in-band context overflow on
+// the active telemetry probe so SQLite telemetry classifies it accurately.
+func observeStreamRouterError(ctx context.Context, rerr *protocol.RouterError) {
+	if rerr != nil && rerr.Code == protocol.CodeContextLengthExceeded {
+		if probe := telemetry.ProbeFromContext(ctx); probe != nil {
+			probe.SetUpstreamClass(upstreamerr.ClassContextOverflow)
+		}
+	}
 }
 
 // upstreamDetail renders a non-retried translated upstream error status.
@@ -505,10 +543,14 @@ func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) writeAnthropicError(w http.ResponseWriter, status int, typ, msg string) {
-	body, _ := json.Marshal(map[string]any{
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(map[string]any{
 		"type":  "error",
 		"error": map[string]any{"type": typ, "message": msg},
 	})
+	body := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	rc := http.NewResponseController(w)
 	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	if timeout > 0 {
@@ -873,7 +915,7 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = upstreamDetail(res.Status, res.Body)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeChatError(w, *rerr)
 		return rerr.Status
@@ -929,6 +971,7 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 			rc.SetWriteDeadline(time.Now().Add(timeout))
 		}
 	}); rerr != nil || flushFailed || dw.failed {
+		observeStreamRouterError(r.Context(), rerr)
 		// Headers are committed (or the downstream write failed):
 		// terminate without a synthetic success marker. The client sees
 		// a truncated stream, never a fake finish. Cancel upstream work.

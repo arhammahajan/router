@@ -7,18 +7,22 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/arhammahajan/router/internal/upstreamerr"
 )
 
 type probeCtxKey struct{}
 
 // RequestProbe is an optional per-request collector carried on context.Context
 // when telemetry is enabled. Transport attaches connect timing, retry counts,
-// and passive rate-limit headers here without touching any hot-path behavior.
+// passive rate-limit headers, and normalized upstream error class here without
+// touching any hot-path behavior.
 type RequestProbe struct {
-	mu        sync.Mutex
-	ConnectMS int64
-	Retries   int
-	RateLimit *RateLimitObservation
+	mu            sync.Mutex
+	ConnectMS     int64
+	Retries       int
+	RateLimit     *RateLimitObservation
+	UpstreamClass upstreamerr.Class
 }
 
 // WithProbe attaches a RequestProbe to ctx.
@@ -73,6 +77,27 @@ func (p *RequestProbe) ObserveHeaders(provider string, h http.Header, now time.T
 	p.mu.Lock()
 	p.RateLimit = &obs
 	p.mu.Unlock()
+}
+
+// SetUpstreamClass records the normalized upstream error class from the
+// classifier (never raw upstream error text).
+func (p *RequestProbe) SetUpstreamClass(c upstreamerr.Class) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.UpstreamClass = c
+	p.mu.Unlock()
+}
+
+// UpstreamErrorClass returns the recorded normalized upstream error class.
+func (p *RequestProbe) UpstreamErrorClass() upstreamerr.Class {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.UpstreamClass
 }
 
 // Snapshot returns a thread-safe copy of the collected transport metrics.

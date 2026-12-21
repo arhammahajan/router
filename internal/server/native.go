@@ -353,6 +353,11 @@ func pCtx(r *http.Request) context.Context { return r.Context() }
 func (s *Server) writeIngressError(w http.ResponseWriter, ingress string, rerr protocol.RouterError) {
 	switch ingress {
 	case config.DialectAnthropic:
+		if rerr.Code == protocol.CodeContextLengthExceeded {
+			s.writeAnthropicError(w, 400, "invalid_request_error",
+				protocol.AnthropicOverflowMessage(rerr.PromptTokens, rerr.MaxTokens))
+			return
+		}
 		typ := anthropicErrorTypes[rerr.Status]
 		if typ == "" {
 			typ = "api_error"
@@ -365,9 +370,17 @@ func (s *Server) writeIngressError(w http.ResponseWriter, ingress string, rerr p
 		}
 		s.writeAnthropicError(w, rerr.Status, typ, rerr.Msg)
 	case config.DialectGemini:
+		if rerr.Code == protocol.CodeContextLengthExceeded {
+			rerr.Status = 400
+			rerr.Msg = protocol.GeminiOverflowMessage
+		}
 		s.writeGeminiError(w, rerr)
 	default:
 		// Chat and Responses share the OpenAI error envelope.
+		if rerr.Code == protocol.CodeContextLengthExceeded {
+			rerr.Status = 400
+			rerr.Msg = protocol.OpenAIOverflowMessage
+		}
 		s.writeChatError(w, rerr)
 	}
 }

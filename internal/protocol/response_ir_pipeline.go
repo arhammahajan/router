@@ -107,13 +107,24 @@ type EventEncoder interface {
 // frames is source-owned framing (SSE or incremental JSON array); the
 // pipeline never constructs framing from the raw reader, so array `]`
 // validation stays in framing/decoder before any terminal is encoded.
+// errorAborter is an optional EventEncoder extension that accepts the failure
+// RouterError so post-commit error envelopes can emit sanitized semantic codes
+// (such as context_length_exceeded) without changing EventEncoder's contract.
+type errorAborter interface {
+	AbortWithError(w io.Writer, flush func(), rerr *RouterError)
+}
+
 func TranslateStream(frames FrameSource, dec StreamDecoder, enc EventEncoder, w io.Writer, flush func(), lim Limits, source Dialect) *RouterError {
 	lifecycle := NewResponseLifecycle(lim, source)
 	aborted := false
 	fail := func(rerr *RouterError) *RouterError {
 		if rerr != nil && enc.Committed() && !aborted {
 			aborted = true
-			enc.Abort(w, flush)
+			if ea, ok := enc.(errorAborter); ok {
+				ea.AbortWithError(w, flush, rerr)
+			} else {
+				enc.Abort(w, flush)
+			}
 		}
 		return rerr
 	}

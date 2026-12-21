@@ -377,6 +377,12 @@ func (d *GeminiStreamDecoder) validateEnvelope(data []byte) (map[string]json.Raw
 	if err := json.Unmarshal(data, &top); err != nil || top == nil {
 		return nil, geminiStreamBad()
 	}
+	if rawErr, ok := top["error"]; ok && !isNull(rawErr) {
+		if rerr := classifyStreamErrorBytes(data); rerr.Code == CodeContextLengthExceeded {
+			return nil, rerr
+		}
+		return nil, geminiStreamUnrep("response.error")
+	}
 	for k, v := range top {
 		switch k {
 		case "candidates", "promptFeedback", "usageMetadata", "modelVersion", "responseId", "createTime":

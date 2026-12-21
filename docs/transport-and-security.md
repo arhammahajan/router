@@ -26,9 +26,9 @@ Static provider headers override inbound opt-in headers, and the selected upstre
 
 The router bounds per-attempt upstream generation work by `providers.*.timeout` (default `600s`), clamped to the remaining absolute request deadline. Discovery probes for `[providers.llama_cpp]`, `[providers.strata]`, `[providers.basalt]`, and `[providers.cliproxyapi]` use a separate `probe_timeout` (default `2.0s` for `llama_cpp`/`strata`/`basalt`, `30.0s` for `cliproxyapi`). If context cancellation or deadline expiry occurs before response commit, the router returns HTTP 504 and does not retry. Streaming request contexts remain active until the response body closes. The router isolates stream connection pool cancellation on a dedicated transport that preserves environment proxy selection.
 
-The router refuses HTTP redirects and never follows them. By default, the router sends one upstream attempt. Configured retryable HTTP statuses and pre-send connection failures retry with jittered backoff within the remaining absolute deadline. When an upstream response includes a `Retry-After` header, the router treats that value as the minimum wait before retrying.
+The router refuses HTTP redirects and never follows them. By default, the router sends one upstream attempt. Configured retryable HTTP statuses and pre-send connection failures retry with jittered backoff within the remaining absolute deadline, except when the bounded upstream error body classifies as non-retryable (`context_overflow`, `content_filter`, `quota_exhausted`, or `auth`). For example, a `429` with `insufficient_quota` or a proxy-rewritten `5xx` carrying a context-overflow message is not replayed, while a plain `429` rate limit still retries. When an upstream response includes a `Retry-After` header, the router treats that value as the minimum wait before retrying. When no `Retry-After` header is present, the router falls back to any `retryDelay` reported in a Google API `type.googleapis.com/google.rpc.RetryInfo` error detail under the same minimum-wait and deadline-affordability rules.
 
-The router never replays ambiguous failures. Ambiguous failures include timeouts, truncated responses, truncated error bodies, and any failure after output has started. When retries are exhausted, the router preserves the upstream status code, the `Retry-After` and `RateLimit-*` hint headers, and on native paths the upstream response body. If a `Retry-After` wait cannot fit within the remaining absolute deadline, the router returns HTTP 504 instead of retrying.
+The router never replays ambiguous failures. Ambiguous failures include timeouts, truncated responses, truncated error bodies, and any failure after output has started. When retries are exhausted or skipped as non-retryable, the router preserves the upstream status code, the `Retry-After` and `RateLimit-*` hint headers, and on native paths the upstream response body. If a `Retry-After` or `google.rpc.RetryInfo` wait cannot fit within the remaining absolute deadline, the router returns HTTP 504 instead of retrying.
 
 Before committing a response, the router decodes upstream `Content-Encoding: gzip` within bounded limits and refuses `br` and other encodings. The router never forwards compressed bytes with the `Content-Encoding` header stripped.
 
@@ -45,7 +45,15 @@ The HTTP server sets `ReadHeaderTimeout`, sets `IdleTimeout` to 60s, and sets `M
 
 ## Errors and logging
 
-The router preserves upstream HTTP error status codes downstream. On native paths, the router preserves both the upstream status code and the upstream response body. On translated paths, the router preserves the upstream status code and returns a stable sanitized message. The router never copies raw upstream error bodies into translated errors.
+The router preserves upstream HTTP error status codes downstream. On native paths, the router preserves both the upstream status code and the upstream response body. On translated paths, the router normally preserves the upstream status code and returns a stable sanitized message, and never copies raw upstream error bodies into translated errors.
+
+When an upstream error on a translated path classifies as `context_overflow`, the router emits HTTP 400 in the ingress dialect's native overflow form so coding agents recognize context exhaustion and compact rather than aborting on a generic error:
+
+- Anthropic ingress: `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: N tokens > M maximum"}}` when positive integer token counts `N` and `M` can be parsed from the upstream message (numbers only, never other upstream text), otherwise `"prompt is too long: your prompt exceeds the model's context window"`.
+- OpenAI Chat and Responses ingress: OpenAI error envelope with `code: "context_length_exceeded"`, `type: "invalid_request_error"`, and a fixed message.
+- Gemini ingress: `google.rpc.Status` with HTTP 400, `status: "INVALID_ARGUMENT"`, and a fixed message stating the input exceeds the model's context window.
+
+When a `context_overflow` error arrives in-band on a translated stream after headers are committed, the router preserves the existing terminal-failure behavior without synthetic success markers and sets the overflow error code/message in envelopes that carry one (Responses `response.failed`, Anthropic `event: error`, and Gemini SSE error frames). Telemetry records normalized metadata-only error classes (`context_overflow`, `quota_exhausted`, `content_filter`, and existing classes) from the classifier without ever storing raw upstream error text.
 
 Retry and rate-limit hint headers are the only upstream headers forwarded on error responses.
 

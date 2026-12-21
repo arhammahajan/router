@@ -77,7 +77,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 	if rerr != nil {
 		if res1 != nil && res1.Failed {
 			forwardRetryHints(w, res1.Header)
-			rerr = upstreamDetail(res1.Status, res1.Body)
+			rerr = upstreamErrorDetail(res1)
 		}
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return true, rerr.Status
@@ -206,7 +206,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 		if rerr != nil {
 			if res2 != nil && res2.Failed {
 				forwardRetryHints(w, res2.Header)
-				rerr = upstreamDetail(res2.Status, res2.Body)
+				rerr = upstreamErrorDetail(res2)
 			}
 			s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 			return true, rerr.Status
@@ -225,7 +225,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 	if rerr != nil {
 		if res2 != nil && res2.Failed {
 			forwardRetryHints(w, res2.Header)
-			rerr = upstreamDetail(res2.Status, res2.Body)
+			rerr = upstreamErrorDetail(res2)
 		}
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return true, rerr.Status
@@ -349,7 +349,7 @@ func (s *Server) streamSearchNoCall(w http.ResponseWriter, r *http.Request, resp
 				return rerr.Status
 			}
 			if !committer.failedSent {
-				emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw)
+				emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw, rerr)
 			}
 			return 200
 		}
@@ -378,7 +378,7 @@ func (s *Server) streamSearchNoCall(w http.ResponseWriter, r *http.Request, resp
 			return 200
 		}
 		if !committer.failedSent {
-			emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw)
+			emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw, feedErr)
 		}
 		return 200
 	}

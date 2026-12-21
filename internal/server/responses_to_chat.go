@@ -81,7 +81,7 @@ func (s *Server) serveResponsesTranslated(w http.ResponseWriter, r *http.Request
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = upstreamDetail(res.Status, res.Body)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
@@ -459,6 +459,7 @@ func (s *Server) copyResponsesStream(w http.ResponseWriter, r *http.Request, res
 		}
 	})
 	if rerr != nil || flushFailed || committer.failed {
+		observeStreamRouterError(r.Context(), rerr)
 		if !committer.committed {
 			// Pre-commit: ordinary Responses HTTP error, never an empty
 			// 200. A stalled body past the absolute or provider deadline
@@ -487,7 +488,7 @@ func (s *Server) copyResponsesStream(w http.ResponseWriter, r *http.Request, res
 			return 200
 		}
 		if !committer.failedSent {
-			emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw)
+			emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw, rerr)
 		}
 		tracker.Close()
 		return 200
@@ -503,12 +504,18 @@ func (s *Server) copyResponsesStream(w http.ResponseWriter, r *http.Request, res
 // identity), and the validated tools/tool_choice echo is carried so the
 // failure frame stays consistent with created/in_progress/completed. A write
 // failure here is terminal.
-func emitResponsesStreamError(c *responsesStreamCommitter, rc *http.ResponseController, timeout time.Duration, publicModel string, toolsRaw, choiceRaw json.RawMessage) {
+func emitResponsesStreamError(c *responsesStreamCommitter, rc *http.ResponseController, timeout time.Duration, publicModel string, toolsRaw, choiceRaw json.RawMessage, rerr *protocol.RouterError) {
+	errCode := "server_error"
+	errMsg := "Upstream stream reported an error"
+	if rerr != nil && rerr.Code == protocol.CodeContextLengthExceeded {
+		errCode = protocol.CodeContextLengthExceeded
+		errMsg = protocol.OpenAIOverflowMessage
+	}
 	resp := map[string]any{
 		"id": c.respID, "object": "response",
 		"model": publicModel, "status": "failed",
 		"error": map[string]any{
-			"code": "server_error", "message": "Upstream stream reported an error",
+			"code": errCode, "message": errMsg,
 		},
 		"incomplete_details": nil,
 		"output":             []any{},

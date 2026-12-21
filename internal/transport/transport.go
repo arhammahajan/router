@@ -27,6 +27,7 @@ import (
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/telemetry"
+	"github.com/arhammahajan/router/internal/upstreamerr"
 )
 
 // Version is the User-Agent product token.
@@ -420,11 +421,12 @@ func (c *Client) CloseIdleConnections() {
 // are not retried, Failed is true and Body carries the bounded upstream
 // error body so the server can preserve the upstream status.
 type Result struct {
-	Status int
-	Header http.Header
-	Body   []byte // nil for streams; the caller consumes Stream instead
-	Stream io.ReadCloser
-	Failed bool
+	Status         int
+	Header         http.Header
+	Body           []byte // nil for streams; the caller consumes Stream instead
+	Stream         io.ReadCloser
+	Failed         bool
+	Classification upstreamerr.Classification
 }
 
 // streamBody keeps the stream request context alive until the caller closes
@@ -469,12 +471,18 @@ func (c *Client) Do(ctx context.Context, p *config.Provider, retry config.Retry,
 		}
 		res, retryable, rerr := c.attempt(ctx, p, retry, url, headers, body, stream, deadline, maxBytes)
 		if rerr == nil {
+			if probe != nil {
+				probe.SetUpstreamClass("")
+			}
 			return res, nil
 		}
 		if !retryable || attempt >= retry.MaxAttempts {
 			// Non-retried HTTP error statuses still carry their bounded
 			// body so the server can preserve the upstream status.
 			if res != nil {
+				if probe != nil && res.Classification.Class != "" {
+					probe.SetUpstreamClass(res.Classification.Class)
+				}
 				return res, rerr.RouterError
 			}
 			return nil, rerr.RouterError
@@ -615,30 +623,22 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 			return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 502,
 				Code: protocol.CodeUpstreamBad, Msg: "Upstream response was truncated"}}
 		}
-		if retryableStatus(retry, resp.StatusCode) {
-			if stream {
-				cancel()
-			}
-			// Materialize the bounded body so final exhaustion can
-			// preserve status/body/Retry-After; intermediate retries
-			// discard it by looping.
-			return &Result{Status: resp.StatusCode, Header: resp.Header,
-				Body: b, Failed: true}, true, &attemptError{
-				RouterError: upErr(resp.StatusCode),
-				retryAfter:  ra,
-			}
+		cls := upstreamerr.Classify(resp.StatusCode, resp.Header, b)
+		if strings.TrimSpace(resp.Header.Get("Retry-After")) == "" && cls.RetryDelay > 0 {
+			ra = cls.RetryDelay
 		}
+		canRetry := retryableStatus(retry, resp.StatusCode) && !cls.NonRetryable
 		if stream {
 			// Error statuses never stream: cancel the header context only
 			// when the body is materialized; the returned Failed result
 			// carries no open stream.
 			cancel()
-			return &Result{Status: resp.StatusCode, Header: resp.Header,
-					Body: b, Failed: true}, false,
-				&attemptError{RouterError: upErr(resp.StatusCode), retryAfter: ra}
 		}
+		// Materialize the bounded body so final exhaustion or non-retryable
+		// classification can preserve status/body/Retry-After; intermediate
+		// retries discard it by looping.
 		return &Result{Status: resp.StatusCode, Header: resp.Header,
-				Body: b, Failed: true}, false,
+				Body: b, Failed: true, Classification: cls}, canRetry,
 			&attemptError{RouterError: upErr(resp.StatusCode), retryAfter: ra}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -654,8 +654,9 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 			return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 502,
 				Code: protocol.CodeUpstreamBad, Msg: "Upstream response was truncated"}}
 		}
+		cls := upstreamerr.Classify(resp.StatusCode, resp.Header, b)
 		return &Result{Status: resp.StatusCode, Header: resp.Header,
-				Body: b, Failed: true}, false,
+				Body: b, Failed: true, Classification: cls}, false,
 			&attemptError{RouterError: upErr(resp.StatusCode)}
 	}
 	if stream {

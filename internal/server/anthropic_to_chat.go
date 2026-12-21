@@ -17,7 +17,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -78,7 +80,7 @@ func (s *Server) serveAnthropicTranslated(w http.ResponseWriter, r *http.Request
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = anthropicUpstreamDetail(res.Status)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return rerr.Status
@@ -107,19 +109,6 @@ func (s *Server) serveAnthropicTranslated(w http.ResponseWriter, r *http.Request
 		return 200
 	}
 	return s.copyAnthropicTranslatedStream(w, r, res, model.Name, lossHeader, p.IsLossy())
-}
-
-// anthropicUpstreamDetail renders a non-retried translated upstream error
-// status. The message is a stable sanitized status only: raw upstream bodies
-// can echo secrets or prompt text, so they are never copied into translated
-// errors. Status is preserved; only safe retry hints are forwarded.
-func anthropicUpstreamDetail(status int) *protocol.RouterError {
-	code := "api_error"
-	if status < 500 {
-		code = "invalid_request_error"
-	}
-	return &protocol.RouterError{Status: status, Code: code,
-		Msg: fmt.Sprintf("Upstream returned HTTP %d", status)}
 }
 
 // anthropicStreamCommitter is a minimal explicit lazy writer/commit wrapper
@@ -282,6 +271,7 @@ func (s *Server) copyAnthropicTranslatedStream(w http.ResponseWriter, r *http.Re
 		}
 	})
 	if rerr != nil || flushFailed || committer.failed {
+		observeStreamRouterError(r.Context(), rerr)
 		if !committer.committed {
 			// Pre-commit: ordinary Anthropic HTTP error, never an empty
 			// 200. A stalled body past the absolute or provider deadline
@@ -310,7 +300,7 @@ func (s *Server) copyAnthropicTranslatedStream(w http.ResponseWriter, r *http.Re
 			return 200
 		}
 		if !committer.errorSent {
-			emitAnthropicStreamError(committer, rc, timeout)
+			emitAnthropicStreamError(committer, rc, timeout, rerr)
 		}
 		tracker.Close()
 		return 200
@@ -327,8 +317,23 @@ func rerrOrUpstream(rerr *protocol.RouterError) *protocol.RouterError {
 
 // emitAnthropicStreamError best-effort writes one Anthropic error event
 // after commitment. A write failure here is terminal.
-func emitAnthropicStreamError(c *anthropicStreamCommitter, rc *http.ResponseController, timeout time.Duration) {
-	payload := "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Upstream stream reported an error\"}}\n\n"
+func emitAnthropicStreamError(c *anthropicStreamCommitter, rc *http.ResponseController, timeout time.Duration, rerr *protocol.RouterError) {
+	errType := "api_error"
+	errMsg := "Upstream stream reported an error"
+	if rerr != nil && rerr.Code == protocol.CodeContextLengthExceeded {
+		errType = "invalid_request_error"
+		errMsg = protocol.AnthropicOverflowMessage(rerr.PromptTokens, rerr.MaxTokens)
+	}
+	var bodyBuf bytes.Buffer
+	enc := json.NewEncoder(&bodyBuf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]any{
+		"type":  "error",
+		"error": map[string]any{"type": errType, "message": errMsg},
+	}); err != nil {
+		return
+	}
+	payload := "event: error\ndata: " + strings.TrimSuffix(bodyBuf.String(), "\n") + "\n\n"
 	if timeout > 0 {
 		rc.SetWriteDeadline(time.Now().Add(timeout))
 	}
