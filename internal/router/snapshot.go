@@ -13,6 +13,7 @@ import (
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/catalog"
 	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/litellm"
 )
 
 // Snapshot is the immutable routing table: explicit static routes plus
@@ -107,6 +108,10 @@ type Snapshot struct {
 	// snapshot rebuilt from the static seed. Aliases add no routes: they
 	// never count toward readiness and never appear in listings.
 	aliases *config.Aliases
+	// litellm is the immutable bundled LiteLLM fallback catalog snapshot
+	// pinned on this Snapshot for lowest-priority metadata and deprecation
+	// checks without global state on read paths.
+	litellm *litellm.Snapshot
 }
 
 // New builds an immutable snapshot from validated config. It deep-copies
@@ -134,6 +139,7 @@ func New(cfg *config.Config) *Snapshot {
 		llamaRuntime:        map[string]capability.LocalRuntime{},
 		llamaPolicies:       map[string]*capability.LlamaLimitPolicy{},
 		aliases:             cfg.Aliases.Clone(),
+		litellm:             litellm.Embedded(),
 	}
 	if cfg.Llama != nil {
 		s.llamaPolicy = capability.NewLlamaLimitPolicy(cfg.Llama.ContextFallback, cfg.Llama.LimitOverrides)

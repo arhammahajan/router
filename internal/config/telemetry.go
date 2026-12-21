@@ -35,10 +35,11 @@ const (
 
 // ModelPriceOverride specifies custom per-1M-token USD rates for a model or prefix.
 type ModelPriceOverride struct {
-	InputPerM      float64
-	OutputPerM     float64
-	CacheReadPerM  float64
-	CacheWritePerM float64
+	InputPerM        float64
+	OutputPerM       float64
+	CacheReadPerM    float64
+	CacheWritePerM   float64
+	CacheWrite1hPerM float64
 }
 
 // ProviderBudget defines an optional operator-configured spend/usage budget
@@ -244,14 +245,14 @@ func fillTelemetry(tab map[string]any, configDir string) (*TelemetryConfig, erro
 		if !ok {
 			return nil, fmt.Errorf("telemetry.pricing must be a table")
 		}
-		priceAllowed := map[string]bool{"input": true, "output": true, "cache_read": true, "cache_write": true}
+		priceAllowed := map[string]bool{"input": true, "output": true, "cache_read": true, "cache_write": true, "cache_write_1h": true}
 		for model, mraw := range pt {
 			mt, ok := asTable(mraw)
 			if !ok {
 				return nil, fmt.Errorf("telemetry.pricing.%s must be a table", model)
 			}
 			if err := rejectUnknown(mt, priceAllowed, "telemetry.pricing."+model,
-				" (supported: input, output, cache_read, cache_write)"); err != nil {
+				" (supported: input, output, cache_read, cache_write, cache_write_1h)"); err != nil {
 				return nil, err
 			}
 			var r ModelPriceOverride
@@ -282,6 +283,13 @@ func fillTelemetry(tab map[string]any, configDir string) (*TelemetryConfig, erro
 					return nil, fmt.Errorf("telemetry.pricing.%s.cache_write must be >= 0", model)
 				}
 				r.CacheWritePerM = f
+			}
+			if v, ok := mt["cache_write_1h"]; ok {
+				f, ok := asNum(v)
+				if !ok || f < 0 {
+					return nil, fmt.Errorf("telemetry.pricing.%s.cache_write_1h must be >= 0", model)
+				}
+				r.CacheWrite1hPerM = f
 			}
 			out.Pricing[strings.TrimSpace(model)] = r
 		}

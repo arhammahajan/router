@@ -595,9 +595,13 @@ func (s *HTTPServer) handleTargetSettings(w http.ResponseWriter, r *http.Request
 func (s *HTTPServer) handlePricingList(w http.ResponseWriter, r *http.Request) {
 	rates := map[string]PriceRate{}
 	entries := []PricingEntry{}
+	var litellmProv any
 	if s.recorder != nil && s.recorder.Pricer() != nil {
 		rates = s.recorder.Pricer().List()
 		entries = s.recorder.Pricer().ListDetailed()
+		if p := s.recorder.Pricer().LiteLLMProvenance(); p != nil {
+			litellmProv = p
+		}
 	}
 	s.cfgMu.RLock()
 	ps := s.pricingSyncer
@@ -606,11 +610,15 @@ func (s *HTTPServer) handlePricingList(w http.ResponseWriter, r *http.Request) {
 	if ps != nil {
 		syncStatus = ps.Status()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"rates":   rates,
 		"entries": entries,
 		"sync":    syncStatus,
-	})
+	}
+	if litellmProv != nil {
+		resp["litellm"] = litellmProv
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *HTTPServer) handlePricingUpsert(w http.ResponseWriter, r *http.Request) {
@@ -627,7 +635,7 @@ func (s *HTTPServer) handlePricingUpsert(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadRequest, "invalid_request", "model_pattern is required")
 		return
 	}
-	if body.Rate.InputPerM < 0 || body.Rate.OutputPerM < 0 || body.Rate.CacheReadPerM < 0 || body.Rate.CacheWritePerM < 0 {
+	if body.Rate.InputPerM < 0 || body.Rate.OutputPerM < 0 || body.Rate.CacheReadPerM < 0 || body.Rate.CacheWritePerM < 0 || body.Rate.CacheWrite1hPerM < 0 {
 		writeJSONError(w, http.StatusBadRequest, "invalid_request", "pricing rates must be >= 0")
 		return
 	}

@@ -26,6 +26,8 @@ type Source struct {
 	repoRevision      *string
 	snapshotSHA       *string
 	serverBuild       *string
+	litellmProvider   *string
+	deprecationDate   *string
 }
 
 // ModelSource returns a copy of the bundled row source (nil when absent).
@@ -122,6 +124,14 @@ func (s *Source) clone() *Source {
 	if s.serverBuild != nil {
 		v := *s.serverBuild
 		out.serverBuild = &v
+	}
+	if s.litellmProvider != nil {
+		v := *s.litellmProvider
+		out.litellmProvider = &v
+	}
+	if s.deprecationDate != nil {
+		v := *s.deprecationDate
+		out.deprecationDate = &v
 	}
 	return &out
 }

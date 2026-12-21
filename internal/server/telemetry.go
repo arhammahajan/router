@@ -42,13 +42,14 @@ func (s *Server) CloseTelemetry(ctx context.Context) {
 	}
 }
 
-// tokenUsage holds the normalized 5-part token mix extracted from any ingress dialect.
+// tokenUsage holds the normalized token mix extracted from any ingress dialect.
 type tokenUsage struct {
-	Input      int64 // total prompt/input tokens (including CacheRead)
-	CacheRead  int64
-	CacheWrite int64
-	Output     int64
-	Reasoning  int64
+	Input        int64 // total prompt/input tokens (including CacheRead)
+	CacheRead    int64
+	CacheWrite   int64
+	CacheWrite1h int64 // subset of CacheWrite with 1-hour TTL (Anthropic ephemeral_1h_input_tokens)
+	Output       int64
+	Reasoning    int64
 }
 
 // telemetryModelID returns the actual upstream route model ID for a resolved
@@ -140,37 +141,38 @@ func (s *Server) beginTelemetry(
 			recordedEffort = effectiveEffort
 		}
 		s.tel.Record(telemetry.RequestRecord{
-			ID:               telemetry.NewRequestID(start),
-			TS:               time.Now().UTC().UnixMilli(),
-			Model:            model,
-			RequestedModel:   requestedModel,
-			Provider:         provName,
-			ProviderKind:     provKind,
-			AccountID:        provName,
-			Ingress:          ingress,
-			Upstream:         upstream,
-			Endpoint:         endpointPath,
-			Transport:        "http",
-			Stream:           wantStream,
-			Status:           status,
-			ErrorClass:       errClass,
-			ErrorDetail:      errDetail,
-			Retries:          retries,
-			APIKeyID:         keyID,
-			APIKeyLabel:      keyLabel,
-			ClientName:       clientName,
-			Effort:           recordedEffort,
-			ServiceTier:      strings.TrimSpace(serviceTier),
-			ParamsApplied:    paramsApplied,
-			RoutingMS:        routingMS,
-			ConnectMS:        connectMS,
-			TTFTMS:           ttftMS,
-			DurationMS:       durMS,
-			InputTokens:      usage.Input,
-			CacheReadTokens:  usage.CacheRead,
-			CacheWriteTokens: usage.CacheWrite,
-			OutputTokens:     usage.Output,
-			ReasoningTokens:  usage.Reasoning,
+			ID:                 telemetry.NewRequestID(start),
+			TS:                 time.Now().UTC().UnixMilli(),
+			Model:              model,
+			RequestedModel:     requestedModel,
+			Provider:           provName,
+			ProviderKind:       provKind,
+			AccountID:          provName,
+			Ingress:            ingress,
+			Upstream:           upstream,
+			Endpoint:           endpointPath,
+			Transport:          "http",
+			Stream:             wantStream,
+			Status:             status,
+			ErrorClass:         errClass,
+			ErrorDetail:        errDetail,
+			Retries:            retries,
+			APIKeyID:           keyID,
+			APIKeyLabel:        keyLabel,
+			ClientName:         clientName,
+			Effort:             recordedEffort,
+			ServiceTier:        strings.TrimSpace(serviceTier),
+			ParamsApplied:      paramsApplied,
+			RoutingMS:          routingMS,
+			ConnectMS:          connectMS,
+			TTFTMS:             ttftMS,
+			DurationMS:         durMS,
+			InputTokens:        usage.Input,
+			CacheReadTokens:    usage.CacheRead,
+			CacheWriteTokens:   usage.CacheWrite,
+			CacheWrite1hTokens: usage.CacheWrite1h,
+			OutputTokens:       usage.Output,
+			ReasoningTokens:    usage.Reasoning,
 		})
 	}
 }
@@ -314,11 +316,17 @@ func (c *responseCapture) usageFor(ingress string) tokenUsage {
 
 // --- Anthropic usage extraction ---
 
+type anthropicCacheCreation struct {
+	Ephemeral5mInputTokens float64 `json:"ephemeral_5m_input_tokens"`
+	Ephemeral1hInputTokens float64 `json:"ephemeral_1h_input_tokens"`
+}
+
 type anthropicUsage struct {
-	InputTokens              float64 `json:"input_tokens"`
-	OutputTokens             float64 `json:"output_tokens"`
-	CacheReadInputTokens     float64 `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens float64 `json:"cache_creation_input_tokens"`
+	InputTokens              float64                 `json:"input_tokens"`
+	OutputTokens             float64                 `json:"output_tokens"`
+	CacheReadInputTokens     float64                 `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens float64                 `json:"cache_creation_input_tokens"`
+	CacheCreation            *anthropicCacheCreation `json:"cache_creation"`
 }
 
 type anthropicEvent struct {
@@ -340,7 +348,7 @@ func extractAnthropicUsage(head, tail []byte) tokenUsage {
 		return tokenUsage{}
 	}
 	if isSSE(trimmedTail) || isSSE(trimmedHead) {
-		var uncachedIn, cacheRead, cacheWrite, out int64
+		var uncachedIn, cacheRead, cacheWrite, cacheWrite1h, out int64
 		applyUsage := func(u *anthropicUsage) {
 			if u == nil {
 				return
@@ -353,6 +361,11 @@ func extractAnthropicUsage(head, tail []byte) tokenUsage {
 			}
 			if v := clampTokens(u.CacheCreationInputTokens); v > 0 {
 				cacheWrite = v
+			}
+			if u.CacheCreation != nil {
+				if v := clampTokens(u.CacheCreation.Ephemeral1hInputTokens); v > 0 {
+					cacheWrite1h = v
+				}
 			}
 			if v := clampTokens(u.OutputTokens); v > 0 {
 				out = v
@@ -381,12 +394,16 @@ func extractAnthropicUsage(head, tail []byte) tokenUsage {
 		}
 		scan(trimmedHead)
 		scan(trimmedTail)
+		if cacheWrite1h > cacheWrite {
+			cacheWrite1h = cacheWrite
+		}
 		// Normalize Input = total input including cache reads for cross-provider consistency.
 		return tokenUsage{
-			Input:      uncachedIn + cacheRead,
-			CacheRead:  cacheRead,
-			CacheWrite: cacheWrite,
-			Output:     out,
+			Input:        uncachedIn + cacheRead,
+			CacheRead:    cacheRead,
+			CacheWrite:   cacheWrite,
+			CacheWrite1h: cacheWrite1h,
+			Output:       out,
 		}
 	}
 	var env anthropicUsageEnvelope
@@ -395,11 +412,20 @@ func extractAnthropicUsage(head, tail []byte) tokenUsage {
 	}
 	uncached := clampTokens(env.Usage.InputTokens)
 	cacheRead := clampTokens(env.Usage.CacheReadInputTokens)
+	cacheWrite := clampTokens(env.Usage.CacheCreationInputTokens)
+	var cacheWrite1h int64
+	if env.Usage.CacheCreation != nil {
+		cacheWrite1h = clampTokens(env.Usage.CacheCreation.Ephemeral1hInputTokens)
+		if cacheWrite1h > cacheWrite {
+			cacheWrite1h = cacheWrite
+		}
+	}
 	return tokenUsage{
-		Input:      uncached + cacheRead,
-		CacheRead:  cacheRead,
-		CacheWrite: clampTokens(env.Usage.CacheCreationInputTokens),
-		Output:     clampTokens(env.Usage.OutputTokens),
+		Input:        uncached + cacheRead,
+		CacheRead:    cacheRead,
+		CacheWrite:   cacheWrite,
+		CacheWrite1h: cacheWrite1h,
+		Output:       clampTokens(env.Usage.OutputTokens),
 	}
 }
 

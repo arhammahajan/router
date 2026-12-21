@@ -110,6 +110,7 @@ input = 2.5
 output = 10.0
 cache_read = 0.25
 cache_write = 3.125
+cache_write_1h = 5.0
 
 [telemetry.budgets.up]
 window = "weekly"
@@ -135,7 +136,7 @@ priority = 2
 	if got := tc.KeyLabels[KeyFingerprint("sk-local-secret-1234")]; got != "laptop" {
 		t.Fatalf("key label = %q, want laptop", got)
 	}
-	if tc.Pricing["my-model"].OutputPerM != 10.0 {
+	if tc.Pricing["my-model"].OutputPerM != 10.0 || tc.Pricing["my-model"].CacheWrite1hPerM != 5.0 {
 		t.Fatalf("pricing wrong: %+v", tc.Pricing["my-model"])
 	}
 	if tc.Budgets["up"].Window != "weekly" || tc.Budgets["up"].LimitUSD != 50.0 || tc.Budgets["up"].Priority != 2 {

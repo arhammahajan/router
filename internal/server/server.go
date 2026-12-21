@@ -408,7 +408,8 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 // network, filesystem or refreshes happen on this path.
 func (s *Server) DiagnosticsPayload() []byte {
 	snap := s.reg.Current()
-	now := s.reg.Clock().Sample().Mono
+	sample := s.reg.Clock().Sample()
+	now := sample.Mono
 	sanitize := s.reg.Sanitize
 	catEnabled := s.cfg.Catalog != nil
 	llamaEnabled := s.cfg.Llama != nil
@@ -463,6 +464,12 @@ func (s *Server) DiagnosticsPayload() []byte {
 	// diagnostics contract is unchanged for configs without it.
 	if aliases := snap.AliasReport(); aliases != nil {
 		body["aliases"] = aliases
+	}
+	// Deprecation warnings appear only when a configured or discovered route
+	// maps to a deprecated or soon-to-be-deprecated LiteLLM model, keeping the
+	// diagnostics contract unchanged otherwise.
+	if deps := snap.DeprecationWarnings(time.Unix(int64(sample.Wall), 0).UTC()); len(deps) > 0 {
+		body["deprecations"] = deps
 	}
 	sanitized, _ := s.reg.SanitizeReport(body).(map[string]any)
 	out, _ := json.Marshal(sanitized)

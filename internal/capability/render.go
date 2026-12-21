@@ -283,6 +283,12 @@ func (s *Source) wire(includeAge bool) map[string]any {
 	if s.serverBuild != nil {
 		m["server_build"] = *s.serverBuild
 	}
+	if s.litellmProvider != nil {
+		m["litellm_provider"] = *s.litellmProvider
+	}
+	if s.deprecationDate != nil {
+		m["deprecation_date"] = *s.deprecationDate
+	}
 	if includeAge {
 		m["age_seconds"] = floatOrNil(s.ageSeconds)
 		if s.stale != nil {
