@@ -83,6 +83,40 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 - Symptom: on a strict route, any named effort or positive budget toward an Anthropic upstream is refused before I/O with 400 `translation_loss`. The reason is that the strict decoders fail closed on returned `thinking` blocks. Only `none`/`thinkingBudget: 0` succeeds. Clients must use `compatibility = "lossy"` or a same-protocol route to get thinking.
 - Possible fix: treat private reasoning blocks as a declared, non-lossy omission (they have no representation in Chat/Gemini output) so strict routes can enable thinking.
 
+### KB-15: `explain` does not show the resolved route's fallback configuration
+
+- Severity: low. Origin: router (`internal/router/explain.go`). Items 10 and 11 were built in parallel.
+- Found: live pass 3, 2026-12-21.
+- Symptom: `/diagnostics/explain` and `router models explain` report the matched rule and the resolved route, but not its `fallbacks`, `context_window_fallbacks`, `fallback_strategy`, or sticky-session settings, so the explanation stops one step short of what a request may actually do.
+- Suggested fix: add a `fallbacks` section listing each target's resolution (provider, dialect, native or translated) and, for `quota`, the current scores from the same selector the request path uses.
+
+### KB-16: Telemetry records zero tokens for streaming Chat requests without `stream_options.include_usage`
+
+- Severity: medium (cost and token totals undercount). Origin: router (`internal/server/telemetry.go` usage accounting). Existed before pass 3.
+- Found: live pass 3, 2026-12-21.
+- Symptom: a streaming Chat request translated to an Anthropic upstream (which always reports usage) records `input_tokens = 0`, `output_tokens = 0` unless the client set `stream_options.include_usage`. Usage is read from the downstream bytes, which omit it in that case. Affects fallback and single-target routes alike.
+- Suggested fix: take usage from the decoded upstream stream on translated routes instead of from the client-facing bytes.
+
+### KB-17: The Chat stream decoder rejects `delta.reasoning_details`
+
+- Severity: medium (502 on any translated stream from a Chat upstream that emits it). Origin: router (`internal/protocol/response_chat_stream_decode.go`). Existed before pass 3.
+- Found: live pass 3, 2026-12-21.
+- Symptom: `Upstream response feature "chunk.choices[0].delta.reasoning_details" has no representation` (502 before commit) on Responses, Anthropic or Gemini ingress translated to a Chat upstream whose model reasons. The complete (non-stream) decoder already accepts `message.reasoning_details`. Seen consistently through `llama_swap` → CLIProxyAPI → OpenCode Go `hy4-flash`, and intermittently on `t-chat` whenever hy4 ignores `reasoning_effort: none` (UP-5).
+- Suggested fix: accept `delta.reasoning_details` in the stream decoder with the same bounded validation and private-reasoning policy as `reasoning_content` (strict refuses substantive content, lossy drops it).
+
+### KB-18: `llama_swap` probes keep loaded models resident, defeating llama-swap's TTL
+
+- Severity: high for `llama_swap` users. Origin: router (item 13).
+- Found: live pass 3 against llama-swap v285, 2026-12-21.
+- Symptom: llama-swap stamps `lastUse` on every proxied request, including `/upstream/<model>/props` and `/slots` (`internal/process/process_command.go`, `ServeHTTP`). The router re-probed loaded models on every refresh and polled `/slots` for telemetry, so a model with `ttl: 20` stayed loaded indefinitely; it unloaded 21 s after the router stopped.
+- Status: sent back to the item 13 agent (probe once per observed load; telemetry from `/running` only by default).
+
+### KB-19: Claude Code subagent detection relies partly on an unverified signal
+
+- Severity: low. Origin: router (`internal/router/routing_extract.go`).
+- Found: item 10 review, 2026-12-21.
+- Symptom: `claude_code_subagent` matches a `<CCR-SUBAGENT-MODEL>` marker, an `X-Claude-Code-Subagent` header, or `cc_is_subagent=true` in Claude Code's billing header block. The last field has not been confirmed against real Claude Code traffic. Verify with a captured subagent request before relying on it.
+
 ## Upstream limitations (not router bugs)
 
 Tracked here because they block live verification of router features.
@@ -93,6 +127,8 @@ Tracked here because they block live verification of router features.
 - **UP-4: OpenCode Go direct calls require `x-opencode-session`.** Requests without it fail with 400 `MissingSessionID`. Relevant to shortlist item 9 and to any custom provider pointed straight at OpenCode Go.
 - **UP-5: `hy4-flash` on `/messages` sometimes ignores `thinking: {type: "disabled"}`** and spends a short `max_tokens` budget on reasoning, returning no text. Observed on native passthrough and, in pass 2, on Gemini ingress to `t-anth` where the router's upstream body carried `thinking: {type: "disabled"}`, so the router is not involved.
 - **UP-6: OpenCode Go via CLIProxyAPI returns no `thinking` blocks on `/messages`, even with thinking enabled.** Pass 2 sent `thinking: {type: "enabled", budget_tokens: 1024}` on every ingress and got text-only responses (2 output tokens). The lossy thinking-block drop added in item 7 is therefore covered only by unit tests; it needs a live check against an upstream that actually emits thinking blocks (for example a real Anthropic route).
+- **UP-7: `hy4-flash` sometimes answers without calling the offered tool.** Pass 3 saw one Gemini-ingress tool case finish with `STOP` and no tool call; reruns passed. Matrix tool cases are therefore occasionally flaky for reasons outside the router.
+- **UP-8: OpenCode Go caches prompt prefixes on its own.** A repeated ~2,100-token prefix returned `cache_read_input_tokens: 2048` with and without router prompt-cache hints (item 14), so the hints have no measurable effect on this upstream. They matter for upstreams that need explicit `cache_control` or `prompt_cache_key`.
 
 ## Fixed
 
