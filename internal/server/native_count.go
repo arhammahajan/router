@@ -9,15 +9,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
 
 // handleCountTokens serves POST /v1/messages/count_tokens (and the
-// /messages/count_tokens alias) by forwarding to an Anthropic token-count
-// endpoint. Only a provider declared (count_tokens=true) or exactly matching
-// the first-party https://api.anthropic.com host is eligible; every other
+// /messages/count_tokens alias). Anthropic routes forward natively when the
+// provider declares count_tokens=true or matches the exact first-party
+// https://api.anthropic.com host. OpenAI Responses and Gemini routes translate
+// to /responses/input_tokens and :countTokens respectively when both the route
+// destination and provider count_tokens policy allow counting. Every other
 // route is refused before upstream I/O with an Anthropic-shape 400 and no
 // local estimate. Counting holds no generation slot and never calls a
 // generation endpoint.
@@ -60,18 +65,23 @@ func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 	}
 	var modelName string
 	_ = json.Unmarshal(probe["model"], &modelName)
-	model, provider, merr := s.resolveModel(config.DialectAnthropic, modelName)
+	snap := s.reg.Current()
+	model, prov, merr := resolveSnapshotModel(snap, config.DialectAnthropic, modelName)
 	if merr != nil {
 		status = merr.Status
 		s.writeIngressError(w, config.DialectAnthropic, *merr)
 		return
 	}
-	dest := provider.ResolveDialect(config.DialectAnthropic, model.Dialect)
-	if dest != config.DialectAnthropic || !transport.CountTokensEnabled(provider) {
+	dest := prov.ResolveDialect(config.DialectAnthropic, model.Dialect)
+	if !transport.CountTokensAllowed(prov, dest) {
 		status = 400
 		s.writeIngressError(w, config.DialectAnthropic, protocol.RouterError{Status: 400,
 			Code: "count_tokens_unsupported",
 			Msg:  "Exact token counting is unavailable for this model. The router does not estimate token counts."})
+		return
+	}
+	if dest == config.DialectOpenAIResponses || dest == config.DialectGemini {
+		status = s.serveTranslatedCountTokens(w, r.WithContext(reqCtx), prov, model, dest, body, snap)
 		return
 	}
 	upstreamBody, rerr := rewriteModelAlias(body, model.Upstream)
@@ -80,14 +90,14 @@ func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return
 	}
-	url, rerr := transport.CountTokensURL(provider.BaseURL)
+	url, rerr := transport.CountTokensURL(prov.BaseURL)
 	if rerr != nil {
 		status = rerr.Status
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return
 	}
-	headers := transport.OutboundHeaders(r.Header, provider, config.DialectAnthropic, dest, "", false)
-	res, rerr := s.up.Do(reqCtx, provider, s.cfg.Retry, url, headers, upstreamBody, false, MaxCountResponseBytes)
+	headers := transport.OutboundHeaders(r.Header, prov, config.DialectAnthropic, dest, "", false)
+	res, rerr := s.up.Do(reqCtx, prov, s.cfg.Retry, url, headers, upstreamBody, false, MaxCountResponseBytes)
 	if rerr != nil {
 		if res != nil && res.Failed {
 			// Error bodies are untrusted diagnostics: forward only retry
@@ -124,6 +134,91 @@ func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeJSON(w, res.Status, res.Body)
 	status = res.Status
+}
+
+// serveTranslatedCountTokens translates an Anthropic count_tokens request to
+// an OpenAI Responses (/responses/input_tokens) or Gemini (:countTokens)
+// upstream using the same IR decode, reasoning planner, strict/lossy policy,
+// header isolation, and sanitized error handling as generation.
+func (s *Server) serveTranslatedCountTokens(
+	w http.ResponseWriter, r *http.Request,
+	p *config.Provider, model *config.Model, dest string,
+	body []byte, snap *router.Snapshot,
+) int {
+	lim := protocol.DefaultLimits()
+	var (
+		gen    *protocol.Generation
+		losses []protocol.Loss
+		rerr   *protocol.RouterError
+	)
+	switch dest {
+	case config.DialectOpenAIResponses:
+		gen, losses, rerr = protocol.DecodeAnthropicCountTokensForResponses(body, lim)
+	case config.DialectGemini:
+		gen, losses, rerr = protocol.DecodeAnthropicCountTokensForGemini(body, lim)
+	default:
+		rerr = &protocol.RouterError{Status: 400,
+			Code: "count_tokens_unsupported",
+			Msg:  "Exact token counting is unavailable for this model. The router does not estimate token counts."}
+	}
+	if rerr != nil {
+		s.writeIngressError(w, config.DialectAnthropic, *rerr)
+		return rerr.Status
+	}
+	contract := snap.RequestCapability(model, p)
+	caps := capability.ReasoningFor(contract)
+	scope := provider.ForKind(p.Kind).EffortScope(dest)
+	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
+	losses = append(losses, planLosses...)
+	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
+	if rerr != nil {
+		s.writeIngressError(w, config.DialectAnthropic, *rerr)
+		return rerr.Status
+	}
+	var upstreamBody []byte
+	switch dest {
+	case config.DialectOpenAIResponses:
+		upstreamBody, rerr = protocol.EncodeResponsesCountTokensRequest(gen, planned, model.Upstream)
+	case config.DialectGemini:
+		upstreamBody, rerr = protocol.EncodeGeminiCountTokensRequest(gen, planned, model.Upstream)
+	}
+	if rerr != nil {
+		s.writeIngressError(w, config.DialectAnthropic, *rerr)
+		return rerr.Status
+	}
+	url, rerr := transport.CountTokensEndpoint(p, dest, model.Upstream)
+	if rerr != nil {
+		s.writeIngressError(w, config.DialectAnthropic, *rerr)
+		return rerr.Status
+	}
+	headers := transport.OutboundHeaders(r.Header, p, "count_tokens", dest, "", false)
+	res, rerr := s.up.Do(r.Context(), p, s.cfg.Retry, url, headers, upstreamBody, false, MaxCountResponseBytes)
+	if rerr != nil {
+		if res != nil && res.Failed {
+			forwardRetryHints(w, res.Header)
+			rerr = anthropicUpstreamDetail(res.Status)
+		}
+		s.writeIngressError(w, config.DialectAnthropic, *rerr)
+		return rerr.Status
+	}
+	var translated []byte
+	switch dest {
+	case config.DialectOpenAIResponses:
+		translated, rerr = protocol.TranslateResponsesCountTokensJSON(res.Body)
+	case config.DialectGemini:
+		translated, rerr = protocol.TranslateGeminiCountTokensJSON(res.Body)
+	}
+	if rerr != nil {
+		s.writeIngressError(w, config.DialectAnthropic, *rerr)
+		return rerr.Status
+	}
+	forwardRetryHints(w, res.Header)
+	w.Header().Set("Content-Type", "application/json")
+	if lossHeader := protocol.EncodeLosses(kept); lossHeader != "" {
+		w.Header().Set("X-Model-Router-Loss", lossHeader)
+	}
+	s.writeJSON(w, 200, translated)
+	return 200
 }
 
 // validCountTokens accepts only the documented success shape

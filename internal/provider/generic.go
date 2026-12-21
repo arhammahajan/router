@@ -95,8 +95,8 @@ func (*GenericPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ str
 		if !ok {
 			return nil, fmt.Errorf("%s: 'count_tokens' must be boolean", where)
 		}
-		if b && p.DefaultDialect != DialectAnthropic {
-			return nil, fmt.Errorf("%s: 'count_tokens' can only be enabled for the anthropic dialect", where)
+		if b && p.DefaultDialect != DialectAnthropic && p.DefaultDialect != DialectOpenAIResponses && p.DefaultDialect != DialectGemini {
+			return nil, fmt.Errorf("%s: 'count_tokens' can only be enabled for anthropic, openai-responses, or gemini dialects", where)
 		}
 		p.CountTokens = &b
 	}

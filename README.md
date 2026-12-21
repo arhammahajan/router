@@ -48,7 +48,7 @@ Run `router help` to print the full command list.
 | `POST /v1/chat/completions`, `/chat/completions` | Chat Completions native passthrough or translation to Anthropic, Responses, or Gemini |
 | `POST /v1/responses`, `/responses` | Responses native passthrough or translation to Chat, Anthropic, or Gemini |
 | `POST /v1/messages`, `/messages` | Anthropic Messages native passthrough or translation to Chat, Responses, or Gemini |
-| `POST /v1/messages/count_tokens`, `/messages/count_tokens` | Anthropic token-count passthrough when declared or first-party |
+| `POST /v1/messages/count_tokens`, `/messages/count_tokens` | Anthropic token-count passthrough (Anthropic) or translation (Responses, Gemini) when enabled |
 | `POST /v1beta/models/{name}:generateContent`, `:streamGenerateContent` | Gemini native passthrough or translation to Chat, Responses, or Anthropic |
 | `GET /v1/models`, `/models` | Header-authenticated canonical model list with `metadata.router` |
 | `GET /muse-code/models`, `/v1/muse-code/models` | Header-authenticated Muse model projection from cached snapshots |

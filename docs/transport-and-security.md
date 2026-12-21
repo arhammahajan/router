@@ -99,7 +99,7 @@ This release covers only the ordinary text and function-tools scope and does not
 
 ## Scope and deferred work
 
-The router implements four native paths and the twelve-bridge matrix between Chat and Anthropic, Chat and Responses, Anthropic and Responses, Chat and Gemini, Responses and Gemini, and Anthropic and Gemini. These routes cover the claimed ordinary text and function-tools scope. The router also implements `count_tokens` passthrough and raw-listener admission.
+The router implements four native paths and the twelve-bridge matrix between Chat and Anthropic, Chat and Responses, Anthropic and Responses, Chat and Gemini, Responses and Gemini, and Anthropic and Gemini. These routes cover the claimed ordinary text and function-tools scope. The router also implements `count_tokens` passthrough (Anthropic) and cross-dialect translation (OpenAI Responses and Gemini), as well as raw-listener admission.
 
 The Go daemon is the production router service. Remaining deferred work is limited to further discovery enrichment, reasoning variants, media and tool variants, broader search replacement beyond the opt-in Responses-to-Chat SearXNG binding, and the native coding-agent tool matrix.
 
@@ -120,9 +120,12 @@ Further discovery enrichment, reasoning variants, media and tool variants, broad
 
 Token counting follows strict startup and request rules:
 
-- The router rejects `count_tokens = true` on non-Anthropic dialects at startup.
-- Leaving `count_tokens` undeclared on an Anthropic-compatible provider whose base URL is not exactly `https://api.anthropic.com` returns HTTP 400 with no local estimate.
-- The router supports explicit `count_tokens = true` on any Anthropic base URL and automatic detection on `https://api.anthropic.com`.
-- Explicit `count_tokens = false` disables `count_tokens`.
+- The router accepts `count_tokens = true` on `anthropic`, `openai-responses`, and `gemini` providers and rejects `count_tokens = true` on `openai-chat` providers at startup.
+- Explicit `count_tokens = false` disables `count_tokens` on any dialect.
+- On `anthropic` providers, explicit `count_tokens = true` enables counting on any Anthropic base URL and omitting `count_tokens` auto-enables only on the exact first-party host `https://api.anthropic.com`; leaving `count_tokens` undeclared on any other Anthropic-compatible base URL returns HTTP 400 with no local estimate.
+- On `openai-responses` and `gemini` providers, token counting is opt-in: omitting `count_tokens` returns HTTP 400 with no local estimate (since many compatible proxies lack `/responses/input_tokens` or `:countTokens`), while setting `count_tokens = true` enables translated counting.
+- Route dialect overrides in `[[models]]` enforce both gates: both the resolved route destination (`anthropic`, `openai-responses`, or `gemini`) and the provider's `count_tokens` policy must permit counting. First-party `https://api.anthropic.com` auto-detection applies only when both the provider default dialect and the route destination are `anthropic`.
+- Translated `count_tokens` routes translate the Anthropic request body (where `max_tokens` is optional and `stream = true` is rejected) through the destination's IR pipeline under the provider's `strict` or `lossy` compatibility policy: `openai-responses` posts to `{base_url}/responses/input_tokens` (mapping `input_tokens` back to `{"input_tokens": N}`), and `gemini` posts `{"generateContentRequest": {...}}` with the upstream model resource name to `{base_url}/models/{model}:countTokens` (mapping `totalTokens` to `{"input_tokens": N}`). Header isolation, credential selection, and upstream error sanitization follow the destination dialect's normal rules; upstream errors preserve the status and forward only retry hint headers.
+- `openai-chat` routes have no standard token-counting endpoint and return HTTP 400 `count_tokens_unsupported` with no local estimate (local llama.cpp, Strata, and Basalt counting via `/apply-template` + `/tokenize` remains deferred).
 
 Requests that require unsupported or disabled features receive explicit HTTP 400, 404, or 501 errors, never silent approximation.
