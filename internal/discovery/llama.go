@@ -46,15 +46,16 @@ var llamaAuthScrubbed = map[string]bool{
 
 // llamaServer is the worker's private copy of one configured server.
 type llamaServer struct {
-	url           string
-	name          string
-	key           string
-	authHeader    string
-	headers       map[string]string
-	probeTimeout  float64
-	kind          string
-	prefix        string
-	exposeAliases bool
+	url              string
+	name             string
+	key              string
+	authHeader       string
+	headers          map[string]string
+	probeTimeout     float64
+	kind             string
+	prefix           string
+	exposeAliases    bool
+	probeLoadedProps bool
 }
 
 // serverPrefixExpose resolves the effective prefix and alias exposure for one
@@ -159,15 +160,16 @@ func NewLlamaWorker(cfg *config.LlamaConfig, reg *router.Registry) *LlamaWorker 
 		}
 		prefix, expose := serverPrefixExpose(cfg, s)
 		w.servers = append(w.servers, llamaServer{
-			url:           provider.StripV1Suffix(s.URL),
-			name:          s.Name,
-			key:           s.APIKey,
-			authHeader:    s.AuthHeader,
-			headers:       headers,
-			probeTimeout:  pt,
-			kind:          s.Kind,
-			prefix:        prefix,
-			exposeAliases: expose,
+			url:              provider.StripV1Suffix(s.URL),
+			name:             s.Name,
+			key:              s.APIKey,
+			authHeader:       s.AuthHeader,
+			headers:          headers,
+			probeTimeout:     pt,
+			kind:             s.Kind,
+			prefix:           prefix,
+			exposeAliases:    expose,
+			probeLoadedProps: s.ProbeLoadedProps,
 		})
 	}
 	return w
@@ -493,6 +495,19 @@ func (w *LlamaWorker) probeServer(parent context.Context, srv llamaServer) ([]ro
 	if err != nil {
 		return nil, "", capability.RuntimeUnobserved, ErrLlamaShape
 	}
+	if srv.kind == provider.KindLlamaSwap {
+		if parent.Err() != nil {
+			return nil, "", capability.RuntimeUnobserved, ErrLlamaHTTP
+		}
+		entries, mode, rt, serr := w.probeLlamaSwapServer(ctx, srv, base, headers, rows)
+		if serr != nil {
+			return nil, "", capability.RuntimeUnobserved, serr
+		}
+		if parent.Err() != nil {
+			return nil, "", capability.RuntimeUnobserved, ErrLlamaHTTP
+		}
+		return entries, mode, rt, nil
+	}
 	// Props are optional enrichment input only in this slice: the attempt
 	// continues on any props failure with {}. Mode is a bounded fact from
 	// props+rows (single|legacy|router|llama-swap); strata is an engine,
@@ -788,6 +803,8 @@ func (w *LlamaWorker) seedRetained(inv router.DiscoveryInventory) {
 			w.retainedRuntime[name] = capability.RuntimeStrata
 		case provider.KindBasalt:
 			w.retainedRuntime[name] = capability.RuntimeBasalt
+		case provider.KindLlamaSwap:
+			w.retainedRuntime[name] = capability.RuntimeLlamaCpp
 		default:
 			w.retainedRuntime[name] = capability.RuntimeUnobserved
 		}

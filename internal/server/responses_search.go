@@ -224,6 +224,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 			func(src io.Reader, dst io.Writer, flush func()) *protocol.RouterError {
 				frames := protocol.NewSSEFrameReader(src, lim)
 				dec := protocol.NewChatStreamDecoder(lim)
+				dec.SetStripLlamaSwapLoadingState(p.Kind == provider.KindLlamaSwap)
 				return protocol.TranslateStream(frames, dec, enc, dst, flush, lim, protocol.DialectChat)
 			})
 	}

@@ -1,6 +1,6 @@
 // Package config local fleet support: [providers.llama_cpp],
-// [providers.strata], and [providers.basalt] expand into validated local
-// discovery servers merged into Config.Llama.
+// [providers.strata], [providers.basalt], and [providers.llama_swap] expand
+// into validated local discovery servers merged into Config.Llama.
 package config
 
 import (
@@ -12,12 +12,14 @@ import (
 
 // Local discovery defaults and bounds re-exported from internal/provider.
 const (
-	DefaultLlamaURL            = provider.DefaultLlamaURL
-	DefaultBasaltURL           = provider.DefaultBasaltURL
-	DefaultLlamaProbeTimeout   = provider.DefaultLlamaProbeTimeout
-	DefaultLlamaRefreshSeconds = provider.DefaultLlamaRefresh
-	MaxLlamaServers            = provider.MaxLlamaServers
-	MaxLlamaConcurrentProbes   = provider.MaxLlamaConcurrentProbes
+	DefaultLlamaURL             = provider.DefaultLlamaURL
+	DefaultBasaltURL            = provider.DefaultBasaltURL
+	DefaultLlamaSwapURL         = provider.DefaultLlamaSwapURL
+	DefaultLlamaSwapLoadTimeout = provider.DefaultLlamaSwapLoadTimeout
+	DefaultLlamaProbeTimeout    = provider.DefaultLlamaProbeTimeout
+	DefaultLlamaRefreshSeconds  = provider.DefaultLlamaRefresh
+	MaxLlamaServers             = provider.MaxLlamaServers
+	MaxLlamaConcurrentProbes    = provider.MaxLlamaConcurrentProbes
 )
 
 // LlamaServer is an alias for provider.LocalServer.
@@ -111,9 +113,10 @@ func mergeLocalFleets(fleets []localFleetParse, staticProviders map[string]*Prov
 		return nil, nil
 	}
 	taken := map[string]bool{
-		provider.KindLlamaCpp: true,
-		provider.KindStrata:   true,
-		provider.KindBasalt:   true,
+		provider.KindLlamaCpp:  true,
+		provider.KindStrata:    true,
+		provider.KindBasalt:    true,
+		provider.KindLlamaSwap: true,
 	}
 	for name := range staticProviders {
 		taken[name] = true
@@ -167,6 +170,8 @@ func mergeLocalFleets(fleets []localFleetParse, staticProviders map[string]*Prov
 			namePrefix = "strata"
 		case provider.KindBasalt:
 			namePrefix = "basalt"
+		case provider.KindLlamaSwap:
+			namePrefix = "llama-swap"
 		}
 		for _, s := range f.result.LocalServers {
 			if !s.ExplicitName {

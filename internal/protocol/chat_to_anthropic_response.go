@@ -48,6 +48,9 @@ type ChatToAnthropicSSETranslator struct {
 	// (lossy compatibility), and projects Chat reasoning for Anthropic.
 	// False keeps the strict 502. Absent/null/empty is exact in both modes.
 	AllowPrivateReasoningDrop bool
+	// StripLlamaSwapLoadingState ignores pre-start llama-swap sendLoadingState
+	// progress chunks before the real upstream stream begins.
+	StripLlamaSwapLoadingState bool
 }
 
 // Translate reads Chat SSE from r and writes Anthropic SSE events to w,
@@ -56,6 +59,7 @@ type ChatToAnthropicSSETranslator struct {
 func (t *ChatToAnthropicSSETranslator) Translate(r io.Reader, w io.Writer, flush func()) *RouterError {
 	frames := NewSSEFrameReader(r, t.Limits)
 	dec := NewChatStreamDecoderWithPolicy(t.Limits, t.AllowPrivateReasoningDrop)
+	dec.SetStripLlamaSwapLoadingState(t.StripLlamaSwapLoadingState)
 	enc := NewAnthropicEventEncoderWithPolicy(t.PublicModel, t.Limits, t.AllowPrivateReasoningDrop)
 	return TranslateStream(frames, dec, enc, w, flush, t.Limits, DialectChat)
 }

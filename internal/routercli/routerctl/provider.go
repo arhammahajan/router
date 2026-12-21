@@ -64,6 +64,8 @@ func NormalizeProviderName(name string) string {
 		return provider.KindStrata
 	case "basalt":
 		return provider.KindBasalt
+	case "llama-swap", "llama_swap", "llamaswap":
+		return provider.KindLlamaSwap
 	default:
 		return strings.TrimSpace(name)
 	}
@@ -98,6 +100,8 @@ func FetchProviders(ctx context.Context, opts Options) ([]ProviderInfo, error) {
 			items = append(items, buildLocalFleetInfo(ctx, provider.KindStrata, cfg, diagStatus))
 		case provider.KindBasalt:
 			items = append(items, buildLocalFleetInfo(ctx, provider.KindBasalt, cfg, diagStatus))
+		case provider.KindLlamaSwap:
+			items = append(items, buildLocalFleetInfo(ctx, provider.KindLlamaSwap, cfg, diagStatus))
 		}
 	}
 	return items, nil

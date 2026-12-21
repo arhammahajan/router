@@ -73,8 +73,8 @@ probe_timeout = 0.3
 	if err != nil {
 		t.Fatalf("FetchProviders: %v", err)
 	}
-	if len(items) != 5 {
-		t.Fatalf("expected 5 built-in providers, got %d: %+v", len(items), items)
+	if len(items) != 6 {
+		t.Fatalf("expected 6 built-in providers, got %d: %+v", len(items), items)
 	}
 
 	raw, err := json.Marshal(items)
@@ -166,6 +166,9 @@ passthrough = true
 	}
 	if _, err := FetchProvider(context.Background(), opts, "basalt"); err != nil {
 		t.Fatalf("FetchProvider(basalt) failed: %v", err)
+	}
+	if _, err := FetchProvider(context.Background(), opts, "llama-swap"); err != nil {
+		t.Fatalf("FetchProvider(llama-swap) alias failed: %v", err)
 	}
 	if _, err := FetchProvider(context.Background(), opts, "opencode"); err == nil {
 		t.Fatal("expected error for non-builtin provider")

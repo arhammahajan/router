@@ -126,7 +126,7 @@ func (s *Server) serveGeminiToChat(w http.ResponseWriter, r *http.Request, p *co
 		s.writeJSON(w, 200, translated)
 		return 200
 	}
-	return s.copyGeminiToChatStream(w, r, res, call.name, alt == "sse", lossHeader, p.IsLossy())
+	return s.copyGeminiToChatStream(w, r, res, call.name, alt == "sse", lossHeader, p.IsLossy(), p.Kind == provider.KindLlamaSwap)
 }
 
 // geminiDownstreamCommitter is a minimal explicit lazy writer/commit wrapper
@@ -185,14 +185,14 @@ func (c *geminiDownstreamCommitter) Write(p []byte) (int, error) {
 // repairs/retries. Post-commit failures keep 200: SSE emits one sanitized
 // error frame, the array ends without ']' so the client detects truncation.
 // Neither framing fabricates a finish, usage or success marker.
-func (s *Server) copyGeminiToChatStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, sse bool, lossHeader string, allowPrivateDrop bool) int {
+func (s *Server) copyGeminiToChatStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, sse bool, lossHeader string, allowPrivateDrop, stripLlamaSwapLoading bool) int {
 	lim := protocol.DefaultLimits()
 	var translate func(io.Reader, io.Writer, func()) *protocol.RouterError
 	if sse {
-		tr := &protocol.ChatToGeminiSSETranslator{PublicModel: publicModel, Limits: lim, AllowPrivateReasoningDrop: allowPrivateDrop}
+		tr := &protocol.ChatToGeminiSSETranslator{PublicModel: publicModel, Limits: lim, AllowPrivateReasoningDrop: allowPrivateDrop, StripLlamaSwapLoadingState: stripLlamaSwapLoading}
 		translate = tr.Translate
 	} else {
-		tr := &protocol.ChatToGeminiJSONArrayTranslator{PublicModel: publicModel, Limits: lim, AllowPrivateReasoningDrop: allowPrivateDrop}
+		tr := &protocol.ChatToGeminiJSONArrayTranslator{PublicModel: publicModel, Limits: lim, AllowPrivateReasoningDrop: allowPrivateDrop, StripLlamaSwapLoadingState: stripLlamaSwapLoading}
 		translate = tr.Translate
 	}
 	return s.copyGeminiDownstream(w, r, res, sse, lossHeader, translate)

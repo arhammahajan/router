@@ -29,6 +29,9 @@ type ChatToGeminiJSONArrayTranslator struct {
 	// delta.reasoning_content (lossy compatibility). False keeps the
 	// strict 502.
 	AllowPrivateReasoningDrop bool
+	// StripLlamaSwapLoadingState ignores pre-start llama-swap sendLoadingState
+	// progress chunks before the real upstream stream begins.
+	StripLlamaSwapLoadingState bool
 }
 
 // Translate reads Chat SSE from r and writes the incremental JSON array to
@@ -41,6 +44,7 @@ type ChatToGeminiJSONArrayTranslator struct {
 func (t *ChatToGeminiJSONArrayTranslator) Translate(r io.Reader, w io.Writer, flush func()) *RouterError {
 	frames := NewSSEFrameReader(r, t.Limits)
 	dec := NewChatStreamDecoderWithPolicy(t.Limits, t.AllowPrivateReasoningDrop)
+	dec.SetStripLlamaSwapLoadingState(t.StripLlamaSwapLoadingState)
 	enc := NewGeminiEventEncoder(t.PublicModel, t.Limits, false)
 	return TranslateStream(frames, dec, enc, w, flush, t.Limits, DialectChat)
 }

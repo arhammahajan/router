@@ -677,16 +677,19 @@ func errLlamaEntry(msg string) error { return &catalogEntryError{msg} }
 
 // resolveLocalProvider binds the runtime plugin kind, LocalRuntime, and native
 // SupportedDialects for one local server provider. Explicitly configured
-// [providers.strata] and [providers.basalt] servers always bind their
-// respective kinds even before live probe; [providers.llama_cpp] servers bind
-// KindUnobserved (openai-chat only) until a live /props probe resolves them to
-// KindLlamaCpp, KindStrata, or KindBasalt.
+// [providers.strata], [providers.basalt], and [providers.llama_swap] servers
+// always bind their respective kinds even before live probe;
+// [providers.llama_cpp] servers bind KindUnobserved (openai-chat only) until a
+// live /props probe resolves them to KindLlamaCpp, KindStrata, or KindBasalt.
 func resolveLocalProvider(trustedKind string, rt capability.LocalRuntime) (string, capability.LocalRuntime, []string) {
 	if trustedKind == provider.KindStrata {
 		return provider.KindStrata, capability.RuntimeStrata, []string{config.DialectOpenAIChat, config.DialectAnthropic}
 	}
 	if trustedKind == provider.KindBasalt {
 		return provider.KindBasalt, capability.RuntimeBasalt, []string{config.DialectOpenAIChat, config.DialectOpenAIResponses, config.DialectAnthropic}
+	}
+	if trustedKind == provider.KindLlamaSwap {
+		return provider.KindLlamaSwap, capability.RuntimeLlamaCpp, []string{config.DialectOpenAIChat, config.DialectAnthropic}
 	}
 	switch rt {
 	case capability.RuntimeStrata:

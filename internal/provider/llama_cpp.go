@@ -34,6 +34,27 @@ var localServerEntryKeys = map[string]bool{
 	"defaults": true, "force": true,
 }
 
+var llamaSwapFleetAllowedKeys = map[string]bool{
+	"base_url": true, "api_key": true, "api_key_env": true, "api_key_file": true,
+	"auth_header": true, "headers": true, "timeout": true,
+	"stream_idle_timeout": true, "first_byte_timeout": true,
+	"load_timeout": true, "probe_loaded_props": true,
+	"anthropic_beta": true, "anthropic_beta_allow": true,
+	"compatibility": true, "servers": true, "ports": true,
+	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
+	"aliases": true, "context_fallback": true, "limit_overrides": true,
+	"defaults": true, "force": true,
+}
+
+var llamaSwapServerEntryKeys = map[string]bool{
+	"url": true, "name": true, "headers": true, "auth_header": true, "timeout": true,
+	"stream_idle_timeout": true, "first_byte_timeout": true,
+	"load_timeout": true, "probe_loaded_props": true,
+	"anthropic_beta": true, "anthropic_beta_allow": true,
+	"api_key": true, "api_key_env": true, "api_key_file": true,
+	"defaults": true, "force": true,
+}
+
 func (*LlamaCppPlugin) Kind() string { return KindLlamaCpp }
 
 func (*LlamaCppPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ string, env func(string) (string, bool)) (*ParseResult, error) {
@@ -79,7 +100,7 @@ func (*LlamaCppPlugin) ApplyCapabilities(c *capability.Contract, wall float64) {
 	capability.ApplyLlamaMapper(c, capability.RuntimeLlamaCpp, wall)
 }
 
-// --- shared local fleet config parser (used by llama_cpp, strata, and basalt) ---
+// --- shared local fleet config parser (used by llama_cpp, strata, basalt, and llama_swap) ---
 
 type localFleetOpts struct {
 	kind          string
@@ -87,6 +108,7 @@ type localFleetOpts struct {
 	defaultPrefix string
 	envFallback   string
 	defaultURL    string
+	isLlamaSwap   bool
 }
 
 func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]any, env func(string) (string, bool)) (*ParseResult, error) {
@@ -94,9 +116,15 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		env = os.LookupEnv
 	}
 	where := "providers." + common.Name
-	if err := RejectUnknown(raw, localFleetAllowedKeys, where,
-		" (supported: base_url, headers, auth_header, timeout, probe_timeout, refresh_seconds, "+
-			"anthropic_beta, anthropic_beta_allow, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"); err != nil {
+	allowedKeys := localFleetAllowedKeys
+	allowedHint := " (supported: base_url, headers, auth_header, timeout, probe_timeout, refresh_seconds, " +
+		"anthropic_beta, anthropic_beta_allow, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
+	if opts.isLlamaSwap {
+		allowedKeys = llamaSwapFleetAllowedKeys
+		allowedHint = " (supported: base_url, headers, auth_header, timeout, load_timeout, probe_loaded_props, probe_timeout, refresh_seconds, " +
+			"anthropic_beta, anthropic_beta_allow, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
+	}
+	if err := RejectUnknown(raw, allowedKeys, where, allowedHint); err != nil {
 		return nil, err
 	}
 
@@ -114,6 +142,41 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 	genTimeout := common.Timeout
 	if genTimeout <= 0 {
 		genTimeout = DefaultProviderTimeout
+	}
+
+	fleetFirstByte := common.FirstByteTimeout
+	fleetFirstByteExplicit := common.HasFirstByteTimeout
+	fleetFirstByteField := "first_byte_timeout"
+	probeLoadedProps := false
+	if opts.isLlamaSwap {
+		probeLoadedProps = true
+		if v, ok := raw["probe_loaded_props"]; ok {
+			b, ok := AsBool(v)
+			if !ok {
+				return nil, fmt.Errorf("%s: 'probe_loaded_props' must be boolean", where)
+			}
+			probeLoadedProps = b
+		}
+		if v, ok := raw["load_timeout"]; ok {
+			if common.HasFirstByteTimeout {
+				return nil, fmt.Errorf("%s: 'load_timeout' cannot be combined with 'first_byte_timeout'", where)
+			}
+			n, err := FiniteNonNegative(v, where, "load_timeout")
+			if err != nil {
+				return nil, err
+			}
+			if n > genTimeout {
+				return nil, fmt.Errorf("%s: 'load_timeout' must not exceed 'timeout'", where)
+			}
+			fleetFirstByte = n
+			fleetFirstByteExplicit = true
+			fleetFirstByteField = "load_timeout"
+		} else if !common.HasFirstByteTimeout {
+			fleetFirstByte = DefaultLlamaSwapLoadTimeout
+			if fleetFirstByte > genTimeout {
+				fleetFirstByte = genTimeout
+			}
+		}
 	}
 
 	probeTimeout := DefaultLlamaProbeTimeout
@@ -198,6 +261,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		timeout            float64
 		streamIdleTimeout  float64
 		firstByteTimeout   float64
+		probeLoadedProps   bool
 		anthropicBeta      string
 		anthropicBetaAllow []string
 		headers            map[string]string
@@ -214,7 +278,8 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			authHeader:         common.AuthHeader,
 			timeout:            genTimeout,
 			streamIdleTimeout:  common.StreamIdleTimeout,
-			firstByteTimeout:   common.FirstByteTimeout,
+			firstByteTimeout:   fleetFirstByte,
+			probeLoadedProps:   probeLoadedProps,
 			anthropicBeta:      common.AnthropicBeta,
 			anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 			headers:            CopyHeaders(headers),
@@ -238,15 +303,21 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				authHeader:         common.AuthHeader,
 				timeout:            genTimeout,
 				streamIdleTimeout:  common.StreamIdleTimeout,
-				firstByteTimeout:   common.FirstByteTimeout,
+				firstByteTimeout:   fleetFirstByte,
+				probeLoadedProps:   probeLoadedProps,
 				anthropicBeta:      common.AnthropicBeta,
 				anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 				headers:            CopyHeaders(headers),
 				requestParams:      common.RequestParams.Clone(),
 			})
 		case map[string]any:
-			if err := RejectUnknown(node, localServerEntryKeys, entryWhere,
-				" (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, anthropic_beta, anthropic_beta_allow, credentials)"); err != nil {
+			entryAllowed := localServerEntryKeys
+			entryHint := " (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, anthropic_beta, anthropic_beta_allow, credentials)"
+			if opts.isLlamaSwap {
+				entryAllowed = llamaSwapServerEntryKeys
+				entryHint = " (supported: url, name, headers, auth_header, timeout, stream_idle_timeout, first_byte_timeout, load_timeout, probe_loaded_props, anthropic_beta, anthropic_beta_allow, credentials)"
+			}
+			if err := RejectUnknown(node, entryAllowed, entryWhere, entryHint); err != nil {
 				return nil, err
 			}
 			rawURL, ok := node["url"]
@@ -314,16 +385,45 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			if srvStreamIdle > srvTimeout {
 				return nil, fmt.Errorf("%s: 'stream_idle_timeout' must not exceed 'timeout'", entryWhere)
 			}
-			srvFirstByte := common.FirstByteTimeout
-			if v, ok := node["first_byte_timeout"]; ok {
-				n, err := FinitePositive(v, entryWhere, "first_byte_timeout")
+			srvFirstByte := fleetFirstByte
+			srvFirstByteField := fleetFirstByteField
+			_, hasSrvFB := node["first_byte_timeout"]
+			_, hasSrvLoad := node["load_timeout"]
+			if opts.isLlamaSwap && hasSrvLoad && hasSrvFB {
+				return nil, fmt.Errorf("%s: 'load_timeout' cannot be combined with 'first_byte_timeout'", entryWhere)
+			}
+			if opts.isLlamaSwap && hasSrvLoad {
+				n, err := FiniteNonNegative(node["load_timeout"], entryWhere, "load_timeout")
 				if err != nil {
 					return nil, err
 				}
 				srvFirstByte = n
+				srvFirstByteField = "load_timeout"
+			} else if hasSrvFB {
+				n, err := FinitePositive(node["first_byte_timeout"], entryWhere, "first_byte_timeout")
+				if err != nil {
+					return nil, err
+				}
+				srvFirstByte = n
+				srvFirstByteField = "first_byte_timeout"
+			} else if opts.isLlamaSwap && !fleetFirstByteExplicit {
+				srvFirstByte = DefaultLlamaSwapLoadTimeout
+				if srvFirstByte > srvTimeout {
+					srvFirstByte = srvTimeout
+				}
 			}
 			if srvFirstByte > srvTimeout {
-				return nil, fmt.Errorf("%s: 'first_byte_timeout' must not exceed 'timeout'", entryWhere)
+				return nil, fmt.Errorf("%s: '%s' must not exceed 'timeout'", entryWhere, srvFirstByteField)
+			}
+			srvProbeLoaded := probeLoadedProps
+			if opts.isLlamaSwap {
+				if v, ok := node["probe_loaded_props"]; ok {
+					b, ok := AsBool(v)
+					if !ok {
+						return nil, fmt.Errorf("%s: 'probe_loaded_props' must be boolean", entryWhere)
+					}
+					srvProbeLoaded = b
+				}
 			}
 			srvBeta := common.AnthropicBeta
 			srvBetaAllow := CopyStrings(common.AnthropicBetaAllow)
@@ -346,6 +446,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				timeout:            srvTimeout,
 				streamIdleTimeout:  srvStreamIdle,
 				firstByteTimeout:   srvFirstByte,
+				probeLoadedProps:   srvProbeLoaded,
 				anthropicBeta:      srvBeta,
 				anthropicBetaAllow: srvBetaAllow,
 				headers:            merged,
@@ -369,7 +470,8 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			authHeader:         common.AuthHeader,
 			timeout:            genTimeout,
 			streamIdleTimeout:  common.StreamIdleTimeout,
-			firstByteTimeout:   common.FirstByteTimeout,
+			firstByteTimeout:   fleetFirstByte,
+			probeLoadedProps:   probeLoadedProps,
 			anthropicBeta:      common.AnthropicBeta,
 			anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 			headers:            CopyHeaders(headers),
@@ -387,7 +489,8 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 						authHeader:         common.AuthHeader,
 						timeout:            genTimeout,
 						streamIdleTimeout:  common.StreamIdleTimeout,
-						firstByteTimeout:   common.FirstByteTimeout,
+						firstByteTimeout:   fleetFirstByte,
+						probeLoadedProps:   probeLoadedProps,
 						anthropicBeta:      common.AnthropicBeta,
 						anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 						headers:            CopyHeaders(headers),
@@ -407,7 +510,8 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				authHeader:         common.AuthHeader,
 				timeout:            genTimeout,
 				streamIdleTimeout:  common.StreamIdleTimeout,
-				firstByteTimeout:   common.FirstByteTimeout,
+				firstByteTimeout:   fleetFirstByte,
+				probeLoadedProps:   probeLoadedProps,
 				anthropicBeta:      common.AnthropicBeta,
 				anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 				headers:            CopyHeaders(headers),
@@ -427,9 +531,10 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 
 	// Validate every entry (including duplicates) before ordered URL dedup.
 	taken := map[string]bool{
-		KindLlamaCpp: true,
-		KindStrata:   true,
-		KindBasalt:   true,
+		KindLlamaCpp:  true,
+		KindStrata:    true,
+		KindBasalt:    true,
+		KindLlamaSwap: true,
 	}
 	explicitIdx := map[string]int{}
 	seenURL := map[string]bool{}
@@ -442,7 +547,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			if strings.Contains(name, "/") {
 				return nil, fmt.Errorf("%s.name: explicit server names must not contain '/'", entryWhere)
 			}
-			if name == KindLlamaCpp || name == KindStrata || name == KindBasalt {
+			if name == KindLlamaCpp || name == KindStrata || name == KindBasalt || name == KindLlamaSwap {
 				return nil, fmt.Errorf("%s.name: provider name %q is reserved; choose a unique server name or omit it", entryWhere, name)
 			}
 			if prev, dup := explicitIdx[name]; dup {
@@ -476,6 +581,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			Kind:               opts.kind,
 			Prefix:             prefix,
 			ExposeAliases:      expose,
+			ProbeLoadedProps:   e.probeLoadedProps,
 			Lossy:              lossy,
 			CompatibilityRaw:   compat,
 			ContextFallback:    CopyInt64Ptr(fallback),

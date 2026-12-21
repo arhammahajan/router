@@ -1,6 +1,6 @@
 // Package provider defines the unified provider specification, plugin
 // interface, and built-in provider implementations (generic, cliproxyapi,
-// bifrost, llama_cpp, strata, basalt, and runtime-only unobserved).
+// bifrost, llama_cpp, strata, basalt, llama_swap, and runtime-only unobserved).
 //
 // It sits below internal/config and may only import the standard library plus
 // internal/capability, internal/catalog, internal/endpoint, and
@@ -55,6 +55,8 @@ const (
 	DefaultBifrostProbeTimeout       = 30.0
 	DefaultLlamaURL                  = "http://127.0.0.1:9931"
 	DefaultBasaltURL                 = "http://127.0.0.1:8080"
+	DefaultLlamaSwapURL              = "http://127.0.0.1:8080"
+	DefaultLlamaSwapLoadTimeout      = 180.0
 	DefaultLlamaProbeTimeout         = 2.0
 	DefaultLlamaRefresh              = 30.0
 	MaxLlamaServers                  = 16
@@ -68,6 +70,7 @@ const (
 	KindLlamaCpp    = "llama_cpp"
 	KindStrata      = "strata"
 	KindBasalt      = "basalt"
+	KindLlamaSwap   = "llama_swap"
 	KindCLIProxyAPI = "cliproxyapi"
 	KindBifrost     = "bifrost"
 	KindUnobserved  = "unobserved"
@@ -76,7 +79,7 @@ const (
 // BuiltinProviders returns the canonical list of built-in provider plugin
 // names exposed by the router substrate.
 func BuiltinProviders() []string {
-	return []string{KindCLIProxyAPI, KindBifrost, KindLlamaCpp, KindStrata, KindBasalt}
+	return []string{KindCLIProxyAPI, KindBifrost, KindLlamaCpp, KindStrata, KindBasalt, KindLlamaSwap}
 }
 
 // Spec is the runtime provider configuration shared across config, router,
@@ -210,7 +213,7 @@ type CommonConfig struct {
 }
 
 // LocalServer is one validated local discovery server from [providers.llama_cpp],
-// [providers.strata], or [providers.basalt].
+// [providers.strata], [providers.basalt], or [providers.llama_swap].
 type LocalServer struct {
 	Name               string
 	ExplicitName       bool
@@ -226,9 +229,10 @@ type LocalServer struct {
 	AnthropicBetaAllow []string
 	ProbeTimeout       float64 // discovery probe timeout (default 2.0)
 	RefreshSeconds     float64 // discovery refresh cadence (default 30.0)
-	Kind               string  // KindLlamaCpp, KindStrata, or KindBasalt
+	Kind               string  // KindLlamaCpp, KindStrata, KindBasalt, or KindLlamaSwap
 	Prefix             string
 	ExposeAliases      bool
+	ProbeLoadedProps   bool // llama_swap: enrich loaded models from /upstream/<model>/props
 	Lossy              bool
 	CompatibilityRaw   string
 	ContextFallback    *int64
@@ -385,6 +389,7 @@ var (
 	llamaCppPlugin    = &LlamaCppPlugin{}
 	strataPlugin      = &StrataPlugin{}
 	basaltPlugin      = &BasaltPlugin{}
+	llamaSwapPlugin   = &LlamaSwapPlugin{}
 	unobservedPlugin  = &UnobservedPlugin{}
 )
 
@@ -402,6 +407,8 @@ func ForKind(kind string) Plugin {
 		return strataPlugin
 	case KindBasalt:
 		return basaltPlugin
+	case KindLlamaSwap:
+		return llamaSwapPlugin
 	case KindUnobserved:
 		return unobservedPlugin
 	default:
@@ -422,6 +429,8 @@ func ForConfigName(name string) Plugin {
 		return strataPlugin
 	case KindBasalt:
 		return basaltPlugin
+	case KindLlamaSwap:
+		return llamaSwapPlugin
 	case KindUnobserved:
 		return unobservedPlugin
 	default:

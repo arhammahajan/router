@@ -242,6 +242,7 @@ func cacheIdentity(cfg *config.Config) string {
 		ProbeTimeout       float64                      `json:"probe_timeout,omitempty"`
 		Prefix             string                       `json:"prefix,omitempty"`
 		ExposeAliases      bool                         `json:"expose_aliases,omitempty"`
+		ProbeLoadedProps   bool                         `json:"probe_loaded_props,omitempty"`
 		CompatibilityRaw   string                       `json:"compatibility,omitempty"`
 		Lossy              bool                         `json:"lossy,omitempty"`
 		Fallback           *int64                       `json:"context_fallback,omitempty"`
@@ -301,6 +302,7 @@ func cacheIdentity(cfg *config.Config) string {
 				AnthropicBetaAllow: append([]string(nil), s.AnthropicBetaAllow...),
 				ProbeTimeout:       s.ProbeTimeout,
 				Prefix:             s.Prefix, ExposeAliases: s.ExposeAliases,
+				ProbeLoadedProps: s.ProbeLoadedProps,
 				CompatibilityRaw: s.CompatibilityRaw, Lossy: s.Lossy,
 				Fallback: sfb, Overrides: copyOverrides(s.LimitOverrides),
 			})

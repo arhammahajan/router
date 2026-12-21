@@ -77,6 +77,9 @@ type ChatToResponsesSSETranslator struct {
 	// delta.reasoning_content (lossy compatibility). False keeps the
 	// strict 502.
 	AllowPrivateReasoningDrop bool
+	// StripLlamaSwapLoadingState ignores pre-start llama-swap sendLoadingState
+	// progress chunks before the real upstream stream begins.
+	StripLlamaSwapLoadingState bool
 }
 
 // Translate reads Chat SSE from r and writes Responses SSE events to w,
@@ -89,7 +92,9 @@ type ChatToResponsesSSETranslator struct {
 // unrepresentable event is an error with no synthetic success marker.
 func (t *ChatToResponsesSSETranslator) Translate(r io.Reader, w io.Writer, flush func()) *RouterError {
 	frames := NewSSEFrameReader(r, t.Limits)
-	var dec StreamDecoder = NewChatStreamDecoderWithPolicy(t.Limits, t.AllowPrivateReasoningDrop)
+	chatDec := NewChatStreamDecoderWithPolicy(t.Limits, t.AllowPrivateReasoningDrop)
+	chatDec.SetStripLlamaSwapLoadingState(t.StripLlamaSwapLoadingState)
+	var dec StreamDecoder = chatDec
 	if t.Plan != nil {
 		dec = t.Plan.WrapDecoder(dec, t.Limits)
 	}

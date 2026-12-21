@@ -186,6 +186,29 @@ func ApplyLlamaMapper(c *Contract, rt LocalRuntime, wall float64) {
 	}
 }
 
+// ApplyLlamaSwapMapper applies the llama.cpp runtime effort mapper to a
+// llama-swap route while preserving explicit reasoning.effort.values reported
+// in llama-swap's /v1/models metadata. When no effort values were reported,
+// it delegates directly to ApplyLlamaMapper(c, RuntimeLlamaCpp, wall).
+func ApplyLlamaSwapMapper(c *Contract, wall float64) {
+	if c == nil {
+		return
+	}
+	if v, ok := c.Get("reasoning.effort.values"); ok && !v.IsNull() {
+		if sup, ok := c.Get("reasoning.effort.supported"); !ok || sup.IsNull() {
+			putMapper(c, "reasoning.effort.supported", BoolValue(true), llamaThinkingSource, "supported", KindConfigured)
+		}
+		if npVal, ok := c.Get("reasoning.effort.native_parameter"); !ok || npVal.IsNull() {
+			if np, ok := NewNativeParam("openai-chat", "reasoning_effort", nil); ok {
+				putMapper(c, "reasoning.effort.native_parameter", NativeValue(np), llamaThinkingSource, "native_parameter", KindConfigured)
+			}
+		}
+		noteMapperSource(c, llamaThinkingSource, llamaThinkingVerif, wall)
+		return
+	}
+	ApplyLlamaMapper(c, RuntimeLlamaCpp, wall)
+}
+
 func applyCompatMapper(c *Contract, values []string, source, verif string, wall float64) {
 	putMapper(c, "reasoning.effort.supported", BoolValue(true), source, "supported", KindInferred)
 	if v, ok := StringListValue(values); ok {
