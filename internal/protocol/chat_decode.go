@@ -208,6 +208,15 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 					cfrEffortLevel = &v
 					continue
 				}
+				if key == "prompt_cache_key" && pol.dest == chatDestResponses {
+					var s string
+					if err := json.Unmarshal(top[key], &s); err != nil || s == "" {
+						return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
+							Msg: "'prompt_cache_key' must be a string"}
+					}
+					g.PromptCacheKey = s
+					continue
+				}
 				if rerr := pol.validateLoss(key, top[key], loseDrop); rerr != nil {
 					return nil, nil, rerr
 				}

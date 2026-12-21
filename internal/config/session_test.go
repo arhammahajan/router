@@ -79,10 +79,40 @@ func TestSessionStaticCustomDestinationRejected(t *testing.T) {
 func TestSessionPolicyKeysRequireHeader(t *testing.T) {
 	for _, line := range []string{
 		"session_prompt_cache_key = true",
+		"session_body_prompt_cache_key = true",
+		"session_body_prompt_cache_key = false",
 		"session_missing = \"reject\"",
 	} {
 		if _, err := loadBody(t, line); err == nil {
 			t.Fatalf("policy key without session_header must fail: %s", line)
+		}
+	}
+}
+
+func TestSessionBodyPromptCacheKeyValidation(t *testing.T) {
+	// Defaults to false when omitted.
+	p, err := loadBody(t, "session_header = \"x-sess\"")
+	if err != nil {
+		t.Fatalf("valid policy failed: %v", err)
+	}
+	if p.SessionBodyPromptCacheKey {
+		t.Fatalf("session_body_prompt_cache_key must default to false")
+	}
+	// Opt-in true accepted with session_header.
+	p, err = loadBody(t, "session_header = \"x-sess\"\nsession_body_prompt_cache_key = true")
+	if err != nil {
+		t.Fatalf("opt-in true failed: %v", err)
+	}
+	if !p.SessionBodyPromptCacheKey {
+		t.Fatalf("session_body_prompt_cache_key must be true")
+	}
+	// Non-boolean rejected strictly.
+	for _, bad := range []string{
+		"session_header = \"x-sess\"\nsession_body_prompt_cache_key = \"true\"",
+		"session_header = \"x-sess\"\nsession_body_prompt_cache_key = 1",
+	} {
+		if _, err := loadBody(t, bad); err == nil {
+			t.Fatalf("non-boolean session_body_prompt_cache_key must fail: %s", bad)
 		}
 	}
 }

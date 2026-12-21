@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
@@ -22,4 +23,17 @@ import (
 // generation and keeps its current behavior.
 func prepareSession(p *config.Provider, hdr http.Header, body []byte, translated bool, fb router.CompatFallback) (router.Session, []byte, *protocol.RouterError) {
 	return router.PrepareSession(p, hdr, body, translated, fb)
+}
+
+// applySessionPromptCacheKey populates gen.PromptCacheKey from the selected
+// session identity on translated OpenAI Chat and Responses requests when
+// p.SessionBodyPromptCacheKey is enabled. An existing non-empty client
+// prompt_cache_key always wins. Native routes never call this helper.
+func applySessionPromptCacheKey(gen *protocol.Generation, p *config.Provider, sess router.Session) {
+	if gen == nil || strings.TrimSpace(gen.PromptCacheKey) != "" {
+		return
+	}
+	if key := router.SessionPromptCacheKey(p, sess); key != "" {
+		gen.PromptCacheKey = key
+	}
 }

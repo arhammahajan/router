@@ -211,6 +211,11 @@ type Generation struct {
 	// ToolPlan carries immutable tool bindings for translated requests.
 	// An empty Chat-to-Responses plan still rules out native custom replies.
 	ToolPlan *ToolPlan
+	// PromptCacheKey carries an OpenAI prompt_cache_key for translated Chat
+	// and Responses upstreams (either preserved from a Chat/Responses client
+	// or derived from the selected session when session_body_prompt_cache_key
+	// is enabled). Empty means omit the wire field.
+	PromptCacheKey string
 }
 
 // Limits bounds all translation buffers.

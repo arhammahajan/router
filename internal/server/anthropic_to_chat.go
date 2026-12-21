@@ -60,6 +60,7 @@ func (s *Server) serveAnthropicTranslated(w http.ResponseWriter, r *http.Request
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return rerr.Status
 	}
+	applySessionPromptCacheKey(gen, p, sess)
 	upstreamBody, rerr := protocol.EncodeChatRequest(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)

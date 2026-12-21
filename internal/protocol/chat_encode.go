@@ -81,6 +81,9 @@ func EncodeChatRequest(gen *Generation, planned PlannedEffort, upstreamModel str
 	if gen.ParallelToolCalls != nil {
 		body["parallel_tool_calls"] = *gen.ParallelToolCalls
 	}
+	if gen.PromptCacheKey != "" {
+		body["prompt_cache_key"] = gen.PromptCacheKey
+	}
 	// The typed target renders directly: ordinary/Strata named effort as
 	// reasoning_effort, llama disable as the kwargs toggle, and llama
 	// budgets as the exact thinking member. Absent emits nothing.

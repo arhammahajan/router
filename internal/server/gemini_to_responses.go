@@ -68,6 +68,7 @@ func (s *Server) serveGeminiToResponses(w http.ResponseWriter, r *http.Request, 
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status
 	}
+	applySessionPromptCacheKey(gen, p, sess)
 	upstreamBody, rerr := protocol.EncodeResponsesRequest(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectGemini, *rerr)

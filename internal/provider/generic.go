@@ -20,7 +20,8 @@ var genericAllowedKeys = map[string]bool{
 	"drop_params": true, "auth_header": true, "count_tokens": true,
 	"litellm_provider": true, "litellm_kwargs": true,
 	"session_header": true, "session_source_headers": true,
-	"session_prompt_cache_key": true, "session_missing": true,
+	"session_prompt_cache_key": true, "session_body_prompt_cache_key": true,
+	"session_missing": true,
 }
 
 var nativeSessionSources = map[string]bool{
@@ -323,6 +324,13 @@ func fillSessionPolicy(p *Spec, t map[string]any, where string) error {
 		}
 		p.SessionPromptCacheKey = b
 	}
+	if v, ok := t["session_body_prompt_cache_key"]; ok {
+		b, ok := AsBool(v)
+		if !ok {
+			return fmt.Errorf("%s: 'session_body_prompt_cache_key' must be boolean", where)
+		}
+		p.SessionBodyPromptCacheKey = b
+	}
 	if v, ok := t["session_missing"]; ok {
 		s, ok := AsString(v)
 		if !ok || (s != "omit" && s != "reject") {
@@ -335,8 +343,9 @@ func fillSessionPolicy(p *Spec, t map[string]any, where string) error {
 	p.SessionHeader = sessionHeader
 	_, hasSources := t["session_source_headers"]
 	_, hasCacheKey := t["session_prompt_cache_key"]
+	_, hasBodyCacheKey := t["session_body_prompt_cache_key"]
 	_, hasMissing := t["session_missing"]
-	if sessionHeader == "" && (hasSources || hasCacheKey || hasMissing) {
+	if sessionHeader == "" && (hasSources || hasCacheKey || hasBodyCacheKey || hasMissing) {
 		return fmt.Errorf("%s: session policy requires 'session_header'", where)
 	}
 	if sessionHeader != "" && !hasSources {

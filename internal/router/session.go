@@ -9,6 +9,8 @@
 package router
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -225,4 +227,32 @@ func PrepareSession(p *config.Provider, hdr http.Header, body []byte, translated
 		effective = consumePromptCacheKey(body)
 	}
 	return Session{ID: winner, Has: true}, effective, nil
+}
+
+// SessionPromptCacheKey derives the bounded, deterministic prompt_cache_key
+// value emitted in translated OpenAI Chat/Responses bodies when
+// p.SessionBodyPromptCacheKey is enabled and a session identity was selected.
+// It returns "" when disabled or when no session was selected.
+//
+// A provider-namespaced SHA-256 prefix is emitted rather than the raw session
+// identity: router session identities allow up to 256 ASCII characters (and
+// Gemini compat hashes are 72 characters), whereas OpenAI documents
+// prompt_cache_key with a 64-character bound; hashing also keeps client
+// session tokens out of translated JSON bodies and isolates keys per provider
+// while remaining stable across turns and retries.
+//
+// Format: "rtr-pck-" + first 48 lowercase hex chars (192 bits) of
+// SHA-256("router:prompt_cache_key:v1\x00" + p.Name + "\x00" + sess.ID)
+// (56 ASCII characters total).
+func SessionPromptCacheKey(p *config.Provider, sess Session) string {
+	if p == nil || !p.SessionBodyPromptCacheKey || !sess.Has || sess.ID == "" {
+		return ""
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte("router:prompt_cache_key:v1\x00"))
+	_, _ = h.Write([]byte(p.Name))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(sess.ID))
+	sum := h.Sum(nil)
+	return "rtr-pck-" + hex.EncodeToString(sum[:24])
 }
