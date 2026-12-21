@@ -14,6 +14,7 @@ import (
 	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
+	"github.com/arhammahajan/router/internal/telemetry"
 	"github.com/arhammahajan/router/internal/transport"
 )
 
@@ -142,11 +143,16 @@ type responsesStreamCommitter struct {
 	timeout     time.Duration
 	lossHeader  string
 	retryHeader http.Header
+	probe       *telemetry.RequestProbe
 	committed   bool
 	failed      bool
 	events      int
 	failedSent  bool
 	respID      string
+}
+
+func (c *responsesStreamCommitter) ObserveStreamUsage(u protocol.ResponseUsage) {
+	observeStreamUsageProbe(c.probe, u)
 }
 
 func (c *responsesStreamCommitter) Write(p []byte) (int, error) {
@@ -364,6 +370,12 @@ type responsesEchoWriter struct {
 	maxFrame int
 }
 
+func (e *responsesEchoWriter) ObserveStreamUsage(u protocol.ResponseUsage) {
+	if obs, ok := e.dst.(protocol.StreamUsageObserver); ok {
+		obs.ObserveStreamUsage(u)
+	}
+}
+
 func (e *responsesEchoWriter) Write(p []byte) (int, error) {
 	enriched, err := enrichResponsesFrame(p, e.tools, e.choice, e.maxFrame)
 	if err != nil {
@@ -443,6 +455,7 @@ func (s *Server) copyResponsesStream(w http.ResponseWriter, r *http.Request, res
 	committer := &responsesStreamCommitter{
 		w: w, rc: rc, timeout: timeout,
 		lossHeader: lossHeader, retryHeader: res.Header,
+		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}
 	flushFailed := false
@@ -464,7 +477,7 @@ func (s *Server) copyResponsesStream(w http.ResponseWriter, r *http.Request, res
 		}
 	})
 	if rerr != nil || flushFailed || committer.failed {
-		observeStreamRouterError(r.Context(), rerr)
+		observeStreamFailure(r.Context(), tracker, rerr, flushFailed || committer.failed)
 		if !committer.committed {
 			// Pre-commit: ordinary Responses HTTP error, never an empty
 			// 200. A stalled body past the absolute or provider deadline
@@ -491,7 +504,7 @@ func (s *Server) copyResponsesStream(w http.ResponseWriter, r *http.Request, res
 			return 200
 		}
 		if !committer.failedSent {
-			emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw, rerr)
+			emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw, streamErrOrStalled(tracker, rerr))
 		}
 		tracker.Close()
 		return 200
@@ -510,9 +523,15 @@ func (s *Server) copyResponsesStream(w http.ResponseWriter, r *http.Request, res
 func emitResponsesStreamError(c *responsesStreamCommitter, rc *http.ResponseController, timeout time.Duration, publicModel string, toolsRaw, choiceRaw json.RawMessage, rerr *protocol.RouterError) {
 	errCode := "server_error"
 	errMsg := "Upstream stream reported an error"
-	if rerr != nil && rerr.Code == protocol.CodeContextLengthExceeded {
-		errCode = protocol.CodeContextLengthExceeded
-		errMsg = protocol.OpenAIOverflowMessage
+	if rerr != nil {
+		switch rerr.Code {
+		case protocol.CodeContextLengthExceeded:
+			errCode = protocol.CodeContextLengthExceeded
+			errMsg = protocol.OpenAIOverflowMessage
+		case protocol.CodeUpstreamStreamStalled:
+			errCode = protocol.CodeUpstreamStreamStalled
+			errMsg = protocol.MsgUpstreamStreamStalled
+		}
 	}
 	resp := map[string]any{
 		"id": c.respID, "object": "response",

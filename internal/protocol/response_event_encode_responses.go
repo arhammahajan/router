@@ -185,9 +185,15 @@ func (e *ResponsesEventEncoder) AbortWithError(w io.Writer, flush func(), rerr *
 	e.aborted = true
 	errCode := "server_error"
 	errMsg := "Upstream stream reported an error"
-	if rerr != nil && rerr.Code == CodeContextLengthExceeded {
-		errCode = CodeContextLengthExceeded
-		errMsg = OpenAIOverflowMessage
+	if rerr != nil {
+		switch rerr.Code {
+		case CodeContextLengthExceeded:
+			errCode = CodeContextLengthExceeded
+			errMsg = OpenAIOverflowMessage
+		case CodeUpstreamStreamStalled:
+			errCode = CodeUpstreamStreamStalled
+			errMsg = MsgUpstreamStreamStalled
+		}
 	}
 	resp := map[string]any{
 		"id": e.respID, "object": "response",

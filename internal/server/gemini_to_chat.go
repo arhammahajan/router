@@ -12,6 +12,7 @@ import (
 	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
+	"github.com/arhammahajan/router/internal/telemetry"
 	"github.com/arhammahajan/router/internal/transport"
 )
 
@@ -145,9 +146,14 @@ type geminiDownstreamCommitter struct {
 	timeout     time.Duration
 	lossHeader  string
 	retryHeader http.Header
+	probe       *telemetry.RequestProbe
 	sse         bool
 	committed   bool
 	failed      bool
+}
+
+func (c *geminiDownstreamCommitter) ObserveStreamUsage(u protocol.ResponseUsage) {
+	observeStreamUsageProbe(c.probe, u)
 }
 
 func (c *geminiDownstreamCommitter) Write(p []byte) (int, error) {
@@ -220,6 +226,7 @@ func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, re
 	committer := &geminiDownstreamCommitter{
 		w: w, rc: rc, timeout: timeout,
 		lossHeader: lossHeader, retryHeader: res.Header, sse: sse,
+		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}
 	flushFailed := false
@@ -240,7 +247,7 @@ func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, re
 	}
 	rerr := translate(tracker, committer, flush)
 	if rerr != nil || flushFailed || committer.failed {
-		observeStreamRouterError(r.Context(), rerr)
+		observeStreamFailure(r.Context(), tracker, rerr, flushFailed || committer.failed)
 		if !committer.committed {
 			// Pre-commit: ordinary Gemini HTTP error, never an empty 200.
 			// A stalled body past the absolute or provider deadline is a
@@ -267,7 +274,7 @@ func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, re
 		if sse {
 			// Best effort: one sanitized error frame in the google.rpc
 			// shape. No [DONE], no invented STOP or usage.
-			emitGeminiStreamError(committer, rc, timeout, rerr)
+			emitGeminiStreamError(committer, rc, timeout, streamErrOrStalled(tracker, rerr))
 		}
 		// Array framing ends without ']' or a terminal object so the
 		// client detects truncation; never repair or retry.
@@ -282,8 +289,13 @@ func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, re
 // here is terminal.
 func emitGeminiStreamError(c *geminiDownstreamCommitter, rc *http.ResponseController, timeout time.Duration, rerr *protocol.RouterError) {
 	errObj := protocol.RouterError{Status: 502, Code: protocol.CodeUpstreamBad, Msg: "Upstream stream reported an error"}
-	if rerr != nil && rerr.Code == protocol.CodeContextLengthExceeded {
-		errObj = protocol.RouterError{Status: 400, Code: protocol.CodeContextLengthExceeded, Msg: protocol.GeminiOverflowMessage}
+	if rerr != nil {
+		switch rerr.Code {
+		case protocol.CodeContextLengthExceeded:
+			errObj = protocol.RouterError{Status: 400, Code: protocol.CodeContextLengthExceeded, Msg: protocol.GeminiOverflowMessage}
+		case protocol.CodeUpstreamStreamStalled:
+			errObj = protocol.RouterError{Status: 504, Code: protocol.CodeUpstreamStreamStalled, Msg: protocol.MsgUpstreamStreamStalled}
+		}
 	}
 	frame := append([]byte("data: "), geminiErrorPayload(errObj)...)
 	frame = append(frame, '\n', '\n')

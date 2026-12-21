@@ -145,6 +145,11 @@ func TranslateStream(frames FrameSource, dec StreamDecoder, enc EventEncoder, w 
 			if lifecycle.Failed() {
 				return lifecycle.Failure(), false
 			}
+			if ue, ok := ev.(UsageEvent); ok && ue.Terminal() {
+				if obs, ok := w.(StreamUsageObserver); ok {
+					obs.ObserveStreamUsage(ue.Usage)
+				}
+			}
 			if _, terminal := ev.(CompletionEvent); terminal {
 				if i != len(evs)-1 {
 					return &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream sent events after completion"}, false

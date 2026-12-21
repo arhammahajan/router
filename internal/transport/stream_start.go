@@ -75,7 +75,7 @@ func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *h
 			return nil, nil, retryableStatus(retry, http.StatusBadGateway), &attemptError{
 				RouterError: &protocol.RouterError{
 					Status: http.StatusBadGateway,
-					Code:   protocol.CodeUpstreamBad,
+					Code:   protocol.CodeUpstreamTruncated,
 					Msg:    emptyStreamMessage,
 				},
 				retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
@@ -103,7 +103,7 @@ func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *h
 		return nil, nil, retryableStatus(retry, http.StatusBadGateway), &attemptError{
 			RouterError: &protocol.RouterError{
 				Status: http.StatusBadGateway,
-				Code:   protocol.CodeUpstreamBad,
+				Code:   protocol.CodeUpstreamTruncated,
 				Msg:    emptyStreamMessage,
 			},
 			retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),

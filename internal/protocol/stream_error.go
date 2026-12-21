@@ -1,10 +1,27 @@
 package protocol
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/arhammahajan/router/internal/upstreamerr"
 )
+
+// ErrStreamStalled marks an upstream stream that failed to produce its first
+// byte within first_byte_timeout or went silent during a Read after the first
+// byte for longer than stream_idle_timeout.
+var ErrStreamStalled = errors.New("upstream stream stalled")
+
+// MsgUpstreamStreamStalled is the fixed, sanitized error message emitted in
+// post-commit in-band stream stall error frames.
+const MsgUpstreamStreamStalled = "Upstream stream stalled"
+
+// StreamUsageObserver is an optional interface implemented by downstream
+// writers passed to TranslateStream to receive validated terminal ResponseUsage
+// before target projection or stream_options.include_usage omission.
+type StreamUsageObserver interface {
+	ObserveStreamUsage(usage ResponseUsage)
+}
 
 // Fixed, sanitized context-overflow messages for translated error envelopes.
 // Never echo raw upstream error text; Anthropic's counted variant formats
