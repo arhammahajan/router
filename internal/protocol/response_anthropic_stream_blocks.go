@@ -54,13 +54,11 @@ func (d *AnthropicStreamDecoder) handleBlockStart(data string) ([]ResponseEvent,
 	if !ok || isNull(rawCB) {
 		return nil, anthropicStreamBad()
 	}
-	cb, rerr := chatResponseObject(rawCB, map[string]bool{
-		"type": true, "id": true, "name": true, "input": true, "text": true, "citations": true,
-	}, "content_block_start.content_block")
-	if rerr != nil {
-		return nil, rerr
+	var cbProbe map[string]json.RawMessage
+	if err := json.Unmarshal(rawCB, &cbProbe); err != nil || cbProbe == nil {
+		return nil, anthropicStreamBad()
 	}
-	rawType, ok := cb["type"]
+	rawType, ok := cbProbe["type"]
 	if !ok || isNull(rawType) {
 		return nil, anthropicStreamBad()
 	}
@@ -70,13 +68,73 @@ func (d *AnthropicStreamDecoder) handleBlockStart(data string) ([]ResponseEvent,
 	}
 	switch cbType {
 	case "text":
+		cb, rerr := chatResponseObject(rawCB, map[string]bool{
+			"type": true, "text": true, "citations": true,
+		}, "content_block_start.content_block")
+		if rerr != nil {
+			return nil, rerr
+		}
 		return d.openTextBlock(cb, idx)
 	case "tool_use":
+		cb, rerr := chatResponseObject(rawCB, map[string]bool{
+			"type": true, "id": true, "name": true, "input": true,
+		}, "content_block_start.content_block")
+		if rerr != nil {
+			return nil, rerr
+		}
 		return d.openToolBlock(cb, idx)
+	case "thinking":
+		if !d.policy.AllowPrivateReasoningDrop {
+			return nil, anthropicStreamUnrep("content_block_start.content_block.type")
+		}
+		cb, rerr := chatResponseObject(rawCB, map[string]bool{
+			"type": true, "thinking": true, "signature": true,
+		}, "content_block_start.content_block")
+		if rerr != nil {
+			return nil, rerr
+		}
+		rawThink, ok := cb["thinking"]
+		if !ok || isNull(rawThink) {
+			return nil, anthropicStreamBad()
+		}
+		var thought string
+		if err := json.Unmarshal(rawThink, &thought); err != nil {
+			return nil, anthropicStreamBad()
+		}
+		if rawSig, ok := cb["signature"]; ok && !isNull(rawSig) {
+			var sig string
+			if err := json.Unmarshal(rawSig, &sig); err != nil {
+				return nil, anthropicStreamBad()
+			}
+		}
+		d.seenIdx[idx] = true
+		d.blocks[idx] = &anthropicStreamBlock{droppedKind: anthropicDropThinking}
+		return nil, nil
+	case "redacted_thinking":
+		if !d.policy.AllowPrivateReasoningDrop {
+			return nil, anthropicStreamUnrep("content_block_start.content_block.type")
+		}
+		cb, rerr := chatResponseObject(rawCB, map[string]bool{
+			"type": true, "data": true,
+		}, "content_block_start.content_block")
+		if rerr != nil {
+			return nil, rerr
+		}
+		rawData, ok := cb["data"]
+		if !ok || isNull(rawData) {
+			return nil, anthropicStreamBad()
+		}
+		var redacted string
+		if err := json.Unmarshal(rawData, &redacted); err != nil || strings.TrimSpace(redacted) == "" {
+			return nil, anthropicStreamBad()
+		}
+		d.seenIdx[idx] = true
+		d.blocks[idx] = &anthropicStreamBlock{droppedKind: anthropicDropRedacted}
+		return nil, nil
 	default:
-		// Thinking, signatures, media, server/hosted tools and unknown
-		// kinds have no IR form: fail closed, never dropped. The kind
-		// value itself is upstream content and stays out of diagnostics.
+		// Server/hosted tools, media and unknown kinds have no IR form:
+		// fail closed, never dropped. The kind value itself is upstream
+		// content and stays out of diagnostics.
 		return nil, anthropicStreamUnrep("content_block_start.content_block.type")
 	}
 }
@@ -255,7 +313,7 @@ func (d *AnthropicStreamDecoder) handleBlockDelta(data string) ([]ResponseEvent,
 		if rerr != nil {
 			return nil, rerr
 		}
-		if blk.kind != BlockText {
+		if blk.droppedKind != anthropicDropNone || blk.kind != BlockText {
 			return nil, anthropicStreamBad()
 		}
 		rawText, ok := delta["text"]
@@ -279,7 +337,7 @@ func (d *AnthropicStreamDecoder) handleBlockDelta(data string) ([]ResponseEvent,
 		if rerr != nil {
 			return nil, rerr
 		}
-		if blk.kind != BlockTool {
+		if blk.droppedKind != anthropicDropNone || blk.kind != BlockTool {
 			return nil, anthropicStreamBad()
 		}
 		rawFrag, ok := delta["partial_json"]
@@ -304,10 +362,50 @@ func (d *AnthropicStreamDecoder) handleBlockDelta(data string) ([]ResponseEvent,
 			return nil, rerr
 		}
 		return []ResponseEvent{out}, nil
+	case "thinking_delta":
+		if !d.policy.AllowPrivateReasoningDrop {
+			return nil, anthropicStreamUnrep("content_block_delta.delta.type")
+		}
+		delta, rerr := chatResponseObject(rawDelta, map[string]bool{"type": true, "thinking": true}, "content_block_delta.delta")
+		if rerr != nil {
+			return nil, rerr
+		}
+		if blk.droppedKind != anthropicDropThinking {
+			return nil, anthropicStreamBad()
+		}
+		rawThink, ok := delta["thinking"]
+		if !ok || isNull(rawThink) {
+			return nil, anthropicStreamBad()
+		}
+		var thought string
+		if err := json.Unmarshal(rawThink, &thought); err != nil {
+			return nil, anthropicStreamBad()
+		}
+		return nil, nil
+	case "signature_delta":
+		if !d.policy.AllowPrivateReasoningDrop {
+			return nil, anthropicStreamUnrep("content_block_delta.delta.type")
+		}
+		delta, rerr := chatResponseObject(rawDelta, map[string]bool{"type": true, "signature": true}, "content_block_delta.delta")
+		if rerr != nil {
+			return nil, rerr
+		}
+		if blk.droppedKind != anthropicDropThinking {
+			return nil, anthropicStreamBad()
+		}
+		rawSig, ok := delta["signature"]
+		if !ok || isNull(rawSig) {
+			return nil, anthropicStreamBad()
+		}
+		var sig string
+		if err := json.Unmarshal(rawSig, &sig); err != nil {
+			return nil, anthropicStreamBad()
+		}
+		return nil, nil
 	default:
-		// Reasoning, signature, citation and hosted-tool deltas have no
-		// semantic form here. The kind value itself may carry upstream
-		// state and stays out of diagnostics.
+		// Citation and hosted-tool deltas have no semantic form here.
+		// The kind value itself may carry upstream state and stays out
+		// of diagnostics.
 		return nil, anthropicStreamUnrep("content_block_delta.delta.type")
 	}
 }
@@ -345,6 +443,10 @@ func (d *AnthropicStreamDecoder) handleBlockStop(data string) ([]ResponseEvent, 
 	blk, ok := d.blocks[idx]
 	if !ok {
 		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream stream stopped an unknown block"}
+	}
+	if blk.droppedKind != anthropicDropNone {
+		delete(d.blocks, idx)
+		return nil, nil
 	}
 	var evs []ResponseEvent
 	if blk.kind == BlockTool {
@@ -438,7 +540,7 @@ func (d *AnthropicStreamDecoder) handleMessageDelta(data string) ([]ResponseEven
 	if !ok || isNull(rawUsage) {
 		return nil, anthropicStreamBad()
 	}
-	u, rerr := parseAnthropicStreamUsageWithPolicy(rawUsage, "message_delta.usage", false, true, d.gatewayDrop)
+	u, rerr := parseAnthropicStreamUsageWithOptions(rawUsage, "message_delta.usage", false, true, d.policy)
 	if rerr != nil {
 		return nil, rerr
 	}
@@ -450,6 +552,9 @@ func (d *AnthropicStreamDecoder) handleMessageDelta(data string) ([]ResponseEven
 	}
 	if u.hasRead {
 		d.cacheRead, d.hasRead = u.read, true
+	}
+	if u.hasReasoned {
+		d.reasoning, d.hasReasoning = u.reasoning, true
 	}
 	if _, rerr := anthropicStreamPrompt(anthropicStreamUsage{
 		input: d.inputBase, creation: d.cacheCreate, read: d.cacheRead,
@@ -526,6 +631,12 @@ func (d *AnthropicStreamDecoder) handleMessageStop(data string) ([]ResponseEvent
 	}
 	if usage, rerr = usage.WithCache(creation, read); rerr != nil {
 		return nil, rerr
+	}
+	if d.hasReasoning {
+		r := d.reasoning
+		if usage, rerr = usage.WithReasoning(&r); rerr != nil {
+			return nil, rerr
+		}
 	}
 	complete, rerr := NewCompletionEvent(finish)
 	if rerr != nil {

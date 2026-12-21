@@ -928,8 +928,8 @@ func (s *Server) copyNativeStream(w http.ResponseWriter, r *http.Request, res *t
 	}
 }
 
-// serveTranslated decodes Chat, plans losses, encodes Anthropic, dispatches
-// under the absolute deadline and translates the response.
+// serveTranslated decodes Chat, plans reasoning and losses, encodes Anthropic,
+// dispatches under the absolute deadline and translates the response.
 func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *config.Provider,
 	model *config.Model, body []byte, sess router.Session, snap *router.Snapshot) int {
 	lim := protocol.DefaultLimits()
@@ -941,20 +941,19 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 	dest := p.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
 	contract := snap.RequestCapability(model, p)
 	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
-	if gen.Reasoning.IsPresent() {
-		caps := capability.ReasoningFor(contract)
-		scope := provider.ForKind(p.Kind).EffortScope(dest)
-		planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
-		losses = append(losses, planLosses...)
-		requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
-	}
+	// Translated Anthropic destination: client intent and route/provider
+	// defaults/force are planned through the shared Anthropic policy.
+	caps := capability.ReasoningFor(contract)
+	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens, p.IsLossy()))
+	losses = append(losses, planLosses...)
+	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
 	observeRequestParams(r.Context(), report)
-	upstreamBody, rerr := protocol.EncodeAnthropicRequest(gen, model.Upstream)
+	upstreamBody, rerr := protocol.EncodeAnthropicRequestWithPlan(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
@@ -981,9 +980,13 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 			res.Stream.Close()
 		}
 	}()
+	anthPolicy := protocol.AnthropicResponsePolicy{
+		AllowGatewayBillingDrop:   p.IsLossy(),
+		AllowPrivateReasoningDrop: p.IsLossy(),
+	}
 	lossHeader := protocol.EncodeLosses(kept)
 	if !gen.Stream {
-		translated, rerr := protocol.TranslateAnthropicJSONToChatWithPlanAndPolicy(res.Body, model.Name, lim, gen.ToolPlan, p.IsLossy())
+		translated, rerr := protocol.TranslateAnthropicJSONToChatWithPlanAndOptions(res.Body, model.Name, lim, gen.ToolPlan, anthPolicy)
 		if rerr != nil {
 			s.writeChatError(w, *rerr)
 			return rerr.Status
@@ -1009,7 +1012,8 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 	flushFailed := false
 	tr := &protocol.SSETranslator{PublicModel: model.Name,
 		IncludeUsage: gen.StreamIncludeUsage, Limits: lim, Plan: gen.ToolPlan,
-		AllowGatewayBillingDrop: p.IsLossy()}
+		AllowGatewayBillingDrop:   anthPolicy.AllowGatewayBillingDrop,
+		AllowPrivateReasoningDrop: anthPolicy.AllowPrivateReasoningDrop}
 	if rerr := tr.Translate(tracker, committer, func() {
 		if err := rc.Flush(); err != nil {
 			// Sticky downstream failure: mark the writer failed so the

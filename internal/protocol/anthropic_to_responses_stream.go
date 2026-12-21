@@ -32,6 +32,10 @@ type AnthropicToResponsesSSETranslator struct {
 	// (usage.cost, usage.opencode) when true (lossy compatibility).
 	// False keeps the strict 502.
 	AllowGatewayBillingDrop bool
+	// AllowPrivateReasoningDrop validates and drops thinking and
+	// redacted_thinking blocks (and their deltas) and carries scalar
+	// output_tokens_details.thinking_tokens into usage when true.
+	AllowPrivateReasoningDrop bool
 }
 
 // Translate reads Anthropic SSE from r and writes Responses SSE events to
@@ -44,7 +48,10 @@ type AnthropicToResponsesSSETranslator struct {
 // invented after a successful completion.
 func (t *AnthropicToResponsesSSETranslator) Translate(r io.Reader, w io.Writer, flush func()) *RouterError {
 	frames := NewSSEFrameReader(r, t.Limits)
-	var dec StreamDecoder = NewAnthropicStreamDecoderWithPolicy(t.Limits, t.AllowGatewayBillingDrop)
+	var dec StreamDecoder = NewAnthropicStreamDecoderWithOptions(t.Limits, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop:   t.AllowGatewayBillingDrop,
+		AllowPrivateReasoningDrop: t.AllowPrivateReasoningDrop,
+	})
 	if t.Plan != nil {
 		dec = t.Plan.WrapDecoder(dec, t.Limits)
 	}

@@ -30,11 +30,11 @@ package server
 import (
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
-	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
@@ -56,19 +56,24 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 		s.writeIngressError(w, config.DialectGemini, rerr)
 		return rerr.Status
 	}
+	var planned protocol.PlannedEffort
 	if compatEffort.IsPresent() {
 		gen.Reasoning = compatEffort
 	}
 	dest := p.ResolveDialect(config.DialectGemini, model.Dialect)
 	contract := snap.RequestCapability(model, p)
 	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
-	// Deliberate terminal policy: any present intent (compat header or
-	// route/provider default/force) is planned through the shared planner
-	// for the Anthropic destination.
 	if gen.Reasoning.IsPresent() {
-		caps := capability.ReasoningFor(contract)
-		scope := provider.ForKind(p.Kind).EffortScope(dest)
-		planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
+		var planLosses []protocol.Loss
+		if compatEffort.IsPresent() && !slices.Contains(report.ForcesApplied, "reasoning_effort") {
+			// Deliberate terminal policy: the validated compat carrier is
+			// diagnosed dropped through the single shared planner with the
+			// explicit closed compat Anthropic destination.
+			planned, planLosses = protocol.PlanEffort(gen.Reasoning, capability.ReasoningCapabilities{}, protocol.CompatAnthropicRoute())
+		} else {
+			caps := capability.ReasoningFor(contract)
+			planned, planLosses = protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens, p.IsLossy()))
+		}
 		losses = append(losses, planLosses...)
 		requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	}
@@ -78,7 +83,7 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 		return rerr.Status
 	}
 	observeRequestParams(r.Context(), report)
-	upstreamBody, rerr := protocol.EncodeAnthropicRequest(gen, model.Upstream)
+	upstreamBody, rerr := protocol.EncodeAnthropicRequestWithPlan(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status
@@ -109,9 +114,13 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 			res.Stream.Close()
 		}
 	}()
+	anthPolicy := protocol.AnthropicResponsePolicy{
+		AllowGatewayBillingDrop:   p.IsLossy(),
+		AllowPrivateReasoningDrop: p.IsLossy(),
+	}
 	lossHeader := protocol.EncodeLosses(kept)
 	if !gen.Stream {
-		translated, rerr := protocol.TranslateAnthropicJSONToGeminiWithPolicy(res.Body, call.name, lim, p.IsLossy())
+		translated, rerr := protocol.TranslateAnthropicJSONToGeminiWithOptions(res.Body, call.name, lim, anthPolicy)
 		if rerr != nil {
 			s.writeIngressError(w, config.DialectGemini, *rerr)
 			return rerr.Status
@@ -129,21 +138,31 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 		s.writeJSON(w, 200, translated)
 		return 200
 	}
-	return s.copyGeminiToAnthropicStream(w, r, res, call.name, alt == "sse", lossHeader, p.IsLossy())
+	return s.copyGeminiToAnthropicStream(w, r, res, call.name, alt == "sse", lossHeader, anthPolicy)
 }
 
 // copyGeminiToAnthropicStream translates an upstream Anthropic SSE stream
 // into the requested Gemini downstream framing via the canonical shared
 // copy flow. The Anthropic upstream is always SSE, so the client framing
 // selects the translator: SSE (?alt=sse) or the incremental JSON array.
-func (s *Server) copyGeminiToAnthropicStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, sse bool, lossHeader string, allowGatewayDrop bool) int {
+func (s *Server) copyGeminiToAnthropicStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, sse bool, lossHeader string, anthPolicy protocol.AnthropicResponsePolicy) int {
 	lim := protocol.DefaultLimits()
 	var translate func(io.Reader, io.Writer, func()) *protocol.RouterError
 	if sse {
-		tr := &protocol.AnthropicToGeminiSSETranslator{PublicModel: publicModel, Limits: lim, AllowGatewayBillingDrop: allowGatewayDrop}
+		tr := &protocol.AnthropicToGeminiSSETranslator{
+			PublicModel:               publicModel,
+			Limits:                    lim,
+			AllowGatewayBillingDrop:   anthPolicy.AllowGatewayBillingDrop,
+			AllowPrivateReasoningDrop: anthPolicy.AllowPrivateReasoningDrop,
+		}
 		translate = tr.Translate
 	} else {
-		tr := &protocol.AnthropicToGeminiJSONArrayTranslator{PublicModel: publicModel, Limits: lim, AllowGatewayBillingDrop: allowGatewayDrop}
+		tr := &protocol.AnthropicToGeminiJSONArrayTranslator{
+			PublicModel:               publicModel,
+			Limits:                    lim,
+			AllowGatewayBillingDrop:   anthPolicy.AllowGatewayBillingDrop,
+			AllowPrivateReasoningDrop: anthPolicy.AllowPrivateReasoningDrop,
+		}
 		translate = tr.Translate
 	}
 	return s.copyGeminiDownstream(w, r, res, sse, lossHeader, translate)

@@ -276,27 +276,24 @@ func TestRREncoderEmitsRealReasoningEffort(t *testing.T) {
 }
 
 func TestRROtherDestLossUnchanged(t *testing.T) {
-	// Same Chat body on the Anthropic-destination decoder must NOT decode an
-	// intent: reasoning_effort stays a diagnosed loss there.
-	_, losses, rerr := DecodeChatRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"medium"}`), DefaultLimits())
+	// Chat body on the Anthropic-destination decoder now decodes
+	// reasoning_effort into the closed Chat-origin intent for PlanEffort.
+	g, losses, rerr := DecodeChatRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"medium"}`), DefaultLimits())
 	if rerr != nil {
 		t.Fatalf("anthropic-dest decode: %v", rerr)
 	}
-	found := false
-	for _, l := range losses {
-		if l.Field == "reasoning_effort" {
-			found = true
-		}
+	if len(losses) != 0 {
+		t.Fatalf("anthropic-dest reasoning_effort must emit no decode loss: %v", losses)
 	}
-	if !found {
-		t.Fatalf("other dest must retain diagnosed loss: %v", losses)
+	if lvl, ok := g.Reasoning.Level(); !ok || lvl != "medium" || g.Reasoning.Origin() != "reasoning_effort" {
+		t.Fatalf("anthropic-dest intent: %+v", g.Reasoning)
 	}
 	// Responses-dest decoder still diagnoses stop exactly as before.
 	_, losses, rerr = DecodeChatForResponses([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"medium","stop":"x"}`), DefaultLimits())
 	if rerr != nil {
 		t.Fatalf("stop decode: %v", rerr)
 	}
-	found = false
+	found := false
 	for _, l := range losses {
 		if l.Field == "stop" {
 			found = true

@@ -555,7 +555,45 @@ func applyNativeAnthropicEffort(
 		return true, nil, true, nil
 	}
 
-	return drop("no reviewed Anthropic wire mapping for this effort level")
+	// No declared adaptive/native control: share the translated Anthropic
+	// planner's reviewed budget table (thinking: {type: "enabled",
+	// budget_tokens: N}, fitted below the request's max_tokens). Native
+	// passthrough returns thinking blocks verbatim to an Anthropic client,
+	// so the translated strict-mode refusal does not apply here.
+	intent, ok := protocol.NewChatEffort(level)
+	if !ok {
+		return drop("no reviewed Anthropic wire mapping for this effort level")
+	}
+	var maxTokens *int
+	if raw, ok := top["max_tokens"]; ok && !isNullRaw(raw) {
+		var n int
+		if err := json.Unmarshal(raw, &n); err == nil && n > 0 {
+			maxTokens = &n
+		}
+	}
+	planned, planLosses := protocol.PlanEffort(intent, caps, protocol.OrdinaryAnthropicRoute(maxTokens, true))
+	budget, ok := planned.Budget()
+	if !ok {
+		stripExisting()
+		if len(planLosses) == 0 {
+			planLosses = []protocol.Loss{{Field: "reasoning_effort", Reason: "no reviewed Anthropic wire mapping for this effort level", Action: "dropped"}}
+		}
+		return mutated, planLosses, false, nil
+	}
+	thinkRaw, err := json.Marshal(map[string]any{"type": "enabled", "budget_tokens": budget})
+	if err != nil {
+		return false, nil, false, &protocol.RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+	}
+	top["thinking"] = thinkRaw
+	if outCfg != nil && hasKey(outCfg, "effort") {
+		delete(outCfg, "effort")
+		if len(outCfg) == 0 {
+			delete(top, "output_config")
+		} else if enc, err := json.Marshal(outCfg); err == nil {
+			top["output_config"] = enc
+		}
+	}
+	return true, planLosses, true, nil
 }
 
 func setAnthropicAdaptiveEffort(top map[string]json.RawMessage, outCfg map[string]json.RawMessage, wire string) *protocol.RouterError {

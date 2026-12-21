@@ -236,3 +236,30 @@ func TestApplyNativeGeminiSnakeCaseAndThinkingConfig(t *testing.T) {
 		t.Fatalf("expected strict 400 for Gemini max effort, got %+v", rerr3)
 	}
 }
+
+func TestApplyNativeAnthropicUnknownCapabilityUsesSharedBudgetTable(t *testing.T) {
+	raw := []byte(`{"model":"claude","max_tokens":8000,"messages":[{"role":"user","content":"hi"}],"output_config":{"format":{"type":"json_schema","schema":{}}}}`)
+	cfg := Config{Defaults: Params{ReasoningEffort: strPtr("medium")}}
+	out, losses, rep, rerr := ApplyNative(DialectAnthropic, raw, cfg, capability.Empty(DialectAnthropic), protocol.CompatAnthropicRoute(), false)
+	if rerr != nil || len(losses) != 0 || rep.EffectiveEffort != "medium" {
+		t.Fatalf("unknown-capability native effort: losses=%+v rep=%+v err=%v", losses, rep, rerr)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	think, _ := got["thinking"].(map[string]any)
+	if think["type"] != "enabled" || think["budget_tokens"] != float64(2048) {
+		t.Fatalf("thinking = %v, want enabled/2048", got["thinking"])
+	}
+	if oc, _ := got["output_config"].(map[string]any); oc == nil || oc["format"] == nil {
+		t.Fatalf("output_config siblings must be preserved: %v", got["output_config"])
+	}
+
+	// max_tokens at or below the 1024 floor cannot host a thinking budget: dropped with a loss, body unchanged.
+	small := []byte(`{"model":"claude","max_tokens":512,"messages":[{"role":"user","content":"hi"}]}`)
+	out, losses, rep, rerr = ApplyNative(DialectAnthropic, small, cfg, capability.Empty(DialectAnthropic), protocol.CompatAnthropicRoute(), true)
+	if rerr != nil || len(losses) != 1 || rep.AnyApplied() || !bytes.Equal(out, small) {
+		t.Fatalf("small max_tokens: losses=%+v rep=%+v err=%v out=%s", losses, rep, rerr, out)
+	}
+}

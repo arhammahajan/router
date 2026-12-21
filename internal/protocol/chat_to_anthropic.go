@@ -5,6 +5,7 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -15,8 +16,29 @@ const DefaultAnthropicMaxTokens = 4096
 // AnthropicVersion is the default anthropic-version header.
 const AnthropicVersion = "2023-06-01"
 
-// EncodeAnthropicRequest renders the IR as an Anthropic Messages request body.
+// EncodeAnthropicRequest renders the IR as an Anthropic Messages request body
+// with no planned reasoning control.
 func EncodeAnthropicRequest(g *Generation, upstreamModel string) ([]byte, *RouterError) {
+	return EncodeAnthropicRequestWithPlan(g, AbsentEffort(), upstreamModel)
+}
+
+// EncodeAnthropicRequestWithPlan renders the IR plus the typed planned
+// Anthropic reasoning target as an Anthropic Messages request body.
+//
+// Planned target wire shapes:
+//   - EffortAbsent: neither thinking nor output_config is emitted.
+//   - EffortOff: thinking: {"type": "disabled"}.
+//   - EffortNamed: thinking: {"type": "adaptive"} plus
+//     output_config: {"effort": <level>}.
+//   - EffortBudget: thinking: {"type": "enabled", "budget_tokens": N}.
+//
+// When g.MaxTokens is absent and a planned budget is at least
+// DefaultAnthropicMaxTokens (4096), the bridge-default max_tokens is raised
+// to budget + DefaultAnthropicMaxTokens so Anthropic's budget_tokens <
+// max_tokens requirement holds while preserving output headroom. An explicit
+// g.MaxTokens is never inflated here; the planner clamps or drops the budget
+// against it under the strict/lossy policy.
+func EncodeAnthropicRequestWithPlan(g *Generation, planned PlannedEffort, upstreamModel string) ([]byte, *RouterError) {
 	system, msgs, rerr := encodeAnthropicMessages(g.Messages)
 	if rerr != nil {
 		return nil, rerr
@@ -24,6 +46,11 @@ func EncodeAnthropicRequest(g *Generation, upstreamModel string) ([]byte, *Route
 	maxTokens := DefaultAnthropicMaxTokens
 	if g.MaxTokens != nil {
 		maxTokens = *g.MaxTokens
+	} else if budget, ok := planned.Budget(); ok && budget >= int64(maxTokens) {
+		if budget > math.MaxInt32-DefaultAnthropicMaxTokens {
+			return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+		}
+		maxTokens = int(budget) + DefaultAnthropicMaxTokens
 	}
 	body := map[string]any{
 		"model":      upstreamModel,
@@ -45,6 +72,29 @@ func EncodeAnthropicRequest(g *Generation, upstreamModel string) ([]byte, *Route
 	}
 	if len(g.Stop) > 0 {
 		body["stop_sequences"] = g.Stop
+	}
+	switch planned.Kind() {
+	case EffortAbsent:
+	case EffortOff:
+		body["thinking"] = map[string]any{"type": "disabled"}
+	case EffortNamed:
+		level, ok := planned.Effort()
+		if !ok || level == "" {
+			return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+		}
+		body["thinking"] = map[string]any{"type": "adaptive"}
+		body["output_config"] = map[string]any{"effort": level}
+	case EffortBudget:
+		budget, ok := planned.Budget()
+		if !ok || budget < AnthropicMinThinkingBudget || budget >= int64(maxTokens) {
+			return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+		}
+		body["thinking"] = map[string]any{
+			"type":          "enabled",
+			"budget_tokens": budget,
+		}
+	default:
+		return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
 	}
 	if len(g.Tools) > 0 {
 		tools := make([]any, 0, len(g.Tools))

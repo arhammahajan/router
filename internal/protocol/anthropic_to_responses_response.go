@@ -30,7 +30,15 @@ func TranslateAnthropicJSONToResponses(raw []byte, publicModel string, lim Limit
 // response with narrow gateway-billing policy: allowDrop drops validated
 // usage.cost/usage.opencode, false keeps the strict 502.
 func TranslateAnthropicJSONToResponsesWithPolicy(raw []byte, publicModel string, lim Limits, allowDrop bool) ([]byte, *RouterError) {
-	resp, rerr := DecodeAnthropicResponseWithPolicy(raw, lim, allowDrop)
+	return TranslateAnthropicJSONToResponsesWithOptions(raw, publicModel, lim, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop: allowDrop,
+	})
+}
+
+// TranslateAnthropicJSONToResponsesWithOptions converts one Anthropic response
+// under the explicit lossy response policy options.
+func TranslateAnthropicJSONToResponsesWithOptions(raw []byte, publicModel string, lim Limits, policy AnthropicResponsePolicy) ([]byte, *RouterError) {
+	resp, rerr := DecodeAnthropicResponseWithOptions(raw, lim, policy)
 	if rerr != nil {
 		return nil, rerr
 	}

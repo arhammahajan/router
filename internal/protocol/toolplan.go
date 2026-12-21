@@ -331,7 +331,16 @@ func TranslateAnthropicJSONToResponsesWithPlan(raw []byte, publicModel string, l
 // identities, and renders the Responses envelope. allowDrop drops
 // validated usage.cost/usage.opencode, false keeps the strict 502.
 func TranslateAnthropicJSONToResponsesWithPlanAndPolicy(raw []byte, publicModel string, lim Limits, plan *ToolPlan, allowDrop bool) ([]byte, *RouterError) {
-	resp, rerr := DecodeAnthropicResponseWithPolicy(raw, lim, allowDrop)
+	return TranslateAnthropicJSONToResponsesWithPlanAndOptions(raw, publicModel, lim, plan, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop: allowDrop,
+	})
+}
+
+// TranslateAnthropicJSONToResponsesWithPlanAndOptions decodes one Anthropic
+// response under the explicit lossy policy options, restores namespace
+// identities, and renders the Responses envelope.
+func TranslateAnthropicJSONToResponsesWithPlanAndOptions(raw []byte, publicModel string, lim Limits, plan *ToolPlan, policy AnthropicResponsePolicy) ([]byte, *RouterError) {
+	resp, rerr := DecodeAnthropicResponseWithOptions(raw, lim, policy)
 	if rerr != nil {
 		return nil, rerr
 	}

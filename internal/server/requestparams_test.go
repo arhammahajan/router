@@ -442,7 +442,8 @@ func TestRequestParamsTranslatedEffortOnAnthropicRouteStrictVsLossy(t *testing.T
 		))
 	}
 
-	// Strict: PlanEffort diagnoses no reviewed Anthropic wire mapping -> 400 translation_loss before I/O.
+	// Strict: enabling Anthropic thinking on a strict translated route is
+	// refused before I/O (thinking blocks would fail the strict decoder).
 	rec := rpPostJSON(t, makeSrv(false), "/v1/chat/completions", `{"model":"claude-effort","messages":[{"role":"user","content":"hi"}]}`)
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "translation_loss") {
 		t.Fatalf("strict chat->anth default effort = %d %s, want 400 translation_loss", rec.Code, rec.Body.String())
@@ -451,13 +452,22 @@ func TestRequestParamsTranslatedEffortOnAnthropicRouteStrictVsLossy(t *testing.T
 		t.Fatalf("strict refusal must not call upstream")
 	}
 
-	// Lossy: drops effort and emits X-Model-Router-Loss.
+	// Lossy: the route default maps through the shared Anthropic planner to
+	// an enabled thinking budget with no loss.
 	rec = rpPostJSON(t, makeSrv(true), "/v1/chat/completions", `{"model":"claude-effort","messages":[{"role":"user","content":"hi"}]}`)
 	if rec.Code != 200 {
 		t.Fatalf("lossy chat->anth default effort status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Header().Get("X-Model-Router-Loss"), `"field":"reasoning_effort"`) {
-		t.Fatalf("expected reasoning_effort loss header, got %q", rec.Header().Get("X-Model-Router-Loss"))
+	if h := rec.Header().Get("X-Model-Router-Loss"); h != "" {
+		t.Fatalf("unexpected loss header %q", h)
+	}
+	got := decodeJSONMap(t, anthCap.lastBody())
+	think, _ := got["thinking"].(map[string]any)
+	if think["type"] != "enabled" || think["budget_tokens"] != float64(1024) {
+		t.Fatalf("lossy chat->anth default effort thinking = %v, want enabled/1024", got["thinking"])
+	}
+	if mt, _ := got["max_tokens"].(float64); mt <= 1024 {
+		t.Fatalf("max_tokens %v must exceed the thinking budget", got["max_tokens"])
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
-	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
@@ -42,20 +41,19 @@ func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Reques
 	dest := p.ResolveDialect(config.DialectOpenAIResponses, model.Dialect)
 	contract := snap.RequestCapability(model, p)
 	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
-	if gen.Reasoning.IsPresent() {
-		caps := capability.ReasoningFor(contract)
-		scope := provider.ForKind(p.Kind).EffortScope(dest)
-		planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
-		losses = append(losses, planLosses...)
-		requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
-	}
+	// Translated Anthropic destination: client intent and route/provider
+	// defaults/force are planned through the shared Anthropic policy.
+	caps := capability.ReasoningFor(contract)
+	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens, p.IsLossy()))
+	losses = append(losses, planLosses...)
+	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
 	}
 	observeRequestParams(r.Context(), report)
-	upstreamBody, rerr := protocol.EncodeAnthropicRequest(gen, model.Upstream)
+	upstreamBody, rerr := protocol.EncodeAnthropicRequestWithPlan(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
@@ -83,9 +81,13 @@ func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Reques
 			res.Stream.Close()
 		}
 	}()
+	anthPolicy := protocol.AnthropicResponsePolicy{
+		AllowGatewayBillingDrop:   p.IsLossy(),
+		AllowPrivateReasoningDrop: p.IsLossy(),
+	}
 	lossHeader := protocol.EncodeLosses(kept)
 	if !gen.Stream {
-		translated, rerr := protocol.TranslateAnthropicJSONToResponsesWithPlanAndPolicy(res.Body, model.Name, lim, gen.ToolPlan, p.IsLossy())
+		translated, rerr := protocol.TranslateAnthropicJSONToResponsesWithPlanAndOptions(res.Body, model.Name, lim, gen.ToolPlan, anthPolicy)
 		if rerr != nil {
 			s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 			return rerr.Status
@@ -104,7 +106,7 @@ func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Reques
 		s.writeJSON(w, 200, enriched)
 		return 200
 	}
-	return s.copyResponsesToAnthropicStream(w, r, res, model.Name, lossHeader, gen, p.IsLossy())
+	return s.copyResponsesToAnthropicStream(w, r, res, model.Name, lossHeader, gen, anthPolicy)
 }
 
 // copyResponsesToAnthropicStream translates an upstream Anthropic SSE stream
@@ -112,7 +114,7 @@ func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Reques
 // writes. It never buffers the whole generation and never repairs/retries.
 // The Responses downstream committer, validated tools/tool_choice echo and
 // single response.failed fallback are shared with the Chat-source path.
-func (s *Server) copyResponsesToAnthropicStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel, lossHeader string, gen *protocol.Generation, allowGatewayDrop bool) int {
+func (s *Server) copyResponsesToAnthropicStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel, lossHeader string, gen *protocol.Generation, anthPolicy protocol.AnthropicResponsePolicy) int {
 	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	rc := http.NewResponseController(w)
 	// The write deadline always resets for keep-alive reuse, including the
@@ -127,7 +129,13 @@ func (s *Server) copyResponsesToAnthropicStream(w http.ResponseWriter, r *http.R
 	tracker := &anthropicStreamReadTracker{src: res.Stream}
 	flushFailed := false
 	lim := protocol.DefaultLimits()
-	tr := &protocol.AnthropicToResponsesSSETranslator{PublicModel: publicModel, Limits: lim, Plan: gen.ToolPlan, AllowGatewayBillingDrop: allowGatewayDrop}
+	tr := &protocol.AnthropicToResponsesSSETranslator{
+		PublicModel:               publicModel,
+		Limits:                    lim,
+		Plan:                      gen.ToolPlan,
+		AllowGatewayBillingDrop:   anthPolicy.AllowGatewayBillingDrop,
+		AllowPrivateReasoningDrop: anthPolicy.AllowPrivateReasoningDrop,
+	}
 	toolsRaw, choiceRaw := responsesRequestEcho(gen)
 	echo := &responsesEchoWriter{dst: committer, tools: toolsRaw, choice: choiceRaw, maxFrame: lim.MaxFrameBytes}
 	rerr := tr.Translate(tracker, echo, func() {

@@ -77,11 +77,25 @@ import (
 // anthropicIRUsage is the parsed scalar accounting of one Anthropic usage
 // object with presence: input/output are required wire counters, creation
 // and read are optional shares (nil when the wire omitted them or sent an
-// explicit null). Scalar reasoning has no Anthropic usage field: it would
-// have to be invented, so there is no bucket here.
+// explicit null), and reasoning carries output_tokens_details.thinking_tokens
+// when reported under the lossy private-reasoning policy.
 type anthropicIRUsage struct {
 	input, output  int
 	creation, read *int
+	reasoning      *int
+}
+
+// AnthropicResponsePolicy selects narrow lossy exclusions when decoding an
+// Anthropic Messages upstream response. The zero value is strict fail-closed.
+type AnthropicResponsePolicy struct {
+	// AllowGatewayBillingDrop drops validated gateway billing metadata
+	// (usage.cost, usage.opencode) when true.
+	AllowGatewayBillingDrop bool
+	// AllowPrivateReasoningDrop validates and drops thinking and
+	// redacted_thinking content blocks (and their streaming deltas), and
+	// carries scalar output_tokens_details.thinking_tokens into canonical
+	// usage.Reasoning when true.
+	AllowPrivateReasoningDrop bool
 }
 
 // DecodeAnthropicResponse parses one Anthropic Messages complete response
@@ -91,12 +105,11 @@ type anthropicIRUsage struct {
 // targets diverge (stop_sequence, refusal, call-less tool_use) are carried
 // as Finish provenance for CheckRepresentable.
 //
-// Gateway billing metadata (usage.cost, usage.opencode) is strict by
-// default: present non-null members fail closed. Use
-// DecodeAnthropicResponseWithPolicy with allowDrop for the lossy
-// compatibility exclusion (validated shape, dropped, never forwarded).
+// Gateway billing metadata (usage.cost, usage.opencode) and private thinking
+// blocks are strict by default: present non-null members fail closed. Use
+// DecodeAnthropicResponseWithOptions for lossy exclusions.
 func DecodeAnthropicResponse(raw []byte, lim Limits) (Response, *RouterError) {
-	return decodeAnthropicResponseWithPolicy(raw, lim, false)
+	return decodeAnthropicResponseWithOptions(raw, lim, AnthropicResponsePolicy{})
 }
 
 // DecodeAnthropicResponseWithPolicy parses one Anthropic complete response
@@ -106,10 +119,20 @@ func DecodeAnthropicResponse(raw []byte, lim Limits) (Response, *RouterError) {
 // modes. Authoritative output/cache counters and terminal verification are
 // unchanged.
 func DecodeAnthropicResponseWithPolicy(raw []byte, lim Limits, allowDrop bool) (Response, *RouterError) {
-	return decodeAnthropicResponseWithPolicy(raw, lim, allowDrop)
+	return decodeAnthropicResponseWithOptions(raw, lim, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop: allowDrop,
+	})
 }
 
-func decodeAnthropicResponseWithPolicy(raw []byte, lim Limits, allowDrop bool) (Response, *RouterError) {
+// DecodeAnthropicResponseWithOptions parses one Anthropic complete response
+// under the explicit lossy policy options. Strict (zero value) fails closed
+// on gateway billing metadata, thinking/redacted_thinking blocks, and
+// nonzero thinking_tokens breakdowns.
+func DecodeAnthropicResponseWithOptions(raw []byte, lim Limits, policy AnthropicResponsePolicy) (Response, *RouterError) {
+	return decodeAnthropicResponseWithOptions(raw, lim, policy)
+}
+
+func decodeAnthropicResponseWithOptions(raw []byte, lim Limits, policy AnthropicResponsePolicy) (Response, *RouterError) {
 	bad := &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned an invalid response"}
 	obj, rerr := chatResponseObject(raw, map[string]bool{
 		"id": true, "type": true, "role": true, "model": true,
@@ -164,7 +187,7 @@ func decodeAnthropicResponseWithPolicy(raw []byte, lim Limits, allowDrop bool) (
 	if !ok || isNull(rawUsage) {
 		return Response{}, bad
 	}
-	scalars, rerr := parseAnthropicIRUsageWithPolicy(rawUsage, allowDrop)
+	scalars, rerr := parseAnthropicIRUsageWithOptions(rawUsage, policy)
 	if rerr != nil {
 		return Response{}, rerr
 	}
@@ -183,6 +206,9 @@ func decodeAnthropicResponseWithPolicy(raw []byte, lim Limits, allowDrop bool) (
 	if usage, rerr = usage.WithCache(scalars.creation, scalars.read); rerr != nil {
 		return Response{}, rerr
 	}
+	if usage, rerr = usage.WithReasoning(scalars.reasoning); rerr != nil {
+		return Response{}, rerr
+	}
 	rawContent, ok := obj["content"]
 	if !ok || isNull(rawContent) {
 		return Response{}, bad
@@ -191,7 +217,7 @@ func decodeAnthropicResponseWithPolicy(raw []byte, lim Limits, allowDrop bool) (
 	if err := json.Unmarshal(rawContent, &blocks); err != nil || blocks == nil {
 		return Response{}, bad
 	}
-	items, rerr := decodeAnthropicContent(blocks, lim)
+	items, rerr := decodeAnthropicContentWithPolicy(blocks, lim, policy.AllowPrivateReasoningDrop)
 	if rerr != nil {
 		return Response{}, rerr
 	}
@@ -289,14 +315,16 @@ func decodeAnthropicStopDetails(raw json.RawMessage, stop string) *RouterError {
 	return nil
 }
 
-// decodeAnthropicContent validates Anthropic content blocks in order and
-// returns one IR item per block, preserving the upstream order one-to-one
-// (a tool-first response keeps its tool item before later text). Text
-// blocks allow only type/text/citations; tool_use blocks allow only
-// type/id/name/input; cross-kind and unknown members fail closed. Thinking,
-// redacted thinking, server tools, media and any other unrepresentable
-// block type fail closed, never dropped.
-func decodeAnthropicContent(blocks []json.RawMessage, lim Limits) ([]ResponseItem, *RouterError) {
+// decodeAnthropicContentWithPolicy validates Anthropic content blocks in
+// order and returns one IR item per representable block, preserving the
+// upstream order one-to-one (a tool-first response keeps its tool item
+// before later text). Text blocks allow only type/text/citations; tool_use
+// blocks allow only type/id/name/input; cross-kind and unknown members fail
+// closed. Under allowPrivateDrop (lossy mode), thinking and
+// redacted_thinking blocks are validated for closed shape and dropped;
+// under strict mode they fail closed. Server tools, media and any other
+// unrepresentable block type fail closed in both modes.
+func decodeAnthropicContentWithPolicy(blocks []json.RawMessage, lim Limits, allowPrivateDrop bool) ([]ResponseItem, *RouterError) {
 	bad := &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned an invalid response"}
 	unrep := func(what string) *RouterError {
 		return &RouterError{Status: 502, Code: CodeUpstreamBad,
@@ -392,6 +420,48 @@ func decodeAnthropicContent(blocks []json.RawMessage, lim Limits) ([]ResponseIte
 			items = append(items, ToolCallItem{
 				ID: ItemID(fmt.Sprintf("b%d", len(items))), CallID: CallID(toolID), Name: toolName, Arguments: args,
 			})
+		case "thinking":
+			if !allowPrivateDrop {
+				return nil, unrep(what + ".type")
+			}
+			b, rerr := chatResponseObject(braw, map[string]bool{
+				"type": true, "thinking": true, "signature": true,
+			}, what)
+			if rerr != nil {
+				return nil, rerr
+			}
+			rawThink, ok := b["thinking"]
+			if !ok || isNull(rawThink) {
+				return nil, bad
+			}
+			var thought string
+			if err := json.Unmarshal(rawThink, &thought); err != nil {
+				return nil, bad
+			}
+			if rawSig, ok := b["signature"]; ok && !isNull(rawSig) {
+				var sig string
+				if err := json.Unmarshal(rawSig, &sig); err != nil {
+					return nil, bad
+				}
+			}
+		case "redacted_thinking":
+			if !allowPrivateDrop {
+				return nil, unrep(what + ".type")
+			}
+			b, rerr := chatResponseObject(braw, map[string]bool{
+				"type": true, "data": true,
+			}, what)
+			if rerr != nil {
+				return nil, rerr
+			}
+			rawData, ok := b["data"]
+			if !ok || isNull(rawData) {
+				return nil, bad
+			}
+			var data string
+			if err := json.Unmarshal(rawData, &data); err != nil || strings.TrimSpace(data) == "" {
+				return nil, bad
+			}
 		default:
 			return nil, unrep(what + ".type")
 		}
@@ -438,6 +508,40 @@ func anthropicEmptyUsageEcho(key string, raw json.RawMessage, creation int) bool
 	return true
 }
 
+// parseAnthropicThinkingTokens validates usage.output_tokens_details when
+// present and non-null: closed object containing only thinking_tokens as a
+// non-negative integer. Zero is accepted in both strict and lossy modes as
+// an empty echo; nonzero requires allowPrivateDrop (strict fails closed
+// with a value-free path).
+func parseAnthropicThinkingTokens(raw json.RawMessage, what string, allowPrivateDrop bool) (*int, *RouterError) {
+	if len(raw) == 0 || isNull(raw) {
+		return nil, nil
+	}
+	unrep := func(path string) *RouterError {
+		return &RouterError{Status: 502, Code: CodeUpstreamBad,
+			Msg: fmt.Sprintf("Upstream response feature %q has no representation", path)}
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil || len(fields) != 1 {
+		return nil, unrep(what)
+	}
+	rawTok, ok := fields["thinking_tokens"]
+	if !ok || isNull(rawTok) {
+		return nil, unrep(what)
+	}
+	n, rerr := responseInt(rawTok)
+	if rerr != nil {
+		return nil, unrep(what)
+	}
+	if n == 0 {
+		return nil, nil
+	}
+	if !allowPrivateDrop {
+		return nil, unrep(what)
+	}
+	return &n, nil
+}
+
 // parseAnthropicIRUsage validates one Anthropic usage object and returns its
 // scalar components with presence. input_tokens and output_tokens are
 // required as non-null integers (a complete Message needs both); the cache
@@ -448,16 +552,20 @@ func anthropicEmptyUsageEcho(key string, raw json.RawMessage, creation int) bool
 // Responses rows) and its identical Gemini-row copy with neutral
 // diagnostics.
 //
-// Gateway billing metadata (cost, opencode) is strict by default; see
-// parseAnthropicIRUsageWithPolicy for the lossy exclusion.
+// Gateway billing metadata (cost, opencode) and nonzero thinking_tokens
+// breakdowns are strict by default; see parseAnthropicIRUsageWithOptions.
 func parseAnthropicIRUsage(raw json.RawMessage) (anthropicIRUsage, *RouterError) {
-	return parseAnthropicIRUsageWithPolicy(raw, false)
+	return parseAnthropicIRUsageWithOptions(raw, AnthropicResponsePolicy{})
 }
 
 // parseAnthropicIRUsageWithPolicy validates one Anthropic usage object with
 // narrow gateway-billing policy: allowDrop drops validated cost/opencode,
 // false keeps the strict 502. Authoritative counters are unchanged.
 func parseAnthropicIRUsageWithPolicy(raw json.RawMessage, allowDrop bool) (anthropicIRUsage, *RouterError) {
+	return parseAnthropicIRUsageWithOptions(raw, AnthropicResponsePolicy{AllowGatewayBillingDrop: allowDrop})
+}
+
+func parseAnthropicIRUsageWithOptions(raw json.RawMessage, policy AnthropicResponsePolicy) (anthropicIRUsage, *RouterError) {
 	var u anthropicIRUsage
 	bad := &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned an invalid response"}
 	unrep := func(what string) *RouterError {
@@ -475,7 +583,7 @@ func parseAnthropicIRUsageWithPolicy(raw json.RawMessage, allowDrop bool) (anthr
 	if rerr != nil {
 		return u, rerr
 	}
-	if rerr := validateGatewayBillingMetadata(obj, "response.usage", allowDrop); rerr != nil {
+	if rerr := validateGatewayBillingMetadata(obj, "response.usage", policy.AllowGatewayBillingDrop); rerr != nil {
 		return u, rerr
 	}
 	for _, k := range []string{"input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"} {
@@ -505,7 +613,17 @@ func parseAnthropicIRUsageWithPolicy(raw json.RawMessage, allowDrop bool) (anthr
 	if u.creation != nil {
 		creation = *u.creation
 	}
+	if rawDetails, ok := obj["output_tokens_details"]; ok && !isNull(rawDetails) {
+		thinkingTok, rerr := parseAnthropicThinkingTokens(rawDetails, "response.usage.output_tokens_details", policy.AllowPrivateReasoningDrop)
+		if rerr != nil {
+			return u, rerr
+		}
+		u.reasoning = thinkingTok
+	}
 	for k := range obj {
+		if k == "output_tokens_details" {
+			continue
+		}
 		if anthropicNullAbsent[k] {
 			if v := obj[k]; !isNull(v) && !anthropicEmptyUsageEcho(k, v, creation) {
 				return u, unrep("response.usage." + k)

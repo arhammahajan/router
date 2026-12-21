@@ -85,7 +85,15 @@ func TranslateAnthropicJSON(raw []byte, publicModel string, lim Limits) ([]byte,
 // narrow gateway-billing policy: allowDrop drops validated
 // usage.cost/usage.opencode, false keeps the strict 502.
 func TranslateAnthropicJSONWithPolicy(raw []byte, publicModel string, lim Limits, allowDrop bool) ([]byte, *RouterError) {
-	resp, rerr := DecodeAnthropicResponseWithPolicy(raw, lim, allowDrop)
+	return TranslateAnthropicJSONWithOptions(raw, publicModel, lim, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop: allowDrop,
+	})
+}
+
+// TranslateAnthropicJSONWithOptions converts one Anthropic response under the
+// explicit lossy response policy options.
+func TranslateAnthropicJSONWithOptions(raw []byte, publicModel string, lim Limits, policy AnthropicResponsePolicy) ([]byte, *RouterError) {
+	resp, rerr := DecodeAnthropicResponseWithOptions(raw, lim, policy)
 	if rerr != nil {
 		return nil, rerr
 	}
@@ -117,6 +125,10 @@ type SSETranslator struct {
 	// (usage.cost, usage.opencode) when true (lossy compatibility).
 	// False keeps the strict 502.
 	AllowGatewayBillingDrop bool
+	// AllowPrivateReasoningDrop validates and drops thinking and
+	// redacted_thinking blocks (and their deltas) and carries scalar
+	// output_tokens_details.thinking_tokens into usage when true.
+	AllowPrivateReasoningDrop bool
 }
 
 // Translate reads Anthropic SSE from r and writes Chat SSE frames to w,
@@ -125,7 +137,10 @@ type SSETranslator struct {
 // event is an error.
 func (t *SSETranslator) Translate(r io.Reader, w io.Writer, flush func()) *RouterError {
 	frames := NewSSEFrameReader(r, t.Limits)
-	var dec StreamDecoder = NewAnthropicStreamDecoderWithPolicy(t.Limits, t.AllowGatewayBillingDrop)
+	var dec StreamDecoder = NewAnthropicStreamDecoderWithOptions(t.Limits, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop:   t.AllowGatewayBillingDrop,
+		AllowPrivateReasoningDrop: t.AllowPrivateReasoningDrop,
+	})
 	if t.Plan != nil {
 		dec = t.Plan.WrapDecoder(dec, t.Limits)
 	}
