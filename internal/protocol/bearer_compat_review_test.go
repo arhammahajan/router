@@ -5,7 +5,6 @@ package protocol
 // strict/lossy. Hermetic, no I/O.
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/arhammahajan/router/internal/capability"
@@ -101,27 +100,34 @@ func TestBearerCompatReviewBridgedDestinations(t *testing.T) {
 	}
 }
 
-func TestBearerCompatReviewAnthropicTerminal(t *testing.T) {
+func TestBearerCompatReviewAnthropicPlanned(t *testing.T) {
 	in, _ := NewCompatEffort("max")
-	planned, losses := PlanEffort(in, capability.ReasoningCapabilities{}, CompatAnthropicRoute())
-	if planned.IsPresent() {
-		t.Fatalf("anthropic must emit nothing")
+	planned, losses := PlanEffort(in, capability.ReasoningCapabilities{}, OrdinaryAnthropicRoute(nil, false))
+	if len(losses) != 0 {
+		t.Fatalf("anthropic exact compat mapping must carry no loss: %+v", losses)
 	}
-	if len(losses) != 1 || losses[0].Field != "x-model-router-reasoning-effort" || losses[0].Action != "dropped" {
-		t.Fatalf("terminal loss: %+v", losses)
+	if budget, ok := planned.Budget(); !ok || budget != 16384 {
+		t.Fatalf("anthropic max must plan budget 16384: %+v", planned)
 	}
-	if strings.Contains(losses[0].Reason, "max") {
-		t.Fatalf("value-free: %+v", losses[0])
+	if _, rerr := EnforcePolicy(losses, false); rerr != nil {
+		t.Fatalf("strict must accept exact compat Anthropic mapping: %+v", rerr)
+	}
+	// Unsupported budget capability still drops with the static header origin.
+	unsupported := false
+	noBudget := capability.ReasoningCapabilities{BudgetSupported: &unsupported}
+	planned, losses = PlanEffort(in, noBudget, OrdinaryAnthropicRoute(nil, false))
+	if planned.IsPresent() || len(losses) != 1 || losses[0].Field != "x-model-router-reasoning-effort" || losses[0].Action != "dropped" {
+		t.Fatalf("unsupported budget loss: %+v %+v", planned, losses)
 	}
 	if _, rerr := EnforcePolicy(losses, false); rerr == nil || rerr.Code != CodeTranslationLoss {
-		t.Fatalf("strict 400 translation_loss: %+v", rerr)
+		t.Fatalf("strict must 400 translation_loss on unsupported budget: %+v", rerr)
 	}
 	kept, rerr := EnforcePolicy(losses, true)
 	if rerr != nil || len(kept) != 1 {
 		t.Fatalf("lossy continue: %+v %+v", kept, rerr)
 	}
 	// Absent stays absent.
-	planned, losses = PlanEffort(AbsentReasoning(), capability.ReasoningCapabilities{}, CompatAnthropicRoute())
+	planned, losses = PlanEffort(AbsentReasoning(), capability.ReasoningCapabilities{}, OrdinaryAnthropicRoute(nil, false))
 	if planned.IsPresent() || len(losses) != 0 {
 		t.Fatalf("absent: %+v %+v", planned, losses)
 	}

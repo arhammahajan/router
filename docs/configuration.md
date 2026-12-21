@@ -307,8 +307,7 @@ On Gemini generation ingress only, `server.bearer_session_compat = true` also en
 - The literal value must appear in the canonical model's normalized, trusted `effort.values`. Raw `metadata.router` cannot admit it.
 - Native Gemini maps `none` to thinking budget zero and maps `minimal`, `low`, `medium`, and `high` to uppercase levels.
 - Other literals or requests with existing body reasoning controls return HTTP 400.
-- Cross-dialect bridges use the shared typed planner and the provider's `strict` or `lossy` compatibility policy.
-- Anthropic effort has no reviewed Go wire mapping. In `strict` mode, the router rejects the request. In `lossy` mode, the router drops the effort control and emits the loss header.
+- Cross-dialect bridges (including Anthropic routes) use the shared typed planner and the provider's `strict` or `lossy` compatibility policy.
 
 Keyless bearer compatibility does not run on read endpoints, token counting, Responses ingress, or Anthropic ingress. The router always strips `x-model-router-reasoning-effort`, including when compatibility is disabled.
 

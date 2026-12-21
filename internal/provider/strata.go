@@ -37,7 +37,7 @@ func (*StrataPlugin) EffortScope(destDialect string) protocol.RouteScope {
 	case DialectOpenAIResponses:
 		return protocol.LocalResponsesRoute(capability.RuntimeStrata)
 	case DialectAnthropic:
-		return protocol.CompatAnthropicRoute()
+		return protocol.OrdinaryAnthropicRoute(nil, false)
 	case DialectGemini:
 		return protocol.OrdinaryGeminiRoute()
 	default:

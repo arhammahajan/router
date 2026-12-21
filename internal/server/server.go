@@ -1046,8 +1046,11 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 		}
 	}()
 	anthPolicy := protocol.AnthropicResponsePolicy{
-		AllowGatewayBillingDrop:   p.IsLossy(),
-		AllowPrivateReasoningDrop: p.IsLossy(),
+		AllowGatewayBillingDrop: p.IsLossy(),
+		// Private thinking/redacted_thinking blocks have no Chat wire
+		// representation; treat them as a declared, non-lossy omission on
+		// translated Anthropic responses so strict routes can enable thinking.
+		AllowPrivateReasoningDrop: true,
 	}
 	lossHeader := protocol.EncodeLosses(kept)
 	if !gen.Stream {

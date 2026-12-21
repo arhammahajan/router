@@ -119,7 +119,7 @@ func TestAnthropicPlanDisableIntent(t *testing.T) {
 	}
 }
 
-func TestAnthropicPlanStrictRefusesEnabledThinkingPreIO(t *testing.T) {
+func TestAnthropicPlanStrictAllowsEnabledThinking(t *testing.T) {
 	unknown := anthCapContract(t, nil)
 	adaptive := anthAdaptiveCaps(t, []string{"low", "medium", "high", "max"}, true)
 
@@ -129,22 +129,33 @@ func TestAnthropicPlanStrictRefusesEnabledThinkingPreIO(t *testing.T) {
 	gemLevel, _ := NewGeminiLevel("low")
 
 	for _, tc := range []struct {
-		name   string
-		intent ReasoningIntent
-		caps   capability.ReasoningCapabilities
-		origin string
+		name       string
+		intent     ReasoningIntent
+		caps       capability.ReasoningCapabilities
+		wantKind   EffortKind
+		wantEffort string
+		wantBudget int64
 	}{
-		{"chat-budget", chatMed, unknown, "reasoning_effort"},
-		{"chat-adaptive", chatMed, adaptive, "reasoning_effort"},
-		{"resp-adaptive", respHigh, adaptive, "reasoning.effort"},
-		{"gem-budget", gemBudget, unknown, "generationConfig.thinkingConfig.thinkingBudget"},
-		{"gem-level", gemLevel, adaptive, "generationConfig.thinkingConfig.thinkingLevel"},
+		{"chat-budget", chatMed, unknown, EffortBudget, "", 2048},
+		{"chat-adaptive", chatMed, adaptive, EffortNamed, "medium", 0},
+		{"resp-adaptive", respHigh, adaptive, EffortNamed, "high", 0},
+		{"gem-budget", gemBudget, unknown, EffortBudget, "", 2048},
+		{"gem-level", gemLevel, adaptive, EffortNamed, "low", 0},
 	} {
 		planned, losses := PlanEffort(tc.intent, tc.caps, OrdinaryAnthropicRoute(nil, false))
-		if planned.IsPresent() || len(losses) != 1 || losses[0].Field != tc.origin {
-			t.Fatalf("strict %s must refuse pre-I/O: planned=%+v losses=%+v", tc.name, planned, losses)
+		if len(losses) != 0 || planned.Kind() != tc.wantKind {
+			t.Fatalf("strict %s must plan thinking with no loss: planned=%+v losses=%+v", tc.name, planned, losses)
 		}
-		if _, rerr := EnforcePolicy(losses, false); rerr == nil || rerr.Status != 400 || rerr.Code != CodeTranslationLoss {
+		if tc.wantKind == EffortBudget {
+			if got, ok := planned.Budget(); !ok || got != tc.wantBudget {
+				t.Fatalf("strict %s budget=%d (%v), want %d", tc.name, got, ok, tc.wantBudget)
+			}
+		} else {
+			if got, ok := planned.Effort(); !ok || got != tc.wantEffort {
+				t.Fatalf("strict %s effort=%q (%v), want %q", tc.name, got, ok, tc.wantEffort)
+			}
+		}
+		if _, rerr := EnforcePolicy(losses, false); rerr != nil {
 			t.Fatalf("strict %s EnforcePolicy: %v", tc.name, rerr)
 		}
 	}

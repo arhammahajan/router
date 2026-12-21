@@ -216,10 +216,9 @@ func TestKB3ResponsesNoneToAnthropic(t *testing.T) {
 	}
 }
 
-// Regression test for KB-4: Chat reasoning_effort and Gemini thinkingConfig
-// toward an Anthropic upstream must translate cleanly with no loss header for
-// reviewed mappings (disable in strict & lossy; enabled thinking on lossy,
-// while strict refuses enabled thinking pre-I/O to avoid billed 502s).
+// Regression test for KB-4 and KB-14: Chat reasoning_effort and Gemini
+// thinkingConfig toward an Anthropic upstream translate cleanly with no loss
+// header for reviewed mappings in both strict and lossy modes.
 func TestKB4ChatAndGeminiToAnthropic(t *testing.T) {
 	h := newAnthReasoningHarness(t, anthReasoningCfg(t))
 
@@ -233,25 +232,37 @@ func TestKB4ChatAndGeminiToAnthropic(t *testing.T) {
 		t.Fatalf("KB-4 chat none wire=%v", wire)
 	}
 
-	// Strict route refuses enabled thinking pre-I/O (zero upstream calls, no billed 502).
-	callsBefore := h.callCount()
+	// Strict route allows exact enabled thinking mappings with no loss header (KB-14).
 	for _, tc := range []struct {
-		name string
-		path string
-		body string
+		name       string
+		path       string
+		body       string
+		wantType   string
+		wantBudget int64
+		wantEffort string
 	}{
-		{"chat-low", "/v1/chat/completions", `{"model":"anth-unknown","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"low"}`},
-		{"responses-medium", "/v1/responses", `{"model":"anth-adaptive","input":"Hi","reasoning":{"effort":"medium"}}`},
-		{"gemini-budget", "/v1beta/models/anth-unknown:generateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":2048}}}`},
-		{"gemini-level", "/v1beta/models/anth-unknown:generateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`},
+		{"chat-low", "/v1/chat/completions", `{"model":"anth-unknown","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"low"}`, "enabled", 1024, ""},
+		{"responses-medium", "/v1/responses", `{"model":"anth-adaptive","input":"Hi","reasoning":{"effort":"medium"}}`, "adaptive", 0, "medium"},
+		{"gemini-budget", "/v1beta/models/anth-unknown:generateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":2048}}}`, "enabled", 2048, ""},
+		{"gemini-level", "/v1beta/models/anth-unknown:generateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`, "enabled", 1024, ""},
 	} {
-		status, _, data = h.post(t, tc.path, tc.body)
-		if status != 400 || (!strings.Contains(string(data), "translation_loss") && !strings.Contains(string(data), "TRANSLATION_LOSS")) {
-			t.Fatalf("strict %s must refuse pre-I/O with 400 translation_loss: %d %s", tc.name, status, data)
+		status, hdr, data = h.post(t, tc.path, tc.body)
+		if status != 200 || hdr.Get("X-Model-Router-Loss") != "" {
+			t.Fatalf("strict %s must succeed with no loss header: status=%d loss=%q body=%s", tc.name, status, hdr.Get("X-Model-Router-Loss"), data)
 		}
-	}
-	if h.callCount() != callsBefore {
-		t.Fatalf("strict refusals must make 0 upstream calls, made %d", h.callCount()-callsBefore)
+		wire := h.wire(t)
+		th := wire["thinking"].(map[string]any)
+		if th["type"] != tc.wantType {
+			t.Fatalf("strict %s thinking.type=%v want %q", tc.name, th["type"], tc.wantType)
+		}
+		if tc.wantBudget > 0 && int64(th["budget_tokens"].(float64)) != tc.wantBudget {
+			t.Fatalf("strict %s budget_tokens=%v want %d", tc.name, th["budget_tokens"], tc.wantBudget)
+		}
+		if tc.wantEffort != "" {
+			if oc, ok := wire["output_config"].(map[string]any); !ok || oc["effort"] != tc.wantEffort {
+				t.Fatalf("strict %s output_config=%v want effort=%q", tc.name, wire["output_config"], tc.wantEffort)
+			}
+		}
 	}
 
 	// Chat named efforts across all 6 levels on lossy budget route (no loss header).
@@ -374,11 +385,12 @@ func TestAnthropicReasoningAdaptiveAllIngresses(t *testing.T) {
 	}
 }
 
-// End-to-end HTTP test verifying that when a lossy Anthropic upstream returns
+// End-to-end HTTP test verifying that when an Anthropic upstream returns
 // thinking + redacted_thinking blocks (JSON and SSE), Chat, Responses, and
-// Gemini ingresses validate & drop private reasoning cleanly while preserving
-// text, tool_use, indices, and usage (including thinking_tokens). Strict still
-// fails closed 502 if an upstream returns unexpected thinking blocks.
+// Gemini ingresses validate & drop private reasoning cleanly in both strict
+// and lossy modes (KB-14) while preserving text, tool_use, indices, and usage
+// (including thinking_tokens). Malformed private reasoning blocks still fail
+// closed with HTTP 502.
 func TestAnthropicThinkingResponseDropEndToEndHTTP(t *testing.T) {
 	h := newAnthReasoningHarness(t, anthReasoningCfg(t))
 	h.respond = func(w http.ResponseWriter, reqBody []byte) {
@@ -440,22 +452,30 @@ func TestAnthropicThinkingResponseDropEndToEndHTTP(t *testing.T) {
 		}`))
 	}
 
-	// Lossy JSON + SSE succeed across all 3 ingresses with no loss header and no leaked thoughts.
-	lossyCases := []struct {
+	// Both strict and lossy JSON + SSE + JSON-array succeed across all 3
+	// ingresses with no loss header and no leaked thoughts (KB-14).
+	cases := []struct {
 		name string
 		path string
 		body string
 		want string
 	}{
-		{"chat-json", "/v1/chat/completions", `{"model":"anth-unknown-lossy","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"low"}`, `"reasoning_tokens":20`},
-		{"chat-sse", "/v1/chat/completions", `{"model":"anth-unknown-lossy","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"low","stream":true,"stream_options":{"include_usage":true}}`, `"reasoning_tokens":20`},
-		{"resp-json", "/v1/responses", `{"model":"anth-adaptive-lossy","input":"Hi","reasoning":{"effort":"low"}}`, `"reasoning_tokens":20`},
-		{"resp-sse", "/v1/responses", `{"model":"anth-adaptive-lossy","input":"Hi","reasoning":{"effort":"low"},"stream":true}`, `"reasoning_tokens":20`},
-		{"gem-json", "/v1beta/models/anth-unknown-lossy:generateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`, `"thoughtsTokenCount":20`},
-		{"gem-sse", "/v1beta/models/anth-unknown-lossy:streamGenerateContent?alt=sse", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`, `"thoughtsTokenCount":20`},
-		{"gem-arr", "/v1beta/models/anth-unknown-lossy:streamGenerateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`, `"thoughtsTokenCount":20`},
+		{"lossy-chat-json", "/v1/chat/completions", `{"model":"anth-unknown-lossy","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"low"}`, `"reasoning_tokens":20`},
+		{"lossy-chat-sse", "/v1/chat/completions", `{"model":"anth-unknown-lossy","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"low","stream":true,"stream_options":{"include_usage":true}}`, `"reasoning_tokens":20`},
+		{"lossy-resp-json", "/v1/responses", `{"model":"anth-adaptive-lossy","input":"Hi","reasoning":{"effort":"low"}}`, `"reasoning_tokens":20`},
+		{"lossy-resp-sse", "/v1/responses", `{"model":"anth-adaptive-lossy","input":"Hi","reasoning":{"effort":"low"},"stream":true}`, `"reasoning_tokens":20`},
+		{"lossy-gem-json", "/v1beta/models/anth-unknown-lossy:generateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`, `"thoughtsTokenCount":20`},
+		{"lossy-gem-sse", "/v1beta/models/anth-unknown-lossy:streamGenerateContent?alt=sse", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`, `"thoughtsTokenCount":20`},
+		{"lossy-gem-arr", "/v1beta/models/anth-unknown-lossy:streamGenerateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`, `"thoughtsTokenCount":20`},
+		{"strict-chat-json", "/v1/chat/completions", `{"model":"anth-unknown","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"low"}`, `"reasoning_tokens":20`},
+		{"strict-chat-sse", "/v1/chat/completions", `{"model":"anth-unknown","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"low","stream":true,"stream_options":{"include_usage":true}}`, `"reasoning_tokens":20`},
+		{"strict-resp-json", "/v1/responses", `{"model":"anth-adaptive","input":"Hi","reasoning":{"effort":"low"}}`, `"reasoning_tokens":20`},
+		{"strict-resp-sse", "/v1/responses", `{"model":"anth-adaptive","input":"Hi","reasoning":{"effort":"low"},"stream":true}`, `"reasoning_tokens":20`},
+		{"strict-gem-json", "/v1beta/models/anth-unknown:generateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`, `"thoughtsTokenCount":20`},
+		{"strict-gem-sse", "/v1beta/models/anth-unknown:streamGenerateContent?alt=sse", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`, `"thoughtsTokenCount":20`},
+		{"strict-gem-arr", "/v1beta/models/anth-unknown:streamGenerateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`, `"thoughtsTokenCount":20`},
 	}
-	for _, tc := range lossyCases {
+	for _, tc := range cases {
 		status, hdr, data := h.post(t, tc.path, tc.body)
 		if status != 200 {
 			t.Fatalf("%s: status=%d body=%s", tc.name, status, data)
@@ -472,28 +492,29 @@ func TestAnthropicThinkingResponseDropEndToEndHTTP(t *testing.T) {
 		}
 	}
 
-	// Strict route (no effort requested, upstream returns thinking blocks anyway):
-	// JSON routes plus pre-commit Responses/Gemini SSE fail closed with HTTP 502;
-	// post-commit Chat SSE terminates without [DONE] or visible text.
+	// Malformed private reasoning blocks still fail closed 502 even with drop enabled.
+	h.respond = func(w http.ResponseWriter, reqBody []byte) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"id":"msg_bad_think","type":"message","role":"assistant","model":"claude-sonnet-4-5",
+			"content":[{"type":"redacted_thinking","data":""},{"type":"text","text":"visible reply"}],
+			"stop_reason":"end_turn","stop_sequence":null,
+			"usage":{"input_tokens":12,"output_tokens":30}
+		}`))
+	}
 	for _, tc := range []struct {
 		name string
 		path string
 		body string
 	}{
-		{"strict-chat-json", "/v1/chat/completions", `{"model":"anth-unknown","messages":[{"role":"user","content":"Hi"}]}`},
-		{"strict-resp-json", "/v1/responses", `{"model":"anth-unknown","input":"Hi"}`},
-		{"strict-resp-sse", "/v1/responses", `{"model":"anth-unknown","input":"Hi","stream":true}`},
-		{"strict-gem-json", "/v1beta/models/anth-unknown:generateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`},
-		{"strict-gem-sse", "/v1beta/models/anth-unknown:streamGenerateContent?alt=sse", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`},
+		{"strict-bad-chat-json", "/v1/chat/completions", `{"model":"anth-unknown","messages":[{"role":"user","content":"Hi"}]}`},
+		{"strict-bad-resp-json", "/v1/responses", `{"model":"anth-unknown","input":"Hi"}`},
+		{"strict-bad-gem-json", "/v1beta/models/anth-unknown:generateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`},
 	} {
 		status, _, data := h.post(t, tc.path, tc.body)
 		if status != 502 {
-			t.Fatalf("%s must fail closed 502 on strict thinking block, got %d %s", tc.name, status, data)
+			t.Fatalf("%s must fail closed 502 on malformed redacted_thinking, got %d %s", tc.name, status, data)
 		}
-	}
-	status, _, data := h.post(t, "/v1/chat/completions", `{"model":"anth-unknown","messages":[{"role":"user","content":"Hi"}],"stream":true}`)
-	if status != 200 || strings.Contains(string(data), "[DONE]") || strings.Contains(string(data), "visible reply") {
-		t.Fatalf("strict-chat-sse must abort post-commit without [DONE] or text: %d %s", status, data)
 	}
 }
 

@@ -340,25 +340,31 @@ func TestCompatSeamEffortAllDestinations(t *testing.T) {
 	if status != 200 || !strings.Contains(string(h.lastBody), `"thinkingBudget":0`) {
 		t.Fatalf("native none must set budget 0: %d %s", status, h.lastBody)
 	}
-	// Anthropic strict refuses; lossy drops with the static header origin.
-	status, _, data = postCompat(t, h.router.URL+"/v1beta/models/gem-anth:generateContent",
+	// Anthropic: compat carrier plans through OrdinaryAnthropicRoute in both
+	// strict and lossy modes (KB-13 + KB-14).
+	for _, model := range []string{"gem-anth", "gem-anth-lossy"} {
+		status, hdr, data = postCompat(t, h.router.URL+"/v1beta/models/"+model+":generateContent",
+			`{"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`,
+			map[string]string{"X-Model-Router-Reasoning-Effort": "medium"})
+		if status != 200 {
+			t.Fatalf("%s status=%d body=%s", model, status, data)
+		}
+		if loss := hdr.Get("X-Model-Router-Loss"); loss != "" {
+			t.Fatalf("%s must carry no loss header for exact mapping, got %q", model, loss)
+		}
+		thinking, ok := h.wire()["thinking"].(map[string]any)
+		if !ok || thinking["type"] != "enabled" || int64(thinking["budget_tokens"].(float64)) != 2048 {
+			t.Fatalf("%s expected thinking enabled/2048, got %v", model, h.wire()["thinking"])
+		}
+	}
+	status, hdr, data = postCompat(t, h.router.URL+"/v1beta/models/gem-anth:generateContent",
 		`{"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`,
-		map[string]string{"X-Model-Router-Reasoning-Effort": "medium"})
-	if status != 400 || !strings.Contains(string(data), "TRANSLATION_LOSS") {
-		t.Fatalf("anthropic strict must refuse: %d %s", status, data)
+		map[string]string{"X-Model-Router-Reasoning-Effort": "none"})
+	if status != 200 || hdr.Get("X-Model-Router-Loss") != "" {
+		t.Fatalf("gem-anth none: status=%d loss=%q body=%s", status, hdr.Get("X-Model-Router-Loss"), data)
 	}
-	status, hdr, _ = postCompat(t, h.router.URL+"/v1beta/models/gem-anth-lossy:generateContent",
-		`{"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`,
-		map[string]string{"X-Model-Router-Reasoning-Effort": "medium"})
-	if status != 200 {
-		t.Fatalf("anthropic lossy status=%d", status)
-	}
-	var loss []map[string]any
-	if err := json.Unmarshal([]byte(hdr.Get("X-Model-Router-Loss")), &loss); err != nil {
-		t.Fatalf("loss header: %v", err)
-	}
-	if len(loss) != 1 || loss[0]["field"] != "x-model-router-reasoning-effort" || loss[0]["action"] != "dropped" {
-		t.Fatalf("loss must name the header origin: %v", loss)
+	if thinking, ok := h.wire()["thinking"].(map[string]any); !ok || thinking["type"] != "disabled" {
+		t.Fatalf("gem-anth none expected thinking disabled, got %v", h.wire()["thinking"])
 	}
 	// Effort header is always stripped upstream.
 	if got := h.header("X-Model-Router-Reasoning-Effort"); got != "" {

@@ -648,3 +648,24 @@ func TestChatToResponsesMidstreamTruncation(t *testing.T) {
 		t.Fatalf("committed delta missing before EOF: %s", text)
 	}
 }
+
+// Regression test for KB-12: serveChatToResponses plans reasoning_effort with
+// OrdinaryResponsesRoute and emits reasoning.effort on the Responses wire.
+func TestChatToResponsesReasoningEffort(t *testing.T) {
+	h := newResponsesBridgeHarness(t, responsesBridgeCfg(t))
+	for _, effort := range []string{"high", "none"} {
+		status, hdr, data := postResponsesBridge(t, h.router.URL+"/v1/chat/completions",
+			fmt.Sprintf(`{"model":"bridge-chat","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":%q}`, effort), nil)
+		if status != 200 {
+			t.Fatalf("effort=%s status=%d body=%s", effort, status, data)
+		}
+		if loss := hdr.Get("X-Model-Router-Loss"); loss != "" {
+			t.Fatalf("effort=%s unexpected loss header: %q", effort, loss)
+		}
+		up := h.upstreamBody(t)
+		rm, ok := up["reasoning"].(map[string]any)
+		if !ok || rm["effort"] != effort {
+			t.Fatalf("effort=%s upstream reasoning=%v, want effort=%q", effort, up["reasoning"], effort)
+		}
+	}
+}

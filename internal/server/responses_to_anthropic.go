@@ -83,8 +83,12 @@ func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Reques
 		}
 	}()
 	anthPolicy := protocol.AnthropicResponsePolicy{
-		AllowGatewayBillingDrop:   p.IsLossy(),
-		AllowPrivateReasoningDrop: p.IsLossy(),
+		AllowGatewayBillingDrop: p.IsLossy(),
+		// Private thinking/redacted_thinking blocks (and Anthropic signatures)
+		// have no Responses wire representation; treat them as a declared,
+		// non-lossy omission on translated Anthropic responses so strict routes
+		// can enable thinking.
+		AllowPrivateReasoningDrop: true,
 	}
 	lossHeader := protocol.EncodeLosses(kept)
 	if !gen.Stream {
