@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
@@ -674,7 +675,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if dest == config.DialectAnthropic {
 		r2 := r.WithContext(ctx)
 		r2.Header = compatHdr
-		status = s.serveTranslated(w, r2, provider, model, effBody, sess)
+		status = s.serveTranslated(w, r2, provider, model, effBody, sess, snap)
 		return
 	}
 	if dest == config.DialectOpenAIResponses {
@@ -898,22 +899,26 @@ func (s *Server) copyNativeStream(w http.ResponseWriter, r *http.Request, res *t
 	}
 }
 
-// serveTranslated decodes Chat, plans losses, encodes Anthropic, dispatches
-// under the absolute deadline and translates the response.
+// serveTranslated decodes Chat, plans reasoning and losses, encodes Anthropic,
+// dispatches under the absolute deadline and translates the response.
 func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *config.Provider,
-	model *config.Model, body []byte, sess router.Session) int {
+	model *config.Model, body []byte, sess router.Session, snap *router.Snapshot) int {
 	lim := protocol.DefaultLimits()
 	gen, losses, rerr := protocol.DecodeChatRequest(body, lim)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
+	contract := snap.RequestCapability(model, p)
+	caps := capability.ReasoningFor(contract)
+	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens))
+	losses = append(losses, planLosses...)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status
 	}
-	upstreamBody, rerr := protocol.EncodeAnthropicRequest(gen, model.Upstream)
+	upstreamBody, rerr := protocol.EncodeAnthropicRequestWithPlan(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeChatError(w, *rerr)
 		return rerr.Status

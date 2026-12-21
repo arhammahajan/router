@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/router"
@@ -29,19 +30,23 @@ import (
 // when missing, reusing the committed response ID and the next sequence
 // number), and the stream terminates without a fabricated
 // response.completed or a duplicate codec error.
-func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Request, p *config.Provider, model *config.Model, body []byte, sess router.Session) int {
+func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Request, p *config.Provider, model *config.Model, body []byte, sess router.Session, snap *router.Snapshot) int {
 	lim := protocol.DefaultLimits()
 	gen, losses, rerr := protocol.DecodeResponsesForAnthropic(body, lim)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
 	}
+	contract := snap.RequestCapability(model, p)
+	caps := capability.ReasoningFor(contract)
+	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens))
+	losses = append(losses, planLosses...)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
 	}
-	upstreamBody, rerr := protocol.EncodeAnthropicRequest(gen, model.Upstream)
+	upstreamBody, rerr := protocol.EncodeAnthropicRequestWithPlan(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status

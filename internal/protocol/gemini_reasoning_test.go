@@ -239,32 +239,27 @@ func TestGeminiIncludeThoughts(t *testing.T) {
 }
 
 func TestGeminiAnthropicThinkingUnchanged(t *testing.T) {
-	// Valid Anthropic-destination controls stay diagnosed losses (no intent).
-	_, losses, rerr := DecodeGeminiForAnthropic([]byte(gemBody(`"thinkingBudget":100`)), "m", false, DefaultLimits())
+	// Valid Anthropic-destination controls now decode into the closed
+	// Gemini-origin ReasoningIntent for planning in PlanEffort.
+	g, losses, rerr := DecodeGeminiForAnthropic([]byte(gemBody(`"thinkingBudget":2048`)), "m", false, DefaultLimits())
 	if rerr != nil {
 		t.Fatalf("decode: %v", rerr)
 	}
-	found := false
-	for _, l := range losses {
-		if l.Field == "generationConfig.thinkingConfig.thinkingBudget" {
-			found = true
-		}
+	if len(losses) != 0 {
+		t.Fatalf("anthropic budget must emit no decode loss: %v", losses)
 	}
-	if !found {
-		t.Fatalf("anthropic budget must stay a loss: %v", losses)
+	if b, ok := g.Reasoning.Budget(); !ok || b != 2048 || g.Reasoning.Origin() != "generationConfig.thinkingConfig.thinkingBudget" {
+		t.Fatalf("anthropic budget intent: %+v", g.Reasoning)
 	}
-	_, losses, rerr = DecodeGeminiForAnthropic([]byte(gemBody(`"thinkingLevel":"LOW"`)), "m", false, DefaultLimits())
+	g, losses, rerr = DecodeGeminiForAnthropic([]byte(gemBody(`"thinkingLevel":"LOW"`)), "m", false, DefaultLimits())
 	if rerr != nil {
 		t.Fatalf("decode: %v", rerr)
 	}
-	found = false
-	for _, l := range losses {
-		if l.Field == "generationConfig.thinkingConfig.thinkingLevel" {
-			found = true
-		}
+	if len(losses) != 0 {
+		t.Fatalf("anthropic level must emit no decode loss: %v", losses)
 	}
-	if !found {
-		t.Fatalf("anthropic level must stay a loss: %v", losses)
+	if lvl, ok := g.Reasoning.Level(); !ok || lvl != "low" || g.Reasoning.Origin() != "generationConfig.thinkingConfig.thinkingLevel" {
+		t.Fatalf("anthropic level intent: %+v", g.Reasoning)
 	}
 	// XHIGH is malformed for every translated destination, Anthropic included.
 	if _, _, rerr := DecodeGeminiForAnthropic([]byte(gemBody(`"thinkingLevel":"XHIGH"`)), "m", false, DefaultLimits()); rerr == nil || rerr.Status != 400 {

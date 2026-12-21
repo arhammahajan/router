@@ -130,9 +130,8 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 	}
 	g.Model = model
 
-	// Closed Chat effort control for the Responses and Gemini
-	// destinations. Other destinations retain their existing
-	// diagnosed-loss behavior.
+	// Closed Chat effort control for all translated destinations
+	// (Anthropic, Responses, and Gemini).
 	var cfrEffortLevel *string
 
 	// stream: explicit bool only; null is a type error, not false.
@@ -198,7 +197,7 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 				if isNull(top[key]) {
 					continue // explicit null means absent.
 				}
-				if key == "reasoning_effort" && (pol.dest == chatDestResponses || pol.dest == chatDestGemini) {
+				if key == "reasoning_effort" {
 					var s string
 					if err := json.Unmarshal(top[key], &s); err != nil || s == "" {
 						return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
@@ -432,9 +431,7 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 				if rerr := validateThinking(v); rerr != nil {
 					return nil, nil, rerr
 				}
-				if pol.dest == chatDestResponses || pol.dest == chatDestGemini {
-					cfrHasThinking = true
-				}
+				cfrHasThinking = true
 				loseDrop("extra_body."+k, "no reviewed bridge mapping")
 			default:
 				return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
@@ -444,10 +441,10 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 	}
 
 	// messages: destination-neutral text-plus-ordinary-tools scope.
-	// Chat effort + thinking conflict fails pre-I/O in both modes for the
-	// migrated Responses and Gemini destinations, even though thinking
-	// alone remains a diagnosed loss.
-	if (pol.dest == chatDestResponses || pol.dest == chatDestGemini) && cfrEffortLevel != nil && cfrHasThinking {
+	// Chat effort + thinking conflict fails pre-I/O in both modes across all
+	// translated destinations, even though extra_body.thinking alone remains
+	// a diagnosed loss.
+	if cfrEffortLevel != nil && cfrHasThinking {
 		return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
 			Msg: "Unsupported or invalid reasoning_effort for translation: reasoning effort cannot be combined with a thinking object"}
 	}

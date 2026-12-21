@@ -69,7 +69,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if mode == "responses_to_anthropic" {
-		status = s.serveResponsesToAnthropic(w, r, p.provider, p.model, effBody, sess)
+		status = s.serveResponsesToAnthropic(w, r, p.provider, p.model, effBody, sess, p.snap)
 		return
 	}
 	if mode == "responses_to_gemini" {

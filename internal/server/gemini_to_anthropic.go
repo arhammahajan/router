@@ -41,7 +41,7 @@ import (
 // serveGeminiToAnthropic bridges a Gemini ingress path
 // (/v1beta/models/{name}:generateContent or :streamGenerateContent, plus the
 // /v1, version-less and tunedModels forms) to an anthropic upstream.
-func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, p *config.Provider, model *config.Model, body []byte, call geminiCall, alt string, sess router.Session, compatEffort protocol.ReasoningIntent) int {
+func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, p *config.Provider, model *config.Model, body []byte, call geminiCall, alt string, sess router.Session, snap *router.Snapshot, compatEffort protocol.ReasoningIntent) int {
 	lim := protocol.DefaultLimits()
 	stream := call.method == "streamGenerateContent"
 	gen, losses, rerr := protocol.DecodeGeminiForAnthropic(body, call.name, stream, lim)
@@ -54,11 +54,19 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 		s.writeIngressError(w, config.DialectGemini, rerr)
 		return rerr.Status
 	}
-	// Deliberate terminal policy: the validated compat carrier is
-	// diagnosed dropped through the single shared planner with the
-	// explicit closed Anthropic destination. No adapter approximation.
+	var planned protocol.PlannedEffort
 	if compatEffort.IsPresent() {
-		_, planLosses := protocol.PlanEffort(compatEffort, capability.ReasoningCapabilities{}, protocol.CompatAnthropicRoute())
+		// Deliberate terminal policy: the validated compat carrier is
+		// diagnosed dropped through the single shared planner with the
+		// explicit closed compat Anthropic destination.
+		var planLosses []protocol.Loss
+		planned, planLosses = protocol.PlanEffort(compatEffort, capability.ReasoningCapabilities{}, protocol.CompatAnthropicRoute())
+		losses = append(losses, planLosses...)
+	} else {
+		contract := snap.RequestCapability(model, p)
+		caps := capability.ReasoningFor(contract)
+		var planLosses []protocol.Loss
+		planned, planLosses = protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens))
 		losses = append(losses, planLosses...)
 	}
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
@@ -66,7 +74,7 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status
 	}
-	upstreamBody, rerr := protocol.EncodeAnthropicRequest(gen, model.Upstream)
+	upstreamBody, rerr := protocol.EncodeAnthropicRequestWithPlan(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status

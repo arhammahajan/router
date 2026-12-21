@@ -310,8 +310,6 @@ func (d *gdecDecoder) thinking(raw json.RawMessage, g *Generation) *RouterError 
 		}
 		if i == -1 {
 			// Model dynamic default: no plan, no loss, no origin.
-		} else if d.dest == geminiDestAnthropic {
-			d.loseDrop(where+".thinkingBudget", d.geminiNoRepresentationLoss("reasoning budgets"))
 		} else if intent, ok := NewGeminiBudget(i); ok {
 			g.Reasoning = intent
 		} else {
@@ -326,9 +324,7 @@ func (d *gdecDecoder) thinking(raw json.RawMessage, g *Generation) *RouterError 
 		switch s {
 		case "THINKING_LEVEL_UNSPECIFIED":
 		case "MINIMAL", "LOW", "MEDIUM", "HIGH":
-			if d.dest == geminiDestAnthropic {
-				d.loseDrop(where+".thinkingLevel", d.geminiNoRepresentationLoss("reasoning levels"))
-			} else if intent, ok := NewGeminiLevel(strings.ToLower(s)); ok {
+			if intent, ok := NewGeminiLevel(strings.ToLower(s)); ok {
 				g.Reasoning = intent
 			} else {
 				return d.bad(fmt.Sprintf("'%s.thinkingLevel' is not a thinking level", where))

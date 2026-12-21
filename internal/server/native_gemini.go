@@ -287,7 +287,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		// Same shared preamble: URL-owned model/method, auth, query
 		// allowlist, deadline, generation slot and body.
 		r = r.WithContext(ctx)
-		status = s.serveGeminiToAnthropic(w, r, provider, model, body, call, alt, sess, compatEffort)
+		status = s.serveGeminiToAnthropic(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
 		return
 	}
 	if mode != "native" {

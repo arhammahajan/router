@@ -138,18 +138,8 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 			if isNull(top[key]) {
 				continue // explicit null means absent.
 			}
-			if dest != responsesDestChat && dest != responsesDestGemini {
-				// Non-Chat/Gemini destinations retain the current hard refusal in
-				// both modes: never silently disabled.
-				if _, isObj := responsesNullableObject(top[key]); !isObj {
-					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-						Msg: "'reasoning' must be an object or null"}
-				}
-				return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-					Msg: "Responses reasoning requires a same-protocol route"}
-			}
-			if dest == responsesDestGemini {
-				if rerr := decodeResponsesReasoningForGemini(top[key], &g.Reasoning); rerr != nil {
+			if dest == responsesDestGemini || dest == responsesDestAnthropic {
+				if rerr := decodeResponsesReasoningEffortOnly(top[key], &g.Reasoning); rerr != nil {
 					return nil, nil, rerr
 				}
 				continue
@@ -654,16 +644,16 @@ func decodeResponsesReasoningForChat(raw json.RawMessage, out *ReasoningIntent, 
 	return nil
 }
 
-// decodeResponsesReasoningForGemini validates the closed Responses reasoning
-// object for the Gemini destination ONLY. Null and empty objects are handled
-// by the caller contract (absent). The shape mirrors
-// decodeResponsesReasoningForChat: known nested members must be non-empty
-// strings, unknown nested members are closed-shape 400s in both modes, and
-// well-formed summary/generate_summary controls have no Gemini mapping and
-// are refused pre-I/O in both modes even when effort is present. A
-// well-formed effort becomes the closed Responses-origin intent; otherwise
+// decodeResponsesReasoningEffortOnly validates the closed Responses reasoning
+// object for destinations that translate effort only (Gemini and Anthropic).
+// Null and empty objects are handled by the caller contract (absent). The
+// shape mirrors decodeResponsesReasoningForChat: known nested members must be
+// non-empty strings, unknown nested members are closed-shape 400s in both
+// modes, and well-formed summary/generate_summary controls have no bridge
+// mapping and are refused pre-I/O in both modes even when effort is present.
+// A well-formed effort becomes the closed Responses-origin intent; otherwise
 // the intent stays absent.
-func decodeResponsesReasoningForGemini(raw json.RawMessage, out *ReasoningIntent) *RouterError {
+func decodeResponsesReasoningEffortOnly(raw json.RawMessage, out *ReasoningIntent) *RouterError {
 	obj, isObj := responsesNullableObject(raw)
 	if !isObj {
 		return &RouterError{Status: 400, Code: CodeInvalidRequest,

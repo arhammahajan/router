@@ -327,7 +327,16 @@ func TestRFAHistoryIdentity(t *testing.T) {
 }
 
 func TestRFAMediaReasoningRefused(t *testing.T) {
-	decodeRFAExpect(t, `{"model":"m","input":"Hi","reasoning":{"effort":"medium"}}`, 400, CodeInvalidGeneration)
+	// Reasoning effort now decodes into the typed intent for PlanEffort;
+	// summaries and input_file still refuse before I/O.
+	g, losses := mustDecodeRFA(t, `{"model":"m","input":"Hi","reasoning":{"effort":"medium"}}`)
+	if len(losses) != 0 {
+		t.Fatalf("effort decode must emit no loss: %v", losses)
+	}
+	if lvl, ok := g.Reasoning.Level(); !ok || lvl != "medium" || g.Reasoning.Origin() != "reasoning.effort" {
+		t.Fatalf("effort intent: %+v", g.Reasoning)
+	}
+	decodeRFAExpect(t, `{"model":"m","input":"Hi","reasoning":{"summary":"detailed"}}`, 400, CodeInvalidGeneration)
 	decodeRFAExpect(t, `{"model":"m","input":[{"type":"message","role":"user",
 		"content":[{"type":"input_file","file_id":"f"}]}]}`, 400, CodeInvalidGeneration)
 	// Image parts are validated then diagnosed as losses (never forwarded).
