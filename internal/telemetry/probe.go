@@ -18,12 +18,14 @@ type probeCtxKey struct{}
 // passive rate-limit headers, and normalized upstream error class here without
 // touching any hot-path behavior.
 type RequestProbe struct {
-	mu            sync.Mutex
-	ConnectMS     int64
-	Retries       int
-	RateLimit     *RateLimitObservation
-	UpstreamClass upstreamerr.Class
-	StreamStalled bool
+	mu              sync.Mutex
+	ConnectMS       int64
+	Retries         int
+	RateLimit       *RateLimitObservation
+	UpstreamClass   upstreamerr.Class
+	StreamStalled   bool
+	ParamsApplied   string
+	EffectiveEffort string
 }
 
 // WithProbe attaches a RequestProbe to ctx.
@@ -121,6 +123,33 @@ func (p *RequestProbe) IsStreamStalled() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.StreamStalled
+}
+
+// SetParamsApplied records strictly metadata-only summary tokens of which
+// route/provider defaults or forces were applied (parameter names only, never
+// numeric values) and, when a default/forced effort applied, the normalized
+// effort enum.
+func (p *RequestProbe) SetParamsApplied(summary, effectiveEffort string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.ParamsApplied = summary
+	if effectiveEffort != "" {
+		p.EffectiveEffort = effectiveEffort
+	}
+	p.mu.Unlock()
+}
+
+// ParamsMeta returns the recorded applied-parameter metadata summary and
+// effective effort enum override (if any).
+func (p *RequestProbe) ParamsMeta() (summary, effectiveEffort string) {
+	if p == nil {
+		return "", ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ParamsApplied, p.EffectiveEffort
 }
 
 // Snapshot returns a thread-safe copy of the collected transport metrics.

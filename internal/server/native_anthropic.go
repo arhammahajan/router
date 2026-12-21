@@ -10,6 +10,7 @@ import (
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
@@ -87,6 +88,22 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return
 	}
+	var lossHeader string
+	if effParams := effectiveRequestParams(p.provider, p.model); !effParams.IsZero() {
+		contract := p.snap.RequestCapability(p.model, p.provider)
+		scope := provider.ForKind(p.provider.Kind).EffortScope(dest)
+		var kept []protocol.Loss
+		var report requestparams.ApplyReport
+		var perr *protocol.RouterError
+		upstreamBody, kept, report, perr = requestparams.ApplyNative(dest, upstreamBody, effParams, contract, scope, p.provider.IsLossy())
+		if perr != nil {
+			status = perr.Status
+			s.writeIngressError(w, config.DialectAnthropic, *perr)
+			return
+		}
+		observeRequestParams(r.Context(), report)
+		lossHeader = protocol.EncodeLosses(kept)
+	}
 	upstreamBody, _ = provider.ForKind(p.provider.Kind).PrepareNativeBody(dest, upstreamBody)
 	var probe map[string]json.RawMessage
 	_ = json.Unmarshal(effBody, &probe)
@@ -98,7 +115,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return
 	}
-	status = s.serveNativeForward(w, r, p.provider, upstreamBody, wantStream, true, url, config.DialectAnthropic, dest, sess)
+	status = s.serveNativeForward(w, r, p.provider, upstreamBody, wantStream, true, url, config.DialectAnthropic, dest, sess, lossHeader)
 }
 
 // handleMessagesSubresource answers paths under /v1/messages/* (other than

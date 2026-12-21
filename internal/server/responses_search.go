@@ -12,6 +12,7 @@ import (
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/searxng"
 	"github.com/arhammahajan/router/internal/transport"
@@ -49,15 +50,18 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 	}
 	dest := p.ResolveDialect(config.DialectOpenAIResponses, model.Dialect)
 	contract := snap.RequestCapability(model, p)
+	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
 	caps := capability.ReasoningFor(contract)
 	scope := provider.ForKind(p.Kind).EffortScope(dest)
 	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
 	losses = append(losses, planLosses...)
+	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return true, rerr.Status
 	}
+	observeRequestParams(r.Context(), report)
 	lossHeader := protocol.EncodeLosses(kept)
 	url, rerr := transport.GenerationEndpoint(p, dest)
 	if rerr != nil {

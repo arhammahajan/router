@@ -327,8 +327,10 @@ func rewriteModelAlias(body []byte, upstream string) ([]byte, *protocol.RouterEr
 // serveNativeForward dispatches one prepared native body under the absolute
 // deadline and copies the upstream result. wantStream selects streaming;
 // streamAsSSE forces text/event-stream (Chat/Responses/Anthropic SSE),
-// while Gemini preserves the upstream content type.
-func (s *Server) serveNativeForward(w http.ResponseWriter, r *http.Request, p *config.Provider, upstreamBody []byte, wantStream, streamAsSSE bool, url string, ingressLabel, dest string, sess router.Session) int {
+// while Gemini preserves the upstream content type. When lossHeader is
+// non-empty (lossy native drop of an unsupported route/provider parameter),
+// X-Model-Router-Loss is emitted on the downstream response.
+func (s *Server) serveNativeForward(w http.ResponseWriter, r *http.Request, p *config.Provider, upstreamBody []byte, wantStream, streamAsSSE bool, url string, ingressLabel, dest string, sess router.Session, lossHeader string) int {
 	headers := transport.OutboundHeaders(r.Header, p, ingressLabel, dest, sess.ID, sess.Has)
 	res, rerr := s.up.Do(pCtx(r), p, s.cfg.Retry, url, headers, upstreamBody, wantStream, s.cfg.Server.MaxBodyBytes)
 	if rerr != nil {
@@ -337,6 +339,9 @@ func (s *Server) serveNativeForward(w http.ResponseWriter, r *http.Request, p *c
 		}
 		s.writeIngressError(w, ingressLabel, *rerr)
 		return rerr.Status
+	}
+	if lossHeader != "" {
+		w.Header().Set("X-Model-Router-Loss", lossHeader)
 	}
 	if wantStream {
 		defer res.Stream.Close()

@@ -134,6 +134,11 @@ func (s *Server) beginTelemetry(
 		if connectMS > durMS {
 			connectMS = durMS
 		}
+		paramsApplied, effectiveEffort := probe.ParamsMeta()
+		recordedEffort := strings.TrimSpace(effort)
+		if effectiveEffort != "" {
+			recordedEffort = effectiveEffort
+		}
 		s.tel.Record(telemetry.RequestRecord{
 			ID:               telemetry.NewRequestID(start),
 			TS:               time.Now().UTC().UnixMilli(),
@@ -154,8 +159,9 @@ func (s *Server) beginTelemetry(
 			APIKeyID:         keyID,
 			APIKeyLabel:      keyLabel,
 			ClientName:       clientName,
-			Effort:           strings.TrimSpace(effort),
+			Effort:           recordedEffort,
 			ServiceTier:      strings.TrimSpace(serviceTier),
+			ParamsApplied:    paramsApplied,
 			RoutingMS:        routingMS,
 			ConnectMS:        connectMS,
 			TTFTMS:           ttftMS,

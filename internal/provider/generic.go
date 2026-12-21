@@ -22,7 +22,7 @@ var genericAllowedKeys = map[string]bool{
 	"count_tokens": true, "litellm_provider": true, "litellm_kwargs": true,
 	"session_header": true, "session_source_headers": true,
 	"session_prompt_cache_key": true, "session_body_prompt_cache_key": true,
-	"session_missing": true,
+	"session_missing": true, "defaults": true, "force": true,
 }
 
 var nativeSessionSources = map[string]bool{
@@ -70,6 +70,7 @@ func (*GenericPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ str
 		StreamIdleTimeout: common.StreamIdleTimeout,
 		FirstByteTimeout:  common.FirstByteTimeout,
 		CompatibilityRaw:  common.CompatibilityRaw,
+		RequestParams:     common.RequestParams.Clone(),
 	}
 	if common.Lossy != nil {
 		p.Lossy = *common.Lossy

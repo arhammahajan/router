@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS requests (
 	client_name        TEXT NOT NULL DEFAULT '',
 	effort             TEXT NOT NULL DEFAULT '',
 	service_tier       TEXT NOT NULL DEFAULT '',
+	params_applied     TEXT NOT NULL DEFAULT '',
 	routing_ms         INTEGER NOT NULL DEFAULT 0,
 	connect_ms         INTEGER NOT NULL DEFAULT 0,
 	ttft_ms            INTEGER NOT NULL DEFAULT 0,
@@ -146,6 +147,10 @@ func OpenStore(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("telemetry store schema: %w", err)
 	}
+	if err := ensureRequestColumns(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetry store migration: %w", err)
+	}
 	if path != ":memory:" && !strings.HasPrefix(path, "file:") {
 		_ = os.Chmod(path, 0o600)
 	}
@@ -158,6 +163,39 @@ func (s *Store) Path() string {
 		return ""
 	}
 	return s.path
+}
+
+// ensureRequestColumns adds newer optional metadata columns to existing SQLite
+// databases in place so upgrading never fails on pre-existing telemetry files.
+func ensureRequestColumns(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(requests)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	have := map[string]bool{}
+	for rows.Next() {
+		var (
+			cid        int
+			name, ctyp string
+			notnull    int
+			dflt       sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &ctyp, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		have[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !have["params_applied"] {
+		if _, err := db.Exec(`ALTER TABLE requests ADD COLUMN params_applied TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DB exposes the underlying *sql.DB for internal query builders.
@@ -195,14 +233,14 @@ func (s *Store) InsertBatch(ctx context.Context, recs []RequestRecord) error {
 			id, ts, model, requested_model, provider, provider_kind, account_id,
 			ingress, upstream, endpoint, transport, stream, status,
 			error_class, error_detail, retries, retried_on,
-			api_key_id, api_key_label, client_name, effort, service_tier,
+			api_key_id, api_key_label, client_name, effort, service_tier, params_applied,
 			routing_ms, connect_ms, ttft_ms, duration_ms,
 			input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, reasoning_tokens, cost_usd
 		) VALUES (
 			?, ?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?,
-			?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?,
 			?, ?, ?, ?, ?, ?
 		)`)
@@ -233,7 +271,7 @@ func (s *Store) InsertBatch(ctx context.Context, recs []RequestRecord) error {
 			id, r.TS, r.Model, r.RequestedModel, r.Provider, r.ProviderKind, accountID,
 			r.Ingress, r.Upstream, r.Endpoint, transport, streamInt, r.Status,
 			r.ErrorClass, r.ErrorDetail, r.Retries, r.RetriedOn,
-			r.APIKeyID, r.APIKeyLabel, r.ClientName, r.Effort, r.ServiceTier,
+			r.APIKeyID, r.APIKeyLabel, r.ClientName, r.Effort, r.ServiceTier, r.ParamsApplied,
 			r.RoutingMS, r.ConnectMS, r.TTFTMS, r.DurationMS,
 			r.InputTokens, r.CacheReadTokens, r.CacheWriteTokens, r.OutputTokens, r.ReasoningTokens, r.CostUSD,
 		); err != nil {

@@ -9,6 +9,7 @@ import (
 	"github.com/arhammahajan/router/internal/catalog"
 	"github.com/arhammahajan/router/internal/endpoint"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/requestparams"
 )
 
 // LlamaCppPlugin handles [providers.llama_cpp] and llama.cpp runtime behavior.
@@ -21,12 +22,14 @@ var localFleetAllowedKeys = map[string]bool{
 	"compatibility": true, "servers": true, "ports": true,
 	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
 	"aliases": true, "context_fallback": true, "limit_overrides": true,
+	"defaults": true, "force": true,
 }
 
 var localServerEntryKeys = map[string]bool{
 	"url": true, "name": true, "headers": true, "auth_header": true, "timeout": true,
 	"stream_idle_timeout": true, "first_byte_timeout": true,
 	"api_key": true, "api_key_env": true, "api_key_file": true,
+	"defaults": true, "force": true,
 }
 
 func (*LlamaCppPlugin) Kind() string { return KindLlamaCpp }
@@ -194,6 +197,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		streamIdleTimeout float64
 		firstByteTimeout  float64
 		headers           map[string]string
+		requestParams     requestparams.Config
 	}
 	var entries []entry
 
@@ -208,6 +212,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			streamIdleTimeout: common.StreamIdleTimeout,
 			firstByteTimeout:  common.FirstByteTimeout,
 			headers:           CopyHeaders(headers),
+			requestParams:     common.RequestParams.Clone(),
 		})
 	}
 
@@ -229,6 +234,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				streamIdleTimeout: common.StreamIdleTimeout,
 				firstByteTimeout:  common.FirstByteTimeout,
 				headers:           CopyHeaders(headers),
+				requestParams:     common.RequestParams.Clone(),
 			})
 		case map[string]any:
 			if err := RejectUnknown(node, localServerEntryKeys, entryWhere,
@@ -311,6 +317,10 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			if srvFirstByte > srvTimeout {
 				return nil, fmt.Errorf("%s: 'first_byte_timeout' must not exceed 'timeout'", entryWhere)
 			}
+			srvReqParams, err := requestparams.ParseConfig(node, entryWhere)
+			if err != nil {
+				return nil, err
+			}
 			entries = append(entries, entry{
 				probeURL:          probeURL,
 				baseURL:           probeURL + "/v1",
@@ -321,6 +331,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				streamIdleTimeout: srvStreamIdle,
 				firstByteTimeout:  srvFirstByte,
 				headers:           merged,
+				requestParams:     common.RequestParams.Layer(srvReqParams),
 			})
 		default:
 			return nil, fmt.Errorf("%s: must be a URL string or a table with 'url'", entryWhere)
@@ -342,6 +353,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			streamIdleTimeout: common.StreamIdleTimeout,
 			firstByteTimeout:  common.FirstByteTimeout,
 			headers:           CopyHeaders(headers),
+			requestParams:     common.RequestParams.Clone(),
 		})
 	}
 
@@ -357,6 +369,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 						streamIdleTimeout: common.StreamIdleTimeout,
 						firstByteTimeout:  common.FirstByteTimeout,
 						headers:           CopyHeaders(headers),
+						requestParams:     common.RequestParams.Clone(),
 					})
 				}
 			}
@@ -374,6 +387,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				streamIdleTimeout: common.StreamIdleTimeout,
 				firstByteTimeout:  common.FirstByteTimeout,
 				headers:           CopyHeaders(headers),
+				requestParams:     common.RequestParams.Clone(),
 			})
 		}
 		for i, e := range entries {
@@ -440,6 +454,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			CompatibilityRaw:  compat,
 			ContextFallback:   CopyInt64Ptr(fallback),
 			LimitOverrides:    CloneLimitOverrides(overrides),
+			RequestParams:     e.requestParams.Clone(),
 		})
 	}
 

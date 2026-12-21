@@ -18,6 +18,7 @@ var bifrostAllowedKeys = map[string]bool{
 	"stream_idle_timeout": true, "first_byte_timeout": true,
 	"compatibility": true, "config_path": true, "passthrough": true,
 	"refresh_seconds": true, "probe_timeout": true,
+	"defaults": true, "force": true,
 }
 
 func (*BifrostPlugin) Kind() string { return KindBifrost }
@@ -85,6 +86,7 @@ func (*BifrostPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ str
 		Timeout:           timeout,
 		StreamIdleTimeout: common.StreamIdleTimeout,
 		FirstByteTimeout:  common.FirstByteTimeout,
+		RequestParams:     common.RequestParams.Clone(),
 	}
 	return &ParseResult{
 		Provider: bf.Provider(),

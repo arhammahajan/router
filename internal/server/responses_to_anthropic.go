@@ -4,8 +4,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
@@ -29,24 +32,34 @@ import (
 // when missing, reusing the committed response ID and the next sequence
 // number), and the stream terminates without a fabricated
 // response.completed or a duplicate codec error.
-func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Request, p *config.Provider, model *config.Model, body []byte, sess router.Session) int {
+func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Request, p *config.Provider, model *config.Model, body []byte, sess router.Session, snap *router.Snapshot) int {
 	lim := protocol.DefaultLimits()
 	gen, losses, rerr := protocol.DecodeResponsesForAnthropic(body, lim)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
 	}
+	dest := p.ResolveDialect(config.DialectOpenAIResponses, model.Dialect)
+	contract := snap.RequestCapability(model, p)
+	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
+	if gen.Reasoning.IsPresent() {
+		caps := capability.ReasoningFor(contract)
+		scope := provider.ForKind(p.Kind).EffortScope(dest)
+		planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
+		losses = append(losses, planLosses...)
+		requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
+	}
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
 	}
+	observeRequestParams(r.Context(), report)
 	upstreamBody, rerr := protocol.EncodeAnthropicRequest(gen, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
 	}
-	dest := p.ResolveDialect(config.DialectOpenAIResponses, model.Dialect)
 	url, rerr := transport.GenerationEndpoint(p, dest)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)

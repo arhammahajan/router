@@ -229,6 +229,7 @@ Every `[providers.<name>]` table (built-in or custom) accepts these common field
 | `timeout` | Upstream generation request timeout in seconds. Defaults to `600` (`600s`). For discovery-backed providers (`cliproxyapi`, `bifrost`, `llama_cpp`, `strata`, `basalt`), `timeout` bounds generation requests while `probe_timeout` separately bounds discovery probes. |
 | `stream_idle_timeout` | Optional per-read idle timeout in seconds for streaming responses once the upstream body has produced its first byte. Defaults to `0` (disabled). When set, must be a positive finite number not larger than `timeout`. The timer runs only while blocked waiting on an upstream read, so slow downstream consumers and long pre-first-byte reasoning pauses never trip it. |
 | `first_byte_timeout` | Optional timeout in seconds from dispatch until the first byte of a streaming response body (including response headers), clamped to the remaining absolute `[retry] deadline`. Defaults to `0` (disabled). When set, must be a positive finite number not larger than `timeout`. |
+| `defaults`, `force` | Optional nested tables (`[providers.<name>.defaults]` and `[providers.<name>.force]`) supplying provider-wide default and forced generation parameters for every route of this provider (including catalog-discovered, local fleet, and dynamic routes). Route-level `[models.defaults]` and `[models.force]` win per parameter. See [Default and forced request parameters](#default-and-forced-request-parameters). |
 
 ### Custom provider fields
 
@@ -318,12 +319,59 @@ Configure explicit model routes with `[[models]]` tables.
 | `metadata` | Retained metadata table served on `GET /v1/models`. |
 | `enabled` | Boolean controlling route availability. Defaults to `true`. |
 | `dialect` | Optional upstream dialect override. Supported values are `openai-chat`, `openai-responses`, `anthropic`, and `gemini`. |
+| `defaults` | Optional nested table (`[models.defaults]`) applied only when the client omitted the parameter (or sent explicit `null`). Overrides provider-level `defaults`/`force` for the configured keys. |
+| `force` | Optional nested table (`[models.force]`) always applied, replacing any client-supplied value. Overrides provider-level `defaults`/`force` for the configured keys. |
 
 Setting `enabled = false` reserves the model `name` and all `aliases` and returns HTTP 404 for requests to them, even when dynamic routing is enabled. The router omits disabled entries from the model list and from the readiness count.
 
 Route `dialect` selects the actual upstream protocol for the route. Omitting `dialect` or setting it equal to the provider dialect inherits the provider default. Aliases share the route destination. Catalog, llama.cpp, and dynamic routes inherit their provider's default dialect.
 
 The effective route destination controls dispatch, URL construction, codecs, native forwarding, translated headers, and session-body consumption. Credentials remain provider-owned. When `auth_header` is omitted, the auth header follows the destination dialect when the provider natively supports it (for example `x-api-key` for Anthropic on a multi-dialect provider) and otherwise follows the provider's default dialect (for example a single-dialect Chat provider still sends its Bearer credential on an Anthropic route override); setting `auth_header` always pins the header explicitly. A route dialect override does not grant token-count support: both the route destination (`anthropic`, `openai-responses`, or `gemini`) and the provider's `count_tokens` policy must allow token counting, and first-party Anthropic host auto-detection applies only when both provider default and route destination are `anthropic`. Diagnostics continue to report the configured provider default dialect.
+
+### Default and forced request parameters
+
+Operators can configure typed default and forced generation parameters at the provider level (`[providers.<name>.defaults]` / `[providers.<name>.force]`, supported on every built-in and custom provider, plus per-server entries in local fleets) and at the route level (`[models.defaults]` / `[models.force]`, which TOML attaches to the preceding `[[models]]` entry).
+
+```toml
+[providers.opencode]
+dialect = "openai-chat"
+base_url = "https://opencode.ai/zen/v1"
+api_key_env = "OPENCODE_API_KEY"
+
+# Applied to every route of this provider (including catalog/dynamic routes)
+# when the client omits the parameter.
+[providers.opencode.defaults]
+reasoning_effort = "low"
+
+[[models]]
+name = "opencode/kimi"
+provider = "opencode"
+model = "kimi-k2.5"
+
+[models.defaults]
+max_tokens = 8192
+
+[models.force]
+temperature = 0.2
+reasoning_effort = "medium"
+```
+
+Only the closed typed allowlist below is accepted (unknown keys, wrong types, out-of-range values, and setting the same parameter in both `defaults` and `force` on the same provider or route fail startup):
+
+| Parameter | Type and bounds | Behavior |
+| --- | --- | --- |
+| `reasoning_effort` | String, normalized (trimmed and lowercased) to one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. | Sets reasoning intent on the typed IR for translated routes (mapped through the destination planner), or maps directly to the native dialect field (`reasoning_effort` on Chat, `reasoning.effort` on Responses, `thinking`/`output_config` on Anthropic per capability contract, `generationConfig.thinkingConfig` on Gemini). |
+| `max_tokens` | Positive integer (`1` to `2147483647`). | Maps to each dialect's output-token field (`max_tokens` on Chat and Anthropic, `max_output_tokens` on Responses, `generationConfig.maxOutputTokens` on Gemini). On Chat, a client-supplied `max_completion_tokens` counts as present for `defaults` and is stripped when `force.max_tokens` applies. |
+| `temperature` | Finite number in `[0, 2]`. | Applied within destination bounds (`[0, 1]` on Anthropic; values above `1` become a diagnosed loss on Anthropic routes rather than being clamped). |
+| `top_p` | Finite number in `[0, 1]`. | Maps to `top_p` on Chat, Responses, and Anthropic, and `generationConfig.topP` on Gemini. |
+
+Precedence and runtime rules:
+
+- **Defaults vs. force:** `defaults` apply only when the client omitted the parameter (or sent explicit `null`). `force` always applies and replaces any client-supplied value.
+- **Route over provider:** Route-level settings override provider-level settings per parameter across both sets. For example, a route `[models.defaults]` entry for `temperature` overrides a provider `[providers.<name>.force]` entry for `temperature` on that route while inheriting all other provider-level settings. Catalog-discovered, local fleet, and dynamic routes inherit their provider's settings; `[aliases]` inherit the target route's effective settings.
+- **Capabilities:** Parameters that the route's capability contract explicitly marks unsupported (such as `sampling.temperature.supported = false`, `sampling.top_p.supported = false`, `reasoning.supported = false`, excluded `reasoning.effort.values`, or unmappable native Anthropic/Gemini effort levels) are never sent upstream. Strict routes refuse pre-I/O with HTTP 400 `translation_loss`, and lossy routes drop the unsupported parameter and report it in `X-Model-Router-Loss`. When `reasoning.supported = false`, a configured `reasoning_effort = "none"` strips cleanly with no loss record.
+- **Native passthrough:** When nothing applies, native same-dialect request bodies remain byte-identical. When a default or forced parameter changes the body, the router performs minimal `RawMessage` edits that preserve untouched subvalues and exact large integers.
+- **Telemetry:** When `[telemetry]` is enabled, applied parameter names and mode (`default:<name>`, `force:<name>`) are recorded in `params_applied` and the effective effort enum is recorded in `effort`. Numeric parameter values are never recorded.
 
 ## Model aliases
 

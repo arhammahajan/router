@@ -24,6 +24,9 @@ const (
 	// AnthropicThinkingOrigin is the Anthropic "thinking" disabled source path.
 	AnthropicThinkingOrigin
 	AnthropicEffortOrigin
+	// RouteEffortOrigin is the operator-configured route/provider default or
+	// forced reasoning_effort source path.
+	RouteEffortOrigin
 )
 
 // Path returns the static source path for diagnostics and loss fields.
@@ -43,6 +46,8 @@ func (o EffortOrigin) Path() string {
 		return "thinking"
 	case AnthropicEffortOrigin:
 		return "output_config.effort"
+	case RouteEffortOrigin:
+		return "reasoning_effort"
 	default:
 		return ""
 	}
@@ -160,6 +165,19 @@ func NewAnthropicThinkingEnabled(budget int64) (ReasoningIntent, bool) {
 		return ReasoningIntent{}, false
 	}
 	return ReasoningIntent{kind: KindBudget, budget: budget, origin: AnthropicThinkingOrigin}, true
+}
+
+// NewRouteEffort constructs a validated ReasoningIntent from an operator
+// route/provider default or forced reasoning_effort level. "none" maps to
+// KindOff; other non-empty normalized levels map to KindNamed.
+func NewRouteEffort(level string) (ReasoningIntent, bool) {
+	if level == "" {
+		return ReasoningIntent{}, false
+	}
+	if level == "none" {
+		return ReasoningIntent{kind: KindOff, level: "none", origin: RouteEffortOrigin}, true
+	}
+	return ReasoningIntent{kind: KindNamed, level: level, origin: RouteEffortOrigin}, true
 }
 
 // IsPresent reports whether an effort was supplied.

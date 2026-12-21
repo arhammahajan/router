@@ -34,6 +34,8 @@ import (
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
@@ -41,7 +43,7 @@ import (
 // serveGeminiToAnthropic bridges a Gemini ingress path
 // (/v1beta/models/{name}:generateContent or :streamGenerateContent, plus the
 // /v1, version-less and tunedModels forms) to an anthropic upstream.
-func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, p *config.Provider, model *config.Model, body []byte, call geminiCall, alt string, sess router.Session, compatEffort protocol.ReasoningIntent) int {
+func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, p *config.Provider, model *config.Model, body []byte, call geminiCall, alt string, sess router.Session, snap *router.Snapshot, compatEffort protocol.ReasoningIntent) int {
 	lim := protocol.DefaultLimits()
 	stream := call.method == "streamGenerateContent"
 	gen, losses, rerr := protocol.DecodeGeminiForAnthropic(body, call.name, stream, lim)
@@ -54,24 +56,33 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 		s.writeIngressError(w, config.DialectGemini, rerr)
 		return rerr.Status
 	}
-	// Deliberate terminal policy: the validated compat carrier is
-	// diagnosed dropped through the single shared planner with the
-	// explicit closed Anthropic destination. No adapter approximation.
 	if compatEffort.IsPresent() {
-		_, planLosses := protocol.PlanEffort(compatEffort, capability.ReasoningCapabilities{}, protocol.CompatAnthropicRoute())
+		gen.Reasoning = compatEffort
+	}
+	dest := p.ResolveDialect(config.DialectGemini, model.Dialect)
+	contract := snap.RequestCapability(model, p)
+	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
+	// Deliberate terminal policy: any present intent (compat header or
+	// route/provider default/force) is planned through the shared planner
+	// for the Anthropic destination.
+	if gen.Reasoning.IsPresent() {
+		caps := capability.ReasoningFor(contract)
+		scope := provider.ForKind(p.Kind).EffortScope(dest)
+		planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
 		losses = append(losses, planLosses...)
+		requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
 	}
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status
 	}
+	observeRequestParams(r.Context(), report)
 	upstreamBody, rerr := protocol.EncodeAnthropicRequest(gen, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status
 	}
-	dest := p.ResolveDialect(config.DialectGemini, model.Dialect)
 	url, rerr := transport.GenerationEndpoint(p, dest)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectGemini, *rerr)

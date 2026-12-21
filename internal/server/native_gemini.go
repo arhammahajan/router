@@ -13,6 +13,7 @@ import (
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	prov "github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
@@ -287,7 +288,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		// Same shared preamble: URL-owned model/method, auth, query
 		// allowlist, deadline, generation slot and body.
 		r = r.WithContext(ctx)
-		status = s.serveGeminiToAnthropic(w, r, provider, model, body, call, alt, sess, compatEffort)
+		status = s.serveGeminiToAnthropic(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
 		return
 	}
 	if mode != "native" {
@@ -308,11 +309,26 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wantStream := call.method == "streamGenerateContent"
+	var lossHeader string
+	if effParams := effectiveRequestParams(provider, model); !effParams.IsZero() {
+		contract := snap.RequestCapability(model, provider)
+		scope := prov.ForKind(provider.Kind).EffortScope(dest)
+		var kept []protocol.Loss
+		var report requestparams.ApplyReport
+		var perr *protocol.RouterError
+		body, kept, report, perr = requestparams.ApplyNative(dest, body, effParams, contract, scope, provider.IsLossy())
+		if perr != nil {
+			fail(perr.Status, *perr)
+			return
+		}
+		observeRequestParams(ctx, report)
+		lossHeader = protocol.EncodeLosses(kept)
+	}
 	// Gemini streams (SSE or JSON array) preserve the upstream content
 	// type: never force text/event-stream.
 	body, _ = prov.ForKind(provider.Kind).PrepareNativeBody(dest, body)
 	r = r.WithContext(ctx)
-	status = s.serveNativeForward(w, r, provider, body, wantStream, false, u, config.DialectGemini, dest, sess)
+	status = s.serveNativeForward(w, r, provider, body, wantStream, false, u, config.DialectGemini, dest, sess, lossHeader)
 }
 
 // providerUpstreamName selects the upstream model resource segment: the

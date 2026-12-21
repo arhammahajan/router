@@ -206,6 +206,7 @@ func copyModel(m config.Model) config.Model {
 	if m.Metadata != nil {
 		out.Metadata = append([]byte(nil), m.Metadata...)
 	}
+	out.RequestParams = m.RequestParams.Clone()
 	return out
 }
 
@@ -237,6 +238,7 @@ func copyProvider(p *config.Provider) *config.Provider {
 		b := *p.CountTokens
 		out.CountTokens = &b
 	}
+	out.RequestParams = p.RequestParams.Clone()
 	return &out
 }
 

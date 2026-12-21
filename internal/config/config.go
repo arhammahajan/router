@@ -27,6 +27,7 @@ import (
 
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/provider"
+	"github.com/arhammahajan/router/internal/requestparams"
 )
 
 // Dialects spoken by upstreams and ingress endpoints.
@@ -114,6 +115,10 @@ type Model struct {
 	// (nil when the table is absent or empty). It is kept so a future
 	// listing endpoint can serve it; it is never logged or echoed in errors.
 	Metadata json.RawMessage
+	// RequestParams holds optional route-level default and forced generation
+	// parameters ([models.defaults] and [models.force]), overriding any
+	// provider-level settings for the same parameter.
+	RequestParams requestparams.Config
 }
 
 // EffectiveDialect returns the actual egress destination: the explicit route
@@ -814,6 +819,7 @@ func resolveCredential(where string, keys map[string]any) (string, error) {
 var modelKeys = map[string]bool{
 	"name": true, "provider": true, "model": true, "dialect": true,
 	"metadata": true, "enabled": true, "aliases": true,
+	"defaults": true, "force": true,
 }
 
 func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model, error) {
@@ -821,7 +827,7 @@ func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model,
 	for k := range m {
 		if !modelKeys[k] {
 			return nil, fmt.Errorf("%s: unsupported key %q in this build "+
-				"(supported: name, provider, model, aliases, metadata)", where, k)
+				"(supported: name, provider, model, dialect, enabled, aliases, metadata, defaults, force)", where, k)
 		}
 	}
 	get := func(k string) (string, error) {
@@ -903,6 +909,11 @@ func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model,
 			model.Aliases = append(model.Aliases, strings.TrimSpace(s))
 		}
 	}
+	reqParams, err := requestparams.ParseConfig(m, where)
+	if err != nil {
+		return nil, err
+	}
+	model.RequestParams = reqParams
 	if v, ok := m["metadata"]; ok {
 		if v == nil {
 			return model, nil
