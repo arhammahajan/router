@@ -140,9 +140,7 @@ func (d *ResponsesStreamDecoder) onReasoningAdded(outIdx int, rawItem json.RawMe
 		return &RouterError{Status: 502, Code: CodeUpstreamBad,
 			Msg: "Upstream returned conflicting response item identities"}
 	}
-	if rawSt, ok := item["status"]; !ok || isNull(rawSt) {
-		return rsBad()
-	} else {
+	if rawSt, ok := item["status"]; ok && !isNull(rawSt) {
 		var st string
 		if err := json.Unmarshal(rawSt, &st); err != nil || st != "in_progress" {
 			return rsBad()

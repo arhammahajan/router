@@ -156,7 +156,7 @@ func TestGeminiReasonMalformedBothModes(t *testing.T) {
 		`"thinkingBudget":true`,
 		`"thinkingBudget":1.5`,
 		`"thinkingBudget":-2`,
-		`"thinkingLevel":"high"`,
+		`"thinkingLevel":"xhigh"`,
 		`"bogus":1`,
 	} {
 		for _, model := range []string{"gem-chat", "gem-chat-lossy"} {

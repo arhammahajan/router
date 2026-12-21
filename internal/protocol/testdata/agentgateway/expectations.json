@@ -547,19 +547,32 @@
       "reason": "'cachedContent' refers to state held by Gemini and requires a native Gemini route"
     },
     "requests/gemini/thinking-\u003eanthropic": {
-      "strict": "refused:400:invalid_request",
-      "lossy": "refused:400:invalid_request",
-      "reason": "'generationConfig.thinkingConfig.thinkingLevel' is not a thinking level"
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "contents[1].parts[0].thought:dropped",
+        "contents[1].parts[1].thoughtSignature:dropped",
+        "generationConfig.thinkingConfig.includeThoughts:dropped",
+        "generationConfig.thinkingConfig.thinkingLevel:dropped"
+      ]
     },
     "requests/gemini/thinking-\u003echat": {
-      "strict": "refused:400:invalid_request",
-      "lossy": "refused:400:invalid_request",
-      "reason": "'generationConfig.thinkingConfig.thinkingLevel' is not a thinking level"
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "contents[1].parts[0].thought:dropped",
+        "contents[1].parts[1].thoughtSignature:dropped",
+        "generationConfig.thinkingConfig.includeThoughts:dropped"
+      ]
     },
     "requests/gemini/thinking-\u003eresponses": {
-      "strict": "refused:400:invalid_request",
-      "lossy": "refused:400:invalid_request",
-      "reason": "'generationConfig.thinkingConfig.thinkingLevel' is not a thinking level"
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "contents[1].parts[0].thought:dropped",
+        "contents[1].parts[1].thoughtSignature:dropped",
+        "generationConfig.thinkingConfig.includeThoughts:dropped"
+      ]
     },
     "requests/gemini/tools-\u003eanthropic": {
       "strict": "refused:400:invalid_generation_parameter",
@@ -1438,22 +1451,28 @@
       ]
     },
     "requests/responses/codex-assistant-history-\u003eanthropic": {
-      "strict": "refused:400:invalid_generation_parameter",
-      "lossy": "refused:400:invalid_generation_parameter",
-      "reason": "Unsupported or invalid request field for translation",
-      "ag_compare": "router_refused"
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[0].role:approximated"
+      ],
+      "ag_compare": "match"
     },
     "requests/responses/codex-assistant-history-\u003echat": {
-      "strict": "refused:400:invalid_generation_parameter",
-      "lossy": "refused:400:invalid_generation_parameter",
-      "reason": "Unsupported or invalid request field for translation",
-      "ag_compare": "router_refused"
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[0].role:approximated"
+      ],
+      "ag_compare": "match"
     },
     "requests/responses/codex-assistant-history-\u003egemini": {
-      "strict": "refused:400:invalid_generation_parameter",
-      "lossy": "refused:400:invalid_generation_parameter",
-      "reason": "Unsupported or invalid request field for translation",
-      "ag_compare": "router_refused"
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[0].role:approximated"
+      ],
+      "ag_compare": "match"
     },
     "requests/responses/custom-tool-history-\u003eanthropic": {
       "strict": "refused:400:translation_loss",
@@ -3169,8 +3188,8 @@
       "ag_compare": "router_refused"
     },
     "response/responses/stream-image-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
       "reason": "Upstream response feature has no representation",
       "ag_compare": "router_refused"
     },
@@ -3220,8 +3239,8 @@
       "ag_compare": "router_refused"
     },
     "response/responses/stream-reasoning-tools-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
       "reason": "Upstream response feature has no representation",
       "ag_compare": "router_refused"
     },
@@ -3265,14 +3284,14 @@
       "reason": "Upstream returned an invalid response"
     },
     "response/responses/stream-truncated_tool_call-\u003eanthropic": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
       "reason": "Upstream response feature has no representation",
       "ag_compare": "router_refused"
     },
     "response/responses/stream-truncated_tool_call-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
       "reason": "Upstream response feature has no representation",
       "ag_compare": "router_refused"
     },
@@ -3282,36 +3301,33 @@
       "reason": "Upstream response feature has no representation"
     },
     "response/vertex-gemini/stream_max_tokens-\u003eanthropic": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream returned an invalid response"
+      "strict": "ok",
+      "lossy": "ok"
     },
     "response/vertex-gemini/stream_max_tokens-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream returned an invalid response",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/vertex-gemini/stream_max_tokens-\u003eresponses": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream returned an invalid response"
+      "strict": "ok",
+      "lossy": "ok"
     },
     "response/vertex-gemini/stream_safety-\u003eanthropic": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream returned an invalid response"
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
     },
     "response/vertex-gemini/stream_safety-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream returned an invalid response",
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
       "ag_compare": "router_refused"
     },
     "response/vertex-gemini/stream_safety-\u003eresponses": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream returned an invalid response"
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
     },
     "response/vertex-gemini/stream_thinking_tools-\u003eanthropic": {
       "strict": "refused:502:upstream_response_invalid",

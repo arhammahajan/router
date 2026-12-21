@@ -64,7 +64,9 @@ func (d *ResponsesStreamDecoder) onCustomAdded(outIdx int, rawItem json.RawMessa
 		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream tool call exceeds the size bound"}
 	}
 	if rawSt, ok := item["status"]; !ok || isNull(rawSt) {
-		return nil, rsBad()
+		if !d.allowPrivateDrop {
+			return nil, rsBad()
+		}
 	} else {
 		var st string
 		if err := json.Unmarshal(rawSt, &st); err != nil || st != "in_progress" {

@@ -167,12 +167,13 @@ type responsesStreamSlot struct {
 	messagePhase string
 
 	// tool state (identity complete at output_item.added)
-	callID   string
-	name     string
-	badName  bool // grammar-invalid name: typed malformed provenance
-	args     strings.Builder
-	argsLen  int
-	argsDone bool
+	callID    string
+	omittedID bool // lossy-only: output_item.added omitted id; itemID fell back to callID
+	name      string
+	badName   bool // grammar-invalid name: typed malformed provenance
+	args      strings.Builder
+	argsLen   int
+	argsDone  bool
 
 	// pendingIdentityBytes tracks this slot's contribution to the
 	// decoder's pending (pre-BlockOpen) identity budget. Message item
@@ -212,9 +213,12 @@ func (s *responsesStreamSlot) malformedTool() bool {
 // no destination policy. Use it with NewSSEFrameReader and TranslateStream.
 type ResponsesStreamDecoder struct {
 	lim Limits
-	// allowPrivateDrop drops the measured provider-private reasoning
-	// OUTPUT shape (lossy compatibility). False keeps the strict 502.
-	// Absent reasoning decodes identically in both modes.
+	// allowPrivateDrop enables the lossy compatibility policy: drops the
+	// measured provider-private reasoning OUTPUT shape and accepts the
+	// CLIProxyAPI OpenCode Go stream deviations (omitted status on
+	// output_item.added, omitted content_part.added before
+	// output_text.delta, and omitted id on function_call falling back to
+	// call_id). False keeps the strict 502 contract unchanged.
 	allowPrivateDrop bool
 
 	started bool
@@ -254,9 +258,9 @@ func NewResponsesStreamDecoder(lim Limits) *ResponsesStreamDecoder {
 }
 
 // NewResponsesStreamDecoderWithPolicy creates the Responses source
-// stream decoder with narrow private-reasoning policy:
-// allowPrivateDrop drops the measured reasoning shape, false keeps the
-// strict 502.
+// stream decoder with the lossy compatibility policy: allowPrivateDrop
+// drops the measured reasoning shape and accepts the documented lossy
+// stream quirks (see allowPrivateDrop), while false keeps strict 502s.
 func NewResponsesStreamDecoderWithPolicy(lim Limits, allowPrivateDrop bool) *ResponsesStreamDecoder {
 	return &ResponsesStreamDecoder{
 		lim:              lim,
@@ -647,6 +651,27 @@ func (d *ResponsesStreamDecoder) slotFor(outIdx int, itemID string) (*responsesS
 			Msg: "Upstream returned conflicting response item identities"}
 	}
 	return s, nil
+}
+
+// toolSlotForEvent resolves a function_call slot for args delta/done
+// events. Strict mode always requires item_id matching s.itemID; lossy
+// mode additionally permits omitted/null item_id when output_item.added
+// omitted id and fell back to call_id.
+func (d *ResponsesStreamDecoder) toolSlotForEvent(outIdx int, body map[string]json.RawMessage) (*responsesStreamSlot, *RouterError) {
+	rawIID, ok := body["item_id"]
+	if !ok || isNull(rawIID) {
+		if d.allowPrivateDrop {
+			if s, exists := d.slots[outIdx]; exists && s.kind == "tool" && s.omittedID {
+				return s, nil
+			}
+		}
+		return nil, rsBad()
+	}
+	var iid string
+	if err := json.Unmarshal(rawIID, &iid); err != nil {
+		return nil, rsBad()
+	}
+	return d.slotFor(outIdx, iid)
 }
 
 func (d *ResponsesStreamDecoder) onItemAdded(body map[string]json.RawMessage) ([]ResponseEvent, *RouterError) {

@@ -325,7 +325,11 @@ func (d *ResponsesStreamDecoder) validateToolDoneItem(rawItem json.RawMessage, s
 		return rsBad()
 	}
 	var id string
-	if rawID, ok := item["id"]; !ok || json.Unmarshal(rawID, &id) != nil || id != s.itemID {
+	if rawID, ok := item["id"]; !ok || isNull(rawID) {
+		if !d.allowPrivateDrop || !s.omittedID {
+			return &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned conflicting response item identities"}
+		}
+	} else if json.Unmarshal(rawID, &id) != nil || id != s.itemID {
 		return &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned conflicting response item identities"}
 	}
 	var callID string

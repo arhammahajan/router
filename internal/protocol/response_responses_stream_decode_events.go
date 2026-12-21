@@ -188,8 +188,16 @@ func (d *ResponsesStreamDecoder) onTextDelta(body map[string]json.RawMessage, is
 	if rerr != nil {
 		return nil, rerr
 	}
-	if s.kind != "message" || s.partKind != wantKind {
+	if s.kind != "message" {
 		return nil, rsBad()
+	}
+	synthPart := false
+	if s.partKind != wantKind {
+		if !isRefusal && d.allowPrivateDrop && s.partKind == "" {
+			synthPart = true
+		} else {
+			return nil, rsBad()
+		}
 	}
 	if s.textDone || s.partDone || s.itemDone {
 		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad,
@@ -211,13 +219,25 @@ func (d *ResponsesStreamDecoder) onTextDelta(body map[string]json.RawMessage, is
 	if delta == "" {
 		return nil, nil // legacy skip policy: empty deltas emit nothing
 	}
+	var evs []ResponseEvent
+	if synthPart {
+		open, rerr := NewIndexedBlockOpen(ItemID(s.itemID), BlockText, "", "", outIdx)
+		if rerr != nil {
+			return nil, rerr
+		}
+		s.partKind = "text"
+		d.pendingIdentityBytes -= int64(s.pendingIdentityBytes)
+		s.pendingIdentityBytes = 0
+		evs = append(evs, open)
+	}
 	s.textHash.Write([]byte(delta))
 	s.textLen += len(delta)
 	frag, rerr := NewTextFragment(ItemID(s.itemID), delta)
 	if rerr != nil {
 		return nil, rerr
 	}
-	return []ResponseEvent{frag}, nil
+	evs = append(evs, frag)
+	return evs, nil
 }
 
 func (d *ResponsesStreamDecoder) onTextDone(body map[string]json.RawMessage, isRefusal bool) *RouterError {
@@ -324,15 +344,7 @@ func (d *ResponsesStreamDecoder) onArgsDelta(body map[string]json.RawMessage) ([
 	if rerr != nil {
 		return nil, rsBad()
 	}
-	rawIID, ok := body["item_id"]
-	if !ok || isNull(rawIID) {
-		return nil, rsBad()
-	}
-	var iid string
-	if err := json.Unmarshal(rawIID, &iid); err != nil {
-		return nil, rsBad()
-	}
-	s, rerr := d.slotFor(outIdx, iid)
+	s, rerr := d.toolSlotForEvent(outIdx, body)
 	if rerr != nil {
 		return nil, rerr
 	}
@@ -387,15 +399,7 @@ func (d *ResponsesStreamDecoder) onArgsDone(body map[string]json.RawMessage) *Ro
 	if rerr != nil {
 		return rsBad()
 	}
-	rawIID, ok := body["item_id"]
-	if !ok || isNull(rawIID) {
-		return rsBad()
-	}
-	var iid string
-	if err := json.Unmarshal(rawIID, &iid); err != nil {
-		return rsBad()
-	}
-	s, rerr := d.slotFor(outIdx, iid)
+	s, rerr := d.toolSlotForEvent(outIdx, body)
 	if rerr != nil {
 		return rerr
 	}
