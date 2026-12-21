@@ -54,7 +54,7 @@ func (s *Server) serveAnthropicToResponses(w http.ResponseWriter, r *http.Reques
 		return rerr.Status
 	}
 	observeRequestParams(r.Context(), report)
-	applySessionPromptCacheKey(gen, p, sess)
+	applyOpenAIPromptCacheKey(r.Context(), gen, p, model, sess, snap)
 	upstreamBody, rerr := protocol.EncodeResponsesRequest(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)

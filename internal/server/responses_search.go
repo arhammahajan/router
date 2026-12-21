@@ -70,7 +70,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 	}
 	headers := transport.OutboundHeaders(r.Header, p, config.DialectOpenAIResponses, dest, sess.ID, sess.Has)
 
-	applySessionPromptCacheKey(gen, p, sess)
+	applyOpenAIPromptCacheKey(r.Context(), gen, p, model, sess, snap)
 	first := *gen
 	first.Stream = false
 	upstreamBody1, rerr := protocol.EncodeChatRequest(&first, planned, model.Upstream)

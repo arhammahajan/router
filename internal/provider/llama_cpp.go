@@ -23,7 +23,7 @@ var localFleetAllowedKeys = map[string]bool{
 	"compatibility": true, "servers": true, "ports": true,
 	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
 	"aliases": true, "context_fallback": true, "limit_overrides": true,
-	"defaults": true, "force": true,
+	"prompt_cache_hints": true, "defaults": true, "force": true,
 }
 
 var localServerEntryKeys = map[string]bool{
@@ -31,7 +31,7 @@ var localServerEntryKeys = map[string]bool{
 	"stream_idle_timeout": true, "first_byte_timeout": true,
 	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"api_key": true, "api_key_env": true, "api_key_file": true,
-	"defaults": true, "force": true,
+	"prompt_cache_hints": true, "defaults": true, "force": true,
 }
 
 func (*LlamaCppPlugin) Kind() string { return KindLlamaCpp }
@@ -201,6 +201,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		anthropicBeta      string
 		anthropicBetaAllow []string
 		headers            map[string]string
+		promptCacheHints   bool
 		requestParams      requestparams.Config
 	}
 	var entries []entry
@@ -218,6 +219,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			anthropicBeta:      common.AnthropicBeta,
 			anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 			headers:            CopyHeaders(headers),
+			promptCacheHints:   common.PromptCacheHints,
 			requestParams:      common.RequestParams.Clone(),
 		})
 	}
@@ -242,6 +244,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				anthropicBeta:      common.AnthropicBeta,
 				anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 				headers:            CopyHeaders(headers),
+				promptCacheHints:   common.PromptCacheHints,
 				requestParams:      common.RequestParams.Clone(),
 			})
 		case map[string]any:
@@ -333,6 +336,14 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				srvBeta = mode
 				srvBetaAllow = allow
 			}
+			srvPromptCacheHints := common.PromptCacheHints
+			if v, ok := node["prompt_cache_hints"]; ok {
+				b, ok := AsBool(v)
+				if !ok {
+					return nil, fmt.Errorf("%s: 'prompt_cache_hints' must be boolean", entryWhere)
+				}
+				srvPromptCacheHints = b
+			}
 			srvReqParams, err := requestparams.ParseConfig(node, entryWhere)
 			if err != nil {
 				return nil, err
@@ -349,6 +360,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				anthropicBeta:      srvBeta,
 				anthropicBetaAllow: srvBetaAllow,
 				headers:            merged,
+				promptCacheHints:   srvPromptCacheHints,
 				requestParams:      common.RequestParams.Layer(srvReqParams),
 			})
 		default:
@@ -373,6 +385,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			anthropicBeta:      common.AnthropicBeta,
 			anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 			headers:            CopyHeaders(headers),
+			promptCacheHints:   common.PromptCacheHints,
 			requestParams:      common.RequestParams.Clone(),
 		})
 	}
@@ -391,6 +404,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 						anthropicBeta:      common.AnthropicBeta,
 						anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 						headers:            CopyHeaders(headers),
+						promptCacheHints:   common.PromptCacheHints,
 						requestParams:      common.RequestParams.Clone(),
 					})
 				}
@@ -411,6 +425,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 				anthropicBeta:      common.AnthropicBeta,
 				anthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 				headers:            CopyHeaders(headers),
+				promptCacheHints:   common.PromptCacheHints,
 				requestParams:      common.RequestParams.Clone(),
 			})
 		}
@@ -480,6 +495,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			CompatibilityRaw:   compat,
 			ContextFallback:    CopyInt64Ptr(fallback),
 			LimitOverrides:     CloneLimitOverrides(overrides),
+			PromptCacheHints:   e.promptCacheHints,
 			RequestParams:      e.requestParams.Clone(),
 		})
 	}

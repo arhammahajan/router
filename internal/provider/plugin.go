@@ -119,8 +119,13 @@ type Spec struct {
 	SessionPromptCacheKey     bool
 	SessionBodyPromptCacheKey bool
 	SessionMissing            string
-	CompatibilityRaw          string
-	LitellmProvider           string
+	// PromptCacheHints opts this provider into automatic prompt-cache hints on
+	// translated routes (Anthropic cache_control breakpoints or OpenAI
+	// deterministic prefix-hash prompt_cache_key). Default false. Native
+	// passthrough routes are never modified.
+	PromptCacheHints bool
+	CompatibilityRaw string
+	LitellmProvider  string
 	// RequestParams holds optional provider-level default and forced
 	// generation parameters applied to every route of this provider (with
 	// route-level [[models]] settings winning).
@@ -206,6 +211,7 @@ type CommonConfig struct {
 	AnthropicBeta        string
 	AnthropicBetaAllow   []string
 	HasAnthropicBeta     bool
+	PromptCacheHints     bool
 	RequestParams        requestparams.Config
 }
 
@@ -233,6 +239,7 @@ type LocalServer struct {
 	CompatibilityRaw   string
 	ContextFallback    *int64
 	LimitOverrides     map[string]map[string]*int64
+	PromptCacheHints   bool
 	RequestParams      requestparams.Config
 }
 
@@ -253,6 +260,7 @@ type CLIProxySpec struct {
 	FirstByteTimeout   float64
 	AnthropicBeta      string
 	AnthropicBetaAllow []string
+	PromptCacheHints   bool
 	RequestParams      requestparams.Config
 }
 
@@ -284,6 +292,7 @@ func (c *CLIProxySpec) Provider() *Spec {
 		AnthropicBeta:      c.AnthropicBeta,
 		AnthropicBetaAllow: CopyStrings(c.AnthropicBetaAllow),
 		Lossy:              c.Lossy,
+		PromptCacheHints:   c.PromptCacheHints,
 		LitellmProvider:    "openai",
 		CompatibilityRaw:   c.CompatibilityRaw,
 		RequestParams:      c.RequestParams.Clone(),
@@ -307,6 +316,7 @@ type BifrostSpec struct {
 	FirstByteTimeout   float64
 	AnthropicBeta      string
 	AnthropicBetaAllow []string
+	PromptCacheHints   bool
 	RequestParams      requestparams.Config
 }
 
@@ -338,6 +348,7 @@ func (b *BifrostSpec) Provider() *Spec {
 		AnthropicBeta:      b.AnthropicBeta,
 		AnthropicBetaAllow: CopyStrings(b.AnthropicBetaAllow),
 		Lossy:              b.Lossy,
+		PromptCacheHints:   b.PromptCacheHints,
 		LitellmProvider:    "openai",
 		CompatibilityRaw:   b.CompatibilityRaw,
 		RequestParams:      b.RequestParams.Clone(),

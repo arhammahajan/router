@@ -66,3 +66,16 @@ func (s *Snapshot) RequestCapability(model *config.Model, provider *config.Provi
 	result.Normalize()
 	return result
 }
+
+// PromptCacheCapabilities resolves prompt-caching support and minimum prefix
+// token length for model from this snapshot's pinned LiteLLM catalog.
+func (s *Snapshot) PromptCacheCapabilities(model *config.Model) capability.PromptCacheCapabilities {
+	if s == nil || s.litellm == nil || model == nil {
+		return capability.PromptCacheCapabilities{}
+	}
+	id := model.Upstream
+	if id == "" {
+		id = model.Name
+	}
+	return capability.PromptCacheFor(id, s.litellm)
+}

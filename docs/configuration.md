@@ -104,7 +104,7 @@ api_key = "replace-this-proxy-key"
 `[providers.cliproxyapi]` accepts all shared `[providers.<name>]` common fields
 (`base_url`, `api_key`, `api_key_env`, `api_key_file`, `auth_header`, `headers`,
 `compatibility`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`,
-`anthropic_beta`, `anthropic_beta_allow`) plus these CLIProxyAPI-specific keys:
+`anthropic_beta`, `anthropic_beta_allow`, `prompt_cache_hints`) plus these CLIProxyAPI-specific keys:
 
 | Key | Description |
 | --- | --- |
@@ -176,7 +176,7 @@ base_url = "http://127.0.0.1:8080/v1"
 `[providers.bifrost]` accepts all shared `[providers.<name>]` common fields
 (`base_url`, `api_key`, `api_key_env`, `api_key_file`, `auth_header`, `headers`,
 `compatibility`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`,
-`anthropic_beta`, `anthropic_beta_allow`) plus these Bifrost-specific keys:
+`anthropic_beta`, `anthropic_beta_allow`, `prompt_cache_hints`) plus these Bifrost-specific keys:
 
 | Key | Description |
 | --- | --- |
@@ -233,6 +233,7 @@ Every `[providers.<name>]` table (built-in or custom) accepts these common field
 | `first_byte_timeout` | Optional timeout in seconds from dispatch until the first byte of a streaming response body (including response headers), clamped to the remaining absolute `[retry] deadline`. Defaults to `0` (disabled). When set, must be a positive finite number not larger than `timeout`. |
 | `anthropic_beta` | Optional policy for filtering inbound `anthropic-beta` request headers. Supported values are `passthrough` (default, leaves existing behavior unchanged), `drop` (removes inbound `anthropic-beta`), and `allowlist` (keeps only tokens listed in `anthropic_beta_allow`, filtering the comma-separated header value token-by-token, trimming whitespace, deduplicating in first-seen order, and omitting the header when nothing remains). Applies on native Anthropic passthrough, translated requests targeting Anthropic, route-level `dialect = "anthropic"` overrides, and `count_tokens`. Static provider `headers` still override inbound headers. |
 | `anthropic_beta_allow` | Required non-empty array of beta token strings when `anthropic_beta = "allowlist"`; rejected at startup with any other `anthropic_beta` mode (or when `anthropic_beta` is omitted). Each token must be unique and match `^[A-Za-z0-9][A-Za-z0-9._-]*$` (up to 256 characters, no whitespace, commas, or wildcards). |
+| `prompt_cache_hints` | Optional boolean opting this provider into automatic prompt-cache hints on **translated** requests (default `false`; overridable per route on `[[models]]`). Never modifies native same-protocol passthrough requests or Gemini destinations. See [Prompt-cache hints on translated routes](#prompt-cache-hints-on-translated-routes). |
 | `defaults`, `force` | Optional nested tables (`[providers.<name>.defaults]` and `[providers.<name>.force]`) supplying provider-wide default and forced generation parameters for every route of this provider (including catalog-discovered, local fleet, and dynamic routes). Route-level `[models.defaults]` and `[models.force]` win per parameter. See [Default and forced request parameters](#default-and-forced-request-parameters). |
 
 ### Custom provider fields
@@ -267,6 +268,17 @@ Session affinity obeys these rules:
 - Rather than placing raw session identities into translated JSON bodies, `session_body_prompt_cache_key` emits a deterministic, provider-namespaced SHA-256 prefix: `rtr-pck-<48-lowercase-hex>` (56 ASCII characters, 192 bits of entropy, computed over `router:prompt_cache_key:v1\x00<provider>\x00<session_id>`). Hashing guarantees keys stay within OpenAI's 64-character `prompt_cache_key` bound even for 256-character session IDs or 72-character `agy-acp-*` compatibility hashes, prevents raw client session tokens from leaking into upstream JSON bodies, and isolates keys across providers while staying identical across turns and retries.
 - Token counting does not perform affinity selection.
 - Session affinity maintains no session store.
+
+### Prompt-cache hints on translated routes
+
+Set `prompt_cache_hints = true` on any `[providers.<name>]` table (or override per route on `[[models]]` with `prompt_cache_hints = true` / `false`; defaults to `false`) to automatically attach additive prompt-caching hints on **translated** requests:
+
+- **Anthropic destinations** (Chat, Responses, or Gemini ingress translated to an `anthropic` destination, including route-level `dialect = "anthropic"` overrides): when the translated request carries no `cache_control` anywhere, the encoder inserts up to 4 `cache_control: {"type": "ephemeral"}` breakpoints directly into the structured request before serialization — on the last tool definition, the last non-empty system block, the last cacheable block of the last message before the newest turn, and (on multi-turn histories when within the 4-breakpoint cap) the prior-turn anchor.
+- **OpenAI Chat and Responses destinations** (translated to `openai-chat` or `openai-responses`): when neither a client `prompt_cache_key` nor a session-derived key (`session_body_prompt_cache_key = true`) is present, the router emits a deterministic, provider-namespaced prefix hash `rtr-pfx-<48-lowercase-hex>` (56 ASCII characters, within OpenAI's 64-character bound; never contains raw prompt text) computed over the provider name, upstream model ID, tools, system/developer instructions, and opening turn so the key stays stable across turns of the same conversation. Precedence is strictly: client `prompt_cache_key` > session-derived key (`rtr-pck-...`) > prefix-hash key (`rtr-pfx-...`).
+- **Gemini destinations:** out of scope (explicit Gemini context caching requires stateful `cachedContents` API calls); Gemini-destination requests are never modified.
+- **Eligibility and thresholds:** hints apply only when the model is not explicitly marked `supports_prompt_caching = false` in the bundled LiteLLM snapshot and when the estimated cacheable prefix (4 bytes per token over tools + system/developer instructions + prior turns) meets the model's `prompt_cache_min_tokens` (defaulting to `1024` tokens when unknown).
+- **Native passthrough and loss policy:** native same-protocol request bodies are never touched and remain byte-identical even when `prompt_cache_hints = true`. Hints are additive and never produce a translation loss or `X-Model-Router-Loss` header (so they work in both `strict` and `lossy` compatibility modes).
+- **Telemetry:** when `[telemetry]` is enabled, the `requests` table records a metadata-only `prompt_cache_hint` enum (`""`, `"anthropic_breakpoints"`, or `"openai_prefix_key"`) so operators can compare `cache_read_tokens` hit rates without storing prompt text or cache keys.
 
 ### Keyless bearer session compatibility
 
@@ -323,6 +335,7 @@ Configure explicit model routes with `[[models]]` tables.
 | `metadata` | Retained metadata table served on `GET /v1/models`. |
 | `enabled` | Boolean controlling route availability. Defaults to `true`. |
 | `dialect` | Optional upstream dialect override. Supported values are `openai-chat`, `openai-responses`, `anthropic`, and `gemini`. |
+| `prompt_cache_hints` | Optional boolean overriding the provider's `prompt_cache_hints` setting for this route (omitted inherits from the provider). |
 | `defaults` | Optional nested table (`[models.defaults]`) applied only when the client omitted the parameter (or sent explicit `null`). Overrides provider-level `defaults`/`force` for the configured keys. |
 | `force` | Optional nested table (`[models.force]`) always applied, replacing any client-supplied value. Overrides provider-level `defaults`/`force` for the configured keys. |
 
@@ -477,7 +490,7 @@ When `metadata_source = "opencode-go-v1"` is configured, the router applies revi
 
 Below explicit configuration, `[capabilities.overrides]`, live probes (such as embedded CLIProxyAPI registry observations), and the reviewed `opencode-go-v1` asset, the router embeds a checked-in, trimmed offline snapshot of LiteLLM's `model_prices_and_context_window.json` (`mode: chat` and `responses` entries only; never fetched at runtime).
 
-- For discovered catalog routes that still lack them, the snapshot fills `limits.context_window` (from `max_input_tokens`), `limits.max_output_tokens`, and `reasoning.supported` (from `supports_reasoning`) with kind `fallback` and `litellm.*` sources. It never overrides higher-priority sources and never invents effort enums, defaults, budgets, or modalities.
+- For discovered catalog routes that still lack them, the snapshot fills `limits.context_window` (from `max_input_tokens`), `limits.max_output_tokens`, and `reasoning.supported` (from `supports_reasoning`) with kind `fallback` and `litellm.*` sources. It never overrides higher-priority sources and never invents effort enums, defaults, budgets, or modalities. The snapshot also retains `supports_prompt_caching` and `prompt_cache_min_tokens` to gate automatic translated prompt-cache hints (`prompt_cache_hints = true`).
 - Matching is conservative and namespace-aware in strict precedence order:
   1. Exact upstream model ID.
   2. Documented gateway-prefix to LiteLLM provider-namespace mapping (`opencode-go` → `opencode_go`, `openrouter` → `openrouter`, `together-ai` → `together_ai`, `fireworks-ai` → `fireworks_ai`, `vertex-ai` → `vertex_ai`, `azure-ai` → `azure_ai`, `github-copilot` → `github_copilot`, `nvidia-nim` → `nvidia_nim`, `vercel-ai-gateway` → `vercel_ai_gateway`; transparent transports `cliproxyapi` and `bifrost` are not mapped as namespaces).
@@ -512,7 +525,7 @@ given.
 | Key | Description |
 | --- | --- |
 | `base_url` | Single local server URL. Cannot be combined with `servers` or `ports`. |
-| `servers`, `ports` | Configured local servers and ports to probe. Each server entry accepts `url`, `name`, `headers`, `auth_header`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`, `anthropic_beta`, `anthropic_beta_allow`, `api_key`, `api_key_env`, and `api_key_file`. |
+| `servers`, `ports` | Configured local servers and ports to probe. Each server entry accepts `url`, `name`, `headers`, `auth_header`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`, `anthropic_beta`, `anthropic_beta_allow`, `prompt_cache_hints`, `api_key`, `api_key_env`, and `api_key_file`. |
 | `headers`, `auth_header`, `api_key`, `api_key_env`, `api_key_file` | Trusted fleet-wide headers, auth header override, and credentials applied to all probes and generation requests unless overridden per server. |
 | `prefix` | Optional prefix added to discovered model names. Defaults to `""` (empty) for `llama_cpp`, `strata`, and `basalt`. |
 | `aliases` | Optional boolean exposing unprefixed aliases for discovered models. Defaults to `true`. |

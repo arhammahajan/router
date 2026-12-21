@@ -38,6 +38,21 @@ func TestEmbeddedSnapshotIntegrityAndKnownModels(t *testing.T) {
 	if claude.SupportsReasoning == nil || !*claude.SupportsReasoning {
 		t.Fatalf("expected supports_reasoning=true on claude-sonnet-4-5")
 	}
+	if claude.SupportsPromptCaching == nil || !*claude.SupportsPromptCaching {
+		t.Fatalf("expected supports_prompt_caching=true on claude-sonnet-4-5")
+	}
+	if claude.PromptCacheMinTokens != 1024 {
+		t.Fatalf("expected prompt_cache_min_tokens=1024 on claude-sonnet-4-5, got %d", claude.PromptCacheMinTokens)
+	}
+	if _, h45, ok := snap.Lookup("claude-haiku-4-5-20251001"); !ok || h45.PromptCacheMinTokens != 4096 || h45.SupportsPromptCaching == nil || !*h45.SupportsPromptCaching {
+		t.Fatalf("expected claude-haiku-4-5-20251001 prompt caching (true, 4096), got ok=%v model=%+v", ok, h45)
+	}
+	if _, o47, ok := snap.Lookup("claude-opus-4-7"); !ok || o47.PromptCacheMinTokens != 2048 {
+		t.Fatalf("expected claude-opus-4-7 prompt_cache_min_tokens=2048, got ok=%v model=%+v", ok, o47)
+	}
+	if _, noCache, ok := snap.Lookup("gpt-5-chat-latest"); !ok || noCache.SupportsPromptCaching == nil || *noCache.SupportsPromptCaching {
+		t.Fatalf("expected gpt-5-chat-latest supports_prompt_caching=false, got ok=%v model=%+v", ok, noCache)
+	}
 	if claude.Pricing == nil || claude.Pricing.CacheWrite1h == nil || *claude.Pricing.CacheWrite1h <= 0 {
 		t.Fatalf("expected 1h cache write pricing on claude-sonnet-4-5: %+v", claude.Pricing)
 	}
@@ -231,6 +246,9 @@ func TestParseRawRejectsInvalid(t *testing.T) {
 		{"negative_rate", `{"m":{"mode":"chat","input_cost_per_token":-1,"output_cost_per_token":1}}`},
 		{"negative_limit", `{"m":{"mode":"chat","max_input_tokens":-10}}`},
 		{"bad_deprecation_date", `{"m":{"mode":"chat","deprecation_date":"2026/12/01"}}`},
+		{"negative_cache_min_tokens", `{"m":{"mode":"chat","prompt_cache_min_tokens":-1}}`},
+		{"fractional_cache_min_tokens", `{"m":{"mode":"chat","prompt_cache_min_tokens":1024.5}}`},
+		{"string_cache_min_tokens", `{"m":{"mode":"chat","prompt_cache_min_tokens":"1024"}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -238,6 +256,49 @@ func TestParseRawRejectsInvalid(t *testing.T) {
 				t.Fatalf("expected error for %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestParseRawPromptCacheFieldsAndClone(t *testing.T) {
+	raw := `{
+		"int-min": {
+			"mode": "chat",
+			"litellm_provider": "anthropic",
+			"supports_prompt_caching": true,
+			"prompt_cache_min_tokens": 4096
+		},
+		"float-min": {
+			"mode": "responses",
+			"litellm_provider": "vertex_ai",
+			"supports_prompt_caching": true,
+			"prompt_cache_min_tokens": 2048.0
+		},
+		"unsupported": {
+			"mode": "chat",
+			"litellm_provider": "openai",
+			"supports_prompt_caching": false,
+			"prompt_cache_min_tokens": null
+		}
+	}`
+	models, err := ParseRaw(strings.NewReader(raw))
+	if err != nil {
+		t.Fatalf("ParseRaw: %v", err)
+	}
+	if m := models["int-min"]; m.SupportsPromptCaching == nil || !*m.SupportsPromptCaching || m.PromptCacheMinTokens != 4096 {
+		t.Fatalf("int-min = %+v", m)
+	}
+	if m := models["float-min"]; m.SupportsPromptCaching == nil || !*m.SupportsPromptCaching || m.PromptCacheMinTokens != 2048 {
+		t.Fatalf("float-min = %+v", m)
+	}
+	if m := models["unsupported"]; m.SupportsPromptCaching == nil || *m.SupportsPromptCaching || m.PromptCacheMinTokens != 0 {
+		t.Fatalf("unsupported = %+v", m)
+	}
+	// Clone must deep-copy SupportsPromptCaching pointer.
+	orig := models["int-min"]
+	cp := orig.Clone()
+	*cp.SupportsPromptCaching = false
+	if !*orig.SupportsPromptCaching {
+		t.Fatal("Model.Clone aliased SupportsPromptCaching pointer")
 	}
 }
 

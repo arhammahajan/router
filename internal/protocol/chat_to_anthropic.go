@@ -39,16 +39,27 @@ func EncodeAnthropicRequest(g *Generation, upstreamModel string) ([]byte, *Route
 // g.MaxTokens is never inflated here; the planner clamps or drops the budget
 // against it under the strict/lossy policy.
 func EncodeAnthropicRequestWithPlan(g *Generation, planned PlannedEffort, upstreamModel string) ([]byte, *RouterError) {
+	out, _, rerr := EncodeAnthropicRequestWithOptions(g, planned, upstreamModel, PromptCacheOptions{})
+	return out, rerr
+}
+
+// EncodeAnthropicRequestWithOptions renders the IR plus the typed planned
+// Anthropic reasoning target as an Anthropic Messages request body and, when
+// cacheOpts.Enabled is true (and the request carries no client cache_control
+// and the model meets caching eligibility/threshold checks), inserts up to 4
+// ephemeral cache_control breakpoints directly into the structured wire
+// representation before JSON marshaling.
+func EncodeAnthropicRequestWithOptions(g *Generation, planned PlannedEffort, upstreamModel string, cacheOpts PromptCacheOptions) ([]byte, PromptCacheHintKind, *RouterError) {
 	system, msgs, rerr := encodeAnthropicMessages(g.Messages)
 	if rerr != nil {
-		return nil, rerr
+		return nil, PromptCacheHintNone, rerr
 	}
 	maxTokens := DefaultAnthropicMaxTokens
 	if g.MaxTokens != nil {
 		maxTokens = *g.MaxTokens
 	} else if budget, ok := planned.Budget(); ok && budget >= int64(maxTokens) {
 		if budget > math.MaxInt32-DefaultAnthropicMaxTokens {
-			return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+			return nil, PromptCacheHintNone, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
 		}
 		maxTokens = int(budget) + DefaultAnthropicMaxTokens
 	}
@@ -57,6 +68,9 @@ func EncodeAnthropicRequestWithPlan(g *Generation, planned PlannedEffort, upstre
 		"max_tokens": maxTokens,
 		"messages":   msgs,
 		"stream":     g.Stream,
+	}
+	if g.CacheControl != nil {
+		body["cache_control"] = g.CacheControl.wireMap()
 	}
 	if len(system) > 0 {
 		body["system"] = system
@@ -80,29 +94,33 @@ func EncodeAnthropicRequestWithPlan(g *Generation, planned PlannedEffort, upstre
 	case EffortNamed:
 		level, ok := planned.Effort()
 		if !ok || level == "" {
-			return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+			return nil, PromptCacheHintNone, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
 		}
 		body["thinking"] = map[string]any{"type": "adaptive"}
 		body["output_config"] = map[string]any{"effort": level}
 	case EffortBudget:
 		budget, ok := planned.Budget()
 		if !ok || budget < AnthropicMinThinkingBudget || budget >= int64(maxTokens) {
-			return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+			return nil, PromptCacheHintNone, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
 		}
 		body["thinking"] = map[string]any{
 			"type":          "enabled",
 			"budget_tokens": budget,
 		}
 	default:
-		return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+		return nil, PromptCacheHintNone, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
 	}
+	var tools []any
 	if len(g.Tools) > 0 {
-		tools := make([]any, 0, len(g.Tools))
+		tools = make([]any, 0, len(g.Tools))
 		for _, t := range g.Tools {
 			if t.IsCustom() {
 				entry := map[string]any{"name": t.Name, "input_schema": json.RawMessage(emulatedCustomSchema())}
 				if desc := emulatedCustomDescription(t.Description, t.Format); desc != "" {
 					entry["description"] = desc
+				}
+				if t.CacheControl != nil {
+					entry["cache_control"] = t.CacheControl.wireMap()
 				}
 				tools = append(tools, entry)
 				continue
@@ -110,6 +128,9 @@ func EncodeAnthropicRequestWithPlan(g *Generation, planned PlannedEffort, upstre
 			entry := map[string]any{"name": t.Name, "input_schema": json.RawMessage(t.Schema)}
 			if t.Description != "" {
 				entry["description"] = t.Description
+			}
+			if t.CacheControl != nil {
+				entry["cache_control"] = t.CacheControl.wireMap()
 			}
 			tools = append(tools, entry)
 		}
@@ -119,11 +140,12 @@ func EncodeAnthropicRequestWithPlan(g *Generation, planned PlannedEffort, upstre
 			body["tool_choice"] = choice
 		}
 	}
+	hintKind := applyAnthropicCacheBreakpoints(g, tools, system, msgs, cacheOpts)
 	out, err := json.Marshal(body)
 	if err != nil {
-		return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+		return nil, PromptCacheHintNone, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
 	}
-	return out, nil
+	return out, hintKind, nil
 }
 
 func anthropicToolChoice(g *Generation) map[string]any {
@@ -192,43 +214,59 @@ func encodeAnthropicMessages(msgs []Message) ([]any, []any, *RouterError) {
 		case RoleSystem:
 			var blocks []any
 			for _, t := range m.Texts {
-				blocks = append(blocks, map[string]any{"type": "text", "text": t.Text})
+				entry := map[string]any{"type": "text", "text": t.Text}
+				if t.CacheControl != nil {
+					entry["cache_control"] = t.CacheControl.wireMap()
+				}
+				blocks = append(blocks, entry)
 			}
 			flush("system", blocks)
 		case RoleUser:
 			var blocks []any
 			if len(m.Blocks) > 0 {
 				for _, b := range m.Blocks {
+					var entry map[string]any
 					switch b.Kind {
 					case ContentKindText:
-						blocks = append(blocks, map[string]any{"type": "text", "text": b.Text})
+						entry = map[string]any{"type": "text", "text": b.Text}
 					case ContentKindImage:
-						blocks = append(blocks, map[string]any{"type": "image", "source": map[string]any{
+						entry = map[string]any{"type": "image", "source": map[string]any{
 							"type": "base64", "media_type": b.Image.MIME, "data": b.Image.Data,
-						}})
+						}}
 					case ContentKindFile:
-						doc := map[string]any{"type": "document", "source": map[string]any{
+						entry = map[string]any{"type": "document", "source": map[string]any{
 							"type": "base64", "media_type": b.File.MIME, "data": b.File.Data,
 						}}
 						if b.File.Filename != "" {
-							doc["title"] = b.File.Filename
+							entry["title"] = b.File.Filename
 						}
-						blocks = append(blocks, doc)
 					default:
 						return nil, nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "Unsupported media for Anthropic encoding"}
 					}
+					if b.CacheControl != nil {
+						entry["cache_control"] = b.CacheControl.wireMap()
+					}
+					blocks = append(blocks, entry)
 				}
 				flush("user", blocks)
 				continue
 			}
 			for _, t := range m.Texts {
-				blocks = append(blocks, map[string]any{"type": "text", "text": t.Text})
+				entry := map[string]any{"type": "text", "text": t.Text}
+				if t.CacheControl != nil {
+					entry["cache_control"] = t.CacheControl.wireMap()
+				}
+				blocks = append(blocks, entry)
 			}
 			flush("user", blocks)
 		case RoleAssistant:
 			var blocks []any
 			for _, t := range m.Texts {
-				blocks = append(blocks, map[string]any{"type": "text", "text": t.Text})
+				entry := map[string]any{"type": "text", "text": t.Text}
+				if t.CacheControl != nil {
+					entry["cache_control"] = t.CacheControl.wireMap()
+				}
+				blocks = append(blocks, entry)
 			}
 			for _, tc := range m.ToolCalls {
 				if tc.IsCustom {
@@ -242,6 +280,9 @@ func encodeAnthropicMessages(msgs []Message) ([]any, []any, *RouterError) {
 					} else {
 						return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 							Msg: fmt.Sprintf("'messages[%d].tool_calls' history entries require stable IDs", i)}
+					}
+					if tc.CacheControl != nil {
+						entry["cache_control"] = tc.CacheControl.wireMap()
 					}
 					blocks = append(blocks, entry)
 					continue
@@ -263,6 +304,9 @@ func encodeAnthropicMessages(msgs []Message) ([]any, []any, *RouterError) {
 					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 						Msg: fmt.Sprintf("'messages[%d].tool_calls' history entries require stable IDs", i)}
 				}
+				if tc.CacheControl != nil {
+					entry["cache_control"] = tc.CacheControl.wireMap()
+				}
 				blocks = append(blocks, entry)
 			}
 			flush("assistant", blocks)
@@ -279,6 +323,9 @@ func encodeAnthropicMessages(msgs []Message) ([]any, []any, *RouterError) {
 				}
 				if r.IsError {
 					entry["is_error"] = true
+				}
+				if r.CacheControl != nil {
+					entry["cache_control"] = r.CacheControl.wireMap()
 				}
 				blocks = append(blocks, entry)
 			}

@@ -75,7 +75,7 @@ func (s *Server) serveGeminiToChat(w http.ResponseWriter, r *http.Request, p *co
 		return rerr.Status
 	}
 	observeRequestParams(r.Context(), report)
-	applySessionPromptCacheKey(gen, p, sess)
+	applyOpenAIPromptCacheKey(r.Context(), gen, p, model, sess, snap)
 	upstreamBody, rerr := protocol.EncodeChatRequest(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectGemini, *rerr)

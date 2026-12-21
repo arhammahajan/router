@@ -391,7 +391,7 @@ func (s *Store) loadWindowRecords(ctx context.Context, f QueryFilter) ([]Request
 		SELECT id, ts, model, requested_model, provider, provider_kind, account_id,
 		       ingress, upstream, endpoint, transport, stream, status,
 		       error_class, error_detail, retries, retried_on,
-		       api_key_id, api_key_label, client_name, effort, service_tier, params_applied,
+		       api_key_id, api_key_label, client_name, effort, service_tier, params_applied, prompt_cache_hint,
 		       routing_ms, connect_ms, ttft_ms, duration_ms,
 		       input_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, cost_usd
 		FROM requests ` + where + ` ORDER BY ts DESC`
@@ -415,7 +415,7 @@ func scanRequestRows(rows *sql.Rows) ([]RequestRecord, error) {
 			&r.ID, &r.TS, &r.Model, &r.RequestedModel, &r.Provider, &r.ProviderKind, &r.AccountID,
 			&r.Ingress, &r.Upstream, &r.Endpoint, &r.Transport, &streamInt, &r.Status,
 			&r.ErrorClass, &r.ErrorDetail, &r.Retries, &r.RetriedOn,
-			&r.APIKeyID, &r.APIKeyLabel, &r.ClientName, &r.Effort, &r.ServiceTier, &r.ParamsApplied,
+			&r.APIKeyID, &r.APIKeyLabel, &r.ClientName, &r.Effort, &r.ServiceTier, &r.ParamsApplied, &r.PromptCacheHint,
 			&r.RoutingMS, &r.ConnectMS, &r.TTFTMS, &r.DurationMS,
 			&r.InputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.CacheWrite1hTokens, &r.OutputTokens, &r.ReasoningTokens, &r.CostUSD,
 		); err != nil {

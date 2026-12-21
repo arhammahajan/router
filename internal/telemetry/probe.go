@@ -26,6 +26,7 @@ type RequestProbe struct {
 	StreamStalled   bool
 	ParamsApplied   string
 	EffectiveEffort string
+	PromptCacheHint string
 }
 
 // WithProbe attaches a RequestProbe to ctx.
@@ -150,6 +151,28 @@ func (p *RequestProbe) ParamsMeta() (summary, effectiveEffort string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.ParamsApplied, p.EffectiveEffort
+}
+
+// SetPromptCacheHint records the closed metadata-only hint kind applied on a
+// translated route (for example "anthropic_breakpoints" or "openai_prefix_key").
+// Never records prompt text, cache keys, or hashes.
+func (p *RequestProbe) SetPromptCacheHint(kind string) {
+	if p == nil || kind == "" {
+		return
+	}
+	p.mu.Lock()
+	p.PromptCacheHint = kind
+	p.mu.Unlock()
+}
+
+// PromptCacheHintValue returns the recorded prompt-cache hint kind.
+func (p *RequestProbe) PromptCacheHintValue() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.PromptCacheHint
 }
 
 // Snapshot returns a thread-safe copy of the collected transport metrics.

@@ -55,7 +55,10 @@ const (
 )
 
 // TextContent is a plain text block.
-type TextContent struct{ Text string }
+type TextContent struct {
+	Text         string
+	CacheControl *CacheControl
+}
 
 // ImageContent is one bounded inline image for the Gemini->Chat image
 // bridge. MIME is lowercased and Data is standard padded base64 for the
@@ -100,11 +103,12 @@ const (
 // text blocks, Image only for image blocks, Audio only for audio blocks,
 // and File only for file blocks.
 type ContentBlock struct {
-	Kind  ContentKind
-	Text  string       // when Kind == ContentKindText
-	Image ImageContent // when Kind == ContentKindImage
-	Audio AudioContent // when Kind == ContentKindAudio
-	File  FileContent  // when Kind == ContentKindFile
+	Kind         ContentKind
+	Text         string        // when Kind == ContentKindText
+	Image        ImageContent  // when Kind == ContentKindImage
+	Audio        AudioContent  // when Kind == ContentKindAudio
+	File         FileContent   // when Kind == ContentKindFile
+	CacheControl *CacheControl // optional Anthropic cache_control marker
 }
 
 // ToolCall is one assistant-requested invocation with a stable identity.
@@ -122,15 +126,17 @@ type ToolCall struct {
 	Signature string
 	// IsCustom marks a freeform custom invocation. CustomInput is the
 	// exact preserved string input; Arguments is nil for custom calls.
-	IsCustom    bool
-	CustomInput string
+	IsCustom     bool
+	CustomInput  string
+	CacheControl *CacheControl
 }
 
 // ToolResult is the harness-provided result for one ToolCall ID.
 type ToolResult struct {
-	CallID  string
-	Content string
-	IsError bool
+	CallID       string
+	Content      string
+	IsError      bool
+	CacheControl *CacheControl
 }
 
 // Message is one ordered conversation message.
@@ -178,6 +184,8 @@ type ToolDef struct {
 	Strict *bool
 	// Format carries the preserved custom format (custom only, nil = freeform text).
 	Format *CustomFormat
+	// CacheControl carries an optional client-supplied Anthropic cache_control marker.
+	CacheControl *CacheControl
 }
 
 // IsCustom reports whether this definition is a freeform custom tool.
@@ -218,10 +226,19 @@ type Generation struct {
 	// An empty Chat-to-Responses plan still rules out native custom replies.
 	ToolPlan *ToolPlan
 	// PromptCacheKey carries an OpenAI prompt_cache_key for translated Chat
-	// and Responses upstreams (either preserved from a Chat/Responses client
-	// or derived from the selected session when session_body_prompt_cache_key
-	// is enabled). Empty means omit the wire field.
+	// and Responses upstreams (either preserved from a Chat/Responses client,
+	// derived from the selected session when session_body_prompt_cache_key is
+	// enabled, or derived from a stable prefix hash when prompt_cache_hints is
+	// enabled). Empty means omit the wire field.
 	PromptCacheKey string
+	// CacheControl carries an optional top-level client Anthropic cache_control
+	// directive on the IR.
+	CacheControl *CacheControl
+	// HasClientCacheControl reports whether the decoded request carried any
+	// explicit cache_control directive. When true (or when any IR element
+	// carries a non-nil CacheControl), automatic Anthropic breakpoint insertion
+	// is disabled.
+	HasClientCacheControl bool
 }
 
 // Limits bounds all translation buffers.
