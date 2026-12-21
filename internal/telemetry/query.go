@@ -55,6 +55,16 @@ func ParseRange(rangeStr string, endMS int64, now time.Time) (startMS, resolvedE
 	return startMS, resolvedEndMS, prevStartMS, prevEndMS, days, normRange
 }
 
+// queryEndMS returns the exclusive upper timestamp bound for a parsed window.
+// Live windows (rawEndMS <= 0) use resolvedEndMS+1 so rows written in the same
+// millisecond as now are included; explicit caller bounds remain exact [start, end).
+func queryEndMS(rawEndMS, resolvedEndMS int64) int64 {
+	if rawEndMS <= 0 {
+		return resolvedEndMS + 1
+	}
+	return resolvedEndMS
+}
+
 // --- Overview response types ---
 
 type OverviewResponse struct {
@@ -487,7 +497,7 @@ func buildWhere(f QueryFilter, includeStatus bool) (string, []any) {
 // QueryOverview builds the full Overview screen payload from SQLite.
 func (s *Store) QueryOverview(ctx context.Context, rangeStr string, endMS int64, provider, apiKeyID string, live LiveStats, targets []TargetSummary, now time.Time) (OverviewResponse, error) {
 	startMS, resolvedEndMS, prevStartMS, prevEndMS, days, normRange := ParseRange(rangeStr, endMS, now)
-	curFilter := QueryFilter{StartMS: startMS, EndMS: resolvedEndMS, Provider: provider, APIKeyID: apiKeyID}
+	curFilter := QueryFilter{StartMS: startMS, EndMS: queryEndMS(endMS, resolvedEndMS), Provider: provider, APIKeyID: apiKeyID}
 	prevFilter := QueryFilter{StartMS: prevStartMS, EndMS: prevEndMS, Provider: provider, APIKeyID: apiKeyID}
 
 	curRecs, err := s.loadWindowRecords(ctx, curFilter)
@@ -631,7 +641,7 @@ func (s *Store) QueryOverview(ctx context.Context, rangeStr string, endMS int64,
 func (s *Store) QueryRequests(ctx context.Context, rangeStr string, endMS int64, f QueryFilter, now time.Time) (RequestsResponse, error) {
 	startMS, resolvedEndMS, prevStartMS, prevEndMS, days, normRange := ParseRange(rangeStr, endMS, now)
 	f.StartMS = startMS
-	f.EndMS = resolvedEndMS
+	f.EndMS = queryEndMS(endMS, resolvedEndMS)
 	if f.Limit <= 0 || f.Limit > 200 {
 		f.Limit = 50
 	}
@@ -734,7 +744,7 @@ func (s *Store) QueryRequests(ctx context.Context, rangeStr string, endMS int64,
 func (s *Store) QueryExportRecords(ctx context.Context, rangeStr string, endMS int64, f QueryFilter, now time.Time) ([]RequestRecord, error) {
 	startMS, resolvedEndMS, _, _, _, _ := ParseRange(rangeStr, endMS, now)
 	f.StartMS = startMS
-	f.EndMS = resolvedEndMS
+	f.EndMS = queryEndMS(endMS, resolvedEndMS)
 	recs, err := s.loadWindowRecords(ctx, f)
 	if err != nil {
 		return nil, err
@@ -755,7 +765,7 @@ func (s *Store) QueryAnalytics(ctx context.Context, rangeStr string, endMS int64
 		groupBy = "model"
 	}
 
-	curRecs, err := s.loadWindowRecords(ctx, QueryFilter{StartMS: startMS, EndMS: resolvedEndMS, Provider: provider, APIKeyID: apiKeyID})
+	curRecs, err := s.loadWindowRecords(ctx, QueryFilter{StartMS: startMS, EndMS: queryEndMS(endMS, resolvedEndMS), Provider: provider, APIKeyID: apiKeyID})
 	if err != nil {
 		return AnalyticsResponse{}, err
 	}
