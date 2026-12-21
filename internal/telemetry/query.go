@@ -393,7 +393,7 @@ func (s *Store) loadWindowRecords(ctx context.Context, f QueryFilter) ([]Request
 		       error_class, error_detail, retries, retried_on,
 		       api_key_id, api_key_label, client_name, effort, service_tier,
 		       routing_ms, connect_ms, ttft_ms, duration_ms,
-		       input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, reasoning_tokens, cost_usd
+		       input_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, cost_usd
 		FROM requests ` + where + ` ORDER BY ts DESC`
 
 	s.mu.RLock()
@@ -417,7 +417,7 @@ func scanRequestRows(rows *sql.Rows) ([]RequestRecord, error) {
 			&r.ErrorClass, &r.ErrorDetail, &r.Retries, &r.RetriedOn,
 			&r.APIKeyID, &r.APIKeyLabel, &r.ClientName, &r.Effort, &r.ServiceTier,
 			&r.RoutingMS, &r.ConnectMS, &r.TTFTMS, &r.DurationMS,
-			&r.InputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.OutputTokens, &r.ReasoningTokens, &r.CostUSD,
+			&r.InputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.CacheWrite1hTokens, &r.OutputTokens, &r.ReasoningTokens, &r.CostUSD,
 		); err != nil {
 			return nil, err
 		}

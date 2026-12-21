@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/discovery"
 	"github.com/arhammahajan/router/internal/redact"
+	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/server"
 	"github.com/arhammahajan/router/internal/telemetry"
 	telemetryui "github.com/arhammahajan/router/internal/telemetry/ui"
@@ -358,6 +360,7 @@ func run(args []string) int {
 	if sigCtx.Err() != nil {
 		return 0
 	}
+	logDeprecationWarnings(os.Stderr, srv.Registry().Current(), time.Now().UTC())
 	// Optional standalone telemetry UI + API server on its own configurable listen address.
 	var targetMgr *telemetry.TargetManager
 	var telLn net.Listener
@@ -553,6 +556,24 @@ func bifrostSettings(cfg *config.Config) bifrost.Settings {
 // corpus before it reaches stderr.
 func sanitizeErr(cfg *config.Config, err error) string {
 	return redact.Redact(err.Error(), redact.ExpandCorpus(config.ConfigSecrets(cfg)))
+}
+
+// logDeprecationWarnings emits one metadata-only warning line per configured
+// or discovered route whose upstream model maps to a LiteLLM entry with a
+// deprecation_date in the past or within the lookahead window.
+func logDeprecationWarnings(w io.Writer, snap *router.Snapshot, now time.Time) {
+	if w == nil || snap == nil {
+		return
+	}
+	for _, d := range snap.DeprecationWarnings(now) {
+		if d.Status == "deprecated" {
+			fmt.Fprintf(w, "routerd: warning: route %q (upstream %q, provider %q, litellm %q) is deprecated since %s\n",
+				d.Route, d.Upstream, d.Provider, d.LiteLLMModel, d.DeprecationDate)
+		} else {
+			fmt.Fprintf(w, "routerd: warning: route %q (upstream %q, provider %q, litellm %q) is scheduled for deprecation on %s (in %d days)\n",
+				d.Route, d.Upstream, d.Provider, d.LiteLLMModel, d.DeprecationDate, d.DaysUntil)
+		}
+	}
 }
 
 // catalogBound is the whole-attempt bound for startup/readiness probes:

@@ -1,43 +1,119 @@
 package telemetry
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/litellm"
 )
+
+// PriceTier overrides base per-1M-token rates when a request's total input
+// token count strictly exceeds AboveInputTokens.
+type PriceTier struct {
+	AboveInputTokens int64   `json:"above_input_tokens"`
+	InputPerM        float64 `json:"input_per_m"`
+	OutputPerM       float64 `json:"output_per_m"`
+	CacheReadPerM    float64 `json:"cache_read_per_m,omitempty"`
+	CacheWritePerM   float64 `json:"cache_write_per_m,omitempty"`
+	CacheWrite1hPerM float64 `json:"cache_write_1h_per_m,omitempty"`
+}
 
 // PriceRate is the API list rate in USD per 1,000,000 tokens.
 type PriceRate struct {
-	InputPerM      float64 `json:"input_per_m"`
-	OutputPerM     float64 `json:"output_per_m"`
-	CacheReadPerM  float64 `json:"cache_read_per_m"`
-	CacheWritePerM float64 `json:"cache_write_per_m"`
+	InputPerM        float64     `json:"input_per_m"`
+	OutputPerM       float64     `json:"output_per_m"`
+	CacheReadPerM    float64     `json:"cache_read_per_m"`
+	CacheWritePerM   float64     `json:"cache_write_per_m"`
+	CacheWrite1hPerM float64     `json:"cache_write_1h_per_m,omitempty"`
+	Tiers            []PriceTier `json:"tiers,omitempty"`
+}
+
+func (r PriceRate) clone() PriceRate {
+	if len(r.Tiers) > 0 {
+		r.Tiers = slices.Clone(r.Tiers)
+	}
+	return r
+}
+
+// EffectiveRates returns the per-1M-token rates applicable to a request with
+// totalInputTokens. When Tiers are present, the tier with the highest
+// AboveInputTokens strictly less than totalInputTokens wins; otherwise base
+// rates apply.
+func (r PriceRate) EffectiveRates(totalInputTokens int64) (inputPerM, outputPerM, cacheReadPerM, cacheWritePerM, cacheWrite1hPerM float64) {
+	inputPerM = r.InputPerM
+	outputPerM = r.OutputPerM
+	cacheReadPerM = r.CacheReadPerM
+	cacheWritePerM = r.CacheWritePerM
+	cacheWrite1hPerM = r.CacheWrite1hPerM
+
+	var bestThreshold int64 = -1
+	var matched *PriceTier
+	for i := range r.Tiers {
+		t := &r.Tiers[i]
+		if t.AboveInputTokens > 0 && totalInputTokens > t.AboveInputTokens && t.AboveInputTokens > bestThreshold {
+			bestThreshold = t.AboveInputTokens
+			matched = t
+		}
+	}
+	if matched != nil {
+		inputPerM = matched.InputPerM
+		outputPerM = matched.OutputPerM
+		cacheReadPerM = matched.CacheReadPerM
+		cacheWritePerM = matched.CacheWritePerM
+		cacheWrite1hPerM = matched.CacheWrite1hPerM
+	}
+	return inputPerM, outputPerM, cacheReadPerM, cacheWritePerM, cacheWrite1hPerM
 }
 
 // CostUSD computes the USD cost for a request's token counts.
 // inputTokens includes cacheReadTokens (standard OpenAI/Gemini/normalized convention);
 // uncached input is billed at InputPerM, cacheRead at CacheReadPerM, cacheWrite at
-// CacheWritePerM, and output + reasoning at OutputPerM.
+// CacheWritePerM, and output + reasoning at OutputPerM. When Tiers are present,
+// the applicable long-context tier is chosen from inputTokens + cacheWriteTokens.
 func (r PriceRate) CostUSD(inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens, reasoningTokens int64) float64 {
+	return r.CostUSDWith1h(inputTokens, cacheReadTokens, cacheWriteTokens, 0, outputTokens, reasoningTokens)
+}
+
+// CostUSDWith1h computes the USD cost with separate accounting for 1-hour
+// ephemeral cache writes (cacheWrite1hTokens, a subset of cacheWriteTokens).
+// When no tier data applies and cacheWrite1hTokens == 0, behavior is identical
+// to flat CostUSD.
+func (r PriceRate) CostUSDWith1h(inputTokens, cacheReadTokens, cacheWriteTokens, cacheWrite1hTokens, outputTokens, reasoningTokens int64) float64 {
 	uncached := inputTokens - cacheReadTokens
 	if uncached < 0 {
 		uncached = 0
 	}
-	cacheReadRate := r.CacheReadPerM
-	if cacheReadRate == 0 && r.InputPerM > 0 {
+	if cacheWrite1hTokens < 0 {
+		cacheWrite1hTokens = 0
+	}
+	if cacheWrite1hTokens > cacheWriteTokens {
+		cacheWrite1hTokens = cacheWriteTokens
+	}
+	cacheWrite5m := cacheWriteTokens - cacheWrite1hTokens
+
+	// Total prompt input tokens for long-context tier selection: inputTokens
+	// already includes cacheReadTokens; cacheWriteTokens is separate in
+	// RequestRecord (Anthropic's input_tokens + cache_read + cache_creation).
+	totalInput := inputTokens + cacheWriteTokens
+	inRate, outRate, cacheReadRate, cacheWriteRate, cacheWrite1hRate := r.EffectiveRates(totalInput)
+	if cacheReadRate == 0 && inRate > 0 {
 		// Default cache read discount if unspecified: 10% of input price.
-		cacheReadRate = r.InputPerM * 0.1
+		cacheReadRate = inRate * 0.1
 	}
-	cacheWriteRate := r.CacheWritePerM
-	if cacheWriteRate == 0 && r.InputPerM > 0 {
-		cacheWriteRate = r.InputPerM * 1.25
+	if cacheWriteRate == 0 && inRate > 0 {
+		cacheWriteRate = inRate * 1.25
 	}
-	cost := float64(uncached)*r.InputPerM +
+	if cacheWrite1hRate == 0 {
+		cacheWrite1hRate = cacheWriteRate
+	}
+	cost := float64(uncached)*inRate +
 		float64(cacheReadTokens)*cacheReadRate +
-		float64(cacheWriteTokens)*cacheWriteRate +
-		float64(outputTokens+reasoningTokens)*r.OutputPerM
+		float64(cacheWrite5m)*cacheWriteRate +
+		float64(cacheWrite1hTokens)*cacheWrite1hRate +
+		float64(outputTokens+reasoningTokens)*outRate
 	return cost / 1_000_000.0
 }
 
@@ -130,32 +206,45 @@ type PricingEntry struct {
 	Source       string    `json:"source"` // "override" | "config" | "synced" | "builtin"
 }
 
-// Pricer resolves per-model API list prices, merging built-in defaults,
-// synced catalog rates, config overrides, and runtime DB overrides in
-// strictly layered precedence order (dbOverrides > configOverrides >
-// syncedRates > builtinPricing). Local providers (llama_cpp, strata, basalt)
-// default to $0 unless explicitly overridden.
+// Pricer resolves per-model API list prices in strictly layered precedence:
+// dbOverrides ("override") > configOverrides ("config") > syncedRates ("synced")
+// > bundled LiteLLM snapshot ("litellm", exact or documented prefix-strip,
+// including long-context tiers and 1h cache-write rates) > built-in prefix
+// defaults ("builtin"). Local providers (llama_cpp, strata, basalt) default to
+// $0 unless explicitly overridden.
 type Pricer struct {
-	mu              sync.RWMutex
-	builtin         map[string]PriceRate
-	syncedRates     map[string]PriceRate
-	configOverrides map[string]PriceRate
-	dbOverrides     map[string]PriceRate
-	merged          map[string]PriceRate // normalized lowercase key -> effective rate
-	sources         map[string]string    // normalized lowercase key -> winning source
-	prefixes        []string             // sorted longest-first
+	mu               sync.RWMutex
+	builtin          map[string]PriceRate
+	syncedRates      map[string]PriceRate
+	configOverrides  map[string]PriceRate
+	dbOverrides      map[string]PriceRate
+	litellm          *litellm.Snapshot
+	explicitMerged   map[string]PriceRate // synced < config < dbOverrides
+	explicitSources  map[string]string
+	explicitPrefixes []string             // sorted longest-first
+	builtinPrefixes  []string             // sorted longest-first
+	merged           map[string]PriceRate // builtin < synced < config < dbOverrides (for List/ListDetailed)
+	sources          map[string]string
 }
 
-// NewPricer builds a Pricer seeded with built-in rates and optional config overrides.
+// NewPricer builds a Pricer seeded with built-in rates, the embedded LiteLLM
+// snapshot fallback, and optional config overrides.
 func NewPricer(cfgOverrides map[string]config.ModelPriceOverride) *Pricer {
+	return NewPricerWithLiteLLM(cfgOverrides, litellm.Embedded())
+}
+
+// NewPricerWithLiteLLM builds a Pricer using an explicit LiteLLM snapshot
+// (pass nil to disable LiteLLM fallback).
+func NewPricerWithLiteLLM(cfgOverrides map[string]config.ModelPriceOverride, snap *litellm.Snapshot) *Pricer {
 	p := &Pricer{
 		builtin:         make(map[string]PriceRate, len(builtinPricing)),
 		syncedRates:     map[string]PriceRate{},
 		configOverrides: make(map[string]PriceRate, len(cfgOverrides)),
 		dbOverrides:     map[string]PriceRate{},
+		litellm:         snap,
 	}
 	for k, v := range builtinPricing {
-		p.builtin[strings.ToLower(k)] = v
+		p.builtin[strings.ToLower(k)] = v.clone()
 	}
 	for k, v := range cfgOverrides {
 		key := strings.ToLower(strings.TrimSpace(k))
@@ -163,14 +252,31 @@ func NewPricer(cfgOverrides map[string]config.ModelPriceOverride) *Pricer {
 			continue
 		}
 		p.configOverrides[key] = PriceRate{
-			InputPerM:      v.InputPerM,
-			OutputPerM:     v.OutputPerM,
-			CacheReadPerM:  v.CacheReadPerM,
-			CacheWritePerM: v.CacheWritePerM,
+			InputPerM:        v.InputPerM,
+			OutputPerM:       v.OutputPerM,
+			CacheReadPerM:    v.CacheReadPerM,
+			CacheWritePerM:   v.CacheWritePerM,
+			CacheWrite1hPerM: v.CacheWrite1hPerM,
 		}
 	}
 	p.rebuildLocked()
 	return p
+}
+
+// LiteLLMProvenance returns a copy of the bundled LiteLLM snapshot's provenance
+// metadata, or nil when LiteLLM fallback is disabled.
+func (p *Pricer) LiteLLMProvenance() *litellm.Provenance {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	snap := p.litellm
+	p.mu.RUnlock()
+	if snap == nil {
+		return nil
+	}
+	prov := snap.Provenance()
+	return &prov
 }
 
 // SetSyncedRates replaces the synced catalog layer (e.g. from OpenRouter)
@@ -185,7 +291,7 @@ func (p *Pricer) SetSyncedRates(rates map[string]PriceRate) {
 		if key == "" {
 			continue
 		}
-		next[key] = v
+		next[key] = v.clone()
 	}
 	p.mu.Lock()
 	p.syncedRates = next
@@ -203,7 +309,7 @@ func (p *Pricer) SetOverride(pattern string, rate PriceRate) {
 		return
 	}
 	p.mu.Lock()
-	p.dbOverrides[key] = rate
+	p.dbOverrides[key] = rate.clone()
 	p.rebuildLocked()
 	p.mu.Unlock()
 }
@@ -219,7 +325,7 @@ func (p *Pricer) LoadOverrides(overrides map[string]PriceRate) {
 		if key == "" {
 			continue
 		}
-		next[key] = v
+		next[key] = v.clone()
 	}
 	p.mu.Lock()
 	p.dbOverrides = next
@@ -228,8 +334,8 @@ func (p *Pricer) LoadOverrides(overrides map[string]PriceRate) {
 }
 
 // DeleteOverride removes a runtime DB override for pattern, falling back to
-// lower-precedence layers (config, synced, builtin) if present. Returns true
-// if an override was removed.
+// lower-precedence layers (config, synced, litellm, builtin) if present.
+// Returns true if an override was removed.
 func (p *Pricer) DeleteOverride(pattern string) bool {
 	if p == nil {
 		return false
@@ -248,7 +354,7 @@ func (p *Pricer) DeleteOverride(pattern string) bool {
 	return true
 }
 
-// List returns a copy of all known effective rates.
+// List returns a copy of all known effective explicit/synced/builtin rates.
 func (p *Pricer) List() map[string]PriceRate {
 	if p == nil {
 		return map[string]PriceRate{}
@@ -257,7 +363,7 @@ func (p *Pricer) List() map[string]PriceRate {
 	defer p.mu.RUnlock()
 	out := make(map[string]PriceRate, len(p.merged))
 	for k, v := range p.merged {
-		out[k] = v
+		out[k] = v.clone()
 	}
 	return out
 }
@@ -273,7 +379,7 @@ func (p *Pricer) ListDetailed() []PricingEntry {
 	for k, v := range p.merged {
 		entries = append(entries, PricingEntry{
 			ModelPattern: k,
-			Rate:         v,
+			Rate:         v.clone(),
 			Source:       p.sources[k],
 		})
 	}
@@ -284,29 +390,9 @@ func (p *Pricer) ListDetailed() []PricingEntry {
 	return entries
 }
 
-func (p *Pricer) rebuildLocked() {
-	merged := make(map[string]PriceRate, len(p.builtin)+len(p.syncedRates)+len(p.configOverrides)+len(p.dbOverrides))
-	sources := make(map[string]string, len(merged))
-
-	for k, v := range p.builtin {
-		merged[k] = v
-		sources[k] = "builtin"
-	}
-	for k, v := range p.syncedRates {
-		merged[k] = v
-		sources[k] = "synced"
-	}
-	for k, v := range p.configOverrides {
-		merged[k] = v
-		sources[k] = "config"
-	}
-	for k, v := range p.dbOverrides {
-		merged[k] = v
-		sources[k] = "override"
-	}
-
-	keys := make([]string, 0, len(merged))
-	for k := range merged {
+func sortPrefixesDesc(m map[string]PriceRate) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool {
@@ -315,44 +401,145 @@ func (p *Pricer) rebuildLocked() {
 		}
 		return keys[i] < keys[j]
 	})
+	return keys
+}
+
+func (p *Pricer) rebuildLocked() {
+	explicit := make(map[string]PriceRate, len(p.syncedRates)+len(p.configOverrides)+len(p.dbOverrides))
+	explicitSrc := make(map[string]string, len(explicit))
+	for k, v := range p.syncedRates {
+		explicit[k] = v.clone()
+		explicitSrc[k] = "synced"
+	}
+	for k, v := range p.configOverrides {
+		explicit[k] = v.clone()
+		explicitSrc[k] = "config"
+	}
+	for k, v := range p.dbOverrides {
+		explicit[k] = v.clone()
+		explicitSrc[k] = "override"
+	}
+
+	merged := make(map[string]PriceRate, len(p.builtin)+len(explicit))
+	sources := make(map[string]string, len(merged))
+	for k, v := range p.builtin {
+		merged[k] = v.clone()
+		sources[k] = "builtin"
+	}
+	for k, v := range explicit {
+		merged[k] = v.clone()
+		sources[k] = explicitSrc[k]
+	}
+
+	p.explicitMerged = explicit
+	p.explicitSources = explicitSrc
+	p.explicitPrefixes = sortPrefixesDesc(explicit)
+	p.builtinPrefixes = sortPrefixesDesc(p.builtin)
 	p.merged = merged
 	p.sources = sources
-	p.prefixes = keys
 }
 
 // Lookup finds the best matching PriceRate for a model and providerKind.
 // Local inference engines (llama_cpp, strata, basalt) cost $0 unless an exact
 // model override was configured.
 func (p *Pricer) Lookup(model, providerKind string) (PriceRate, bool) {
+	r, _, ok := p.LookupWithSource(model, providerKind)
+	return r, ok
+}
+
+// LookupWithSource resolves the winning PriceRate and source name
+// ("override", "config", "synced", "litellm", or "builtin") for model.
+func (p *Pricer) LookupWithSource(model, providerKind string) (PriceRate, string, bool) {
 	if p == nil {
-		return PriceRate{}, false
+		return PriceRate{}, "", false
 	}
-	normFull := strings.ToLower(strings.TrimSpace(model))
+	trimmed := strings.TrimSpace(model)
+	normFull := strings.ToLower(trimmed)
 	stripped := stripModelNamespace(normFull)
 
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	// Exact match on full model ID always wins (even for local providers).
-	if r, ok := p.merged[normFull]; ok {
-		return r, true
+	// Exact match on explicit/synced rules always wins (even for local providers
+	// when explicitly configured or overridden).
+	if r, ok := p.explicitMerged[normFull]; ok {
+		return r.clone(), p.explicitSources[normFull], true
 	}
 	if isLocalKind(providerKind) {
-		return PriceRate{}, false
+		return PriceRate{}, "", false
 	}
-	// Exact match on stripped model ID.
-	if r, ok := p.merged[stripped]; ok {
-		return r, true
+	// Exact match on stripped model ID in explicit/synced layers.
+	if r, ok := p.explicitMerged[stripped]; ok {
+		return r.clone(), p.explicitSources[stripped], true
 	}
-	// Longest prefix match against full or stripped name (also handles
-	// dot/hyphen normalization like claude-sonnet-4-5 vs claude-sonnet-4.5).
+	// Longest prefix match in explicit/synced layers (override > config > synced).
 	alt := strings.ReplaceAll(stripped, ".", "-")
-	for _, pref := range p.prefixes {
+	for _, pref := range p.explicitPrefixes {
 		if strings.HasPrefix(normFull, pref) || strings.HasPrefix(stripped, pref) || strings.HasPrefix(alt, pref) {
-			return p.merged[pref], true
+			return p.explicitMerged[pref].clone(), p.explicitSources[pref], true
 		}
 	}
-	return PriceRate{}, false
+	// Fallback 1: bundled LiteLLM snapshot (conservative exact or documented
+	// provider-prefix-strip match, preserving long-context tiers and 1h cache writes).
+	if p.litellm != nil {
+		if _, m, ok := p.litellm.Lookup(trimmed); ok && m.Pricing != nil {
+			return priceRateFromLiteLLM(m.Pricing), "litellm", true
+		}
+	}
+	// Fallback 2: built-in defaults (exact full, exact stripped, longest prefix).
+	if r, ok := p.builtin[normFull]; ok {
+		return r.clone(), "builtin", true
+	}
+	if r, ok := p.builtin[stripped]; ok {
+		return r.clone(), "builtin", true
+	}
+	for _, pref := range p.builtinPrefixes {
+		if strings.HasPrefix(normFull, pref) || strings.HasPrefix(stripped, pref) || strings.HasPrefix(alt, pref) {
+			return p.builtin[pref].clone(), "builtin", true
+		}
+	}
+	return PriceRate{}, "", false
+}
+
+func priceRateFromLiteLLM(lp *litellm.Pricing) PriceRate {
+	if lp == nil {
+		return PriceRate{}
+	}
+	const perM = 1_000_000.0
+	pr := PriceRate{
+		InputPerM:  lp.Input * perM,
+		OutputPerM: lp.Output * perM,
+	}
+	if lp.CacheRead != nil {
+		pr.CacheReadPerM = *lp.CacheRead * perM
+	}
+	if lp.CacheWrite != nil {
+		pr.CacheWritePerM = *lp.CacheWrite * perM
+	}
+	if lp.CacheWrite1h != nil {
+		pr.CacheWrite1hPerM = *lp.CacheWrite1h * perM
+	}
+	if len(lp.Tiers) > 0 {
+		pr.Tiers = make([]PriceTier, 0, len(lp.Tiers))
+		for _, t := range lp.Tiers {
+			pt := PriceTier{
+				AboveInputTokens: int64(t.AboveInputTokens),
+				InputPerM:        t.Input * perM,
+				OutputPerM:       t.Output * perM,
+			}
+			if t.CacheRead != nil {
+				pt.CacheReadPerM = *t.CacheRead * perM
+			}
+			if t.CacheWrite != nil {
+				pt.CacheWritePerM = *t.CacheWrite * perM
+			}
+			if t.CacheWrite1h != nil {
+				pt.CacheWrite1hPerM = *t.CacheWrite1h * perM
+			}
+			pr.Tiers = append(pr.Tiers, pt)
+		}
+	}
+	return pr
 }
 
 // Resolve is an alias for Lookup for callers resolving model pricing.
@@ -366,7 +553,14 @@ func (p *Pricer) ComputeCost(rec RequestRecord) float64 {
 	if !ok {
 		return 0
 	}
-	return rate.CostUSD(rec.InputTokens, rec.CacheReadTokens, rec.CacheWriteTokens, rec.OutputTokens, rec.ReasoningTokens)
+	return rate.CostUSDWith1h(
+		rec.InputTokens,
+		rec.CacheReadTokens,
+		rec.CacheWriteTokens,
+		rec.CacheWrite1hTokens,
+		rec.OutputTokens,
+		rec.ReasoningTokens,
+	)
 }
 
 func stripModelNamespace(m string) string {

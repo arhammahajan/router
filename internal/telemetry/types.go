@@ -39,38 +39,39 @@ const (
 // RequestRecord is one completed generation stored in SQLite.
 // Strictly metadata-only: never carries prompt text, bodies, headers, or raw secrets.
 type RequestRecord struct {
-	ID               string  `json:"id"`
-	TS               int64   `json:"ts"` // unix milliseconds UTC
-	Model            string  `json:"model"`
-	RequestedModel   string  `json:"requested_model,omitempty"`
-	Provider         string  `json:"provider"`
-	ProviderKind     string  `json:"provider_kind,omitempty"`
-	AccountID        string  `json:"account_id,omitempty"`
-	Ingress          string  `json:"ingress"`
-	Upstream         string  `json:"upstream"`
-	Endpoint         string  `json:"endpoint,omitempty"`
-	Transport        string  `json:"transport,omitempty"` // "http" | "ws"
-	Stream           bool    `json:"stream"`
-	Status           int     `json:"status"`
-	ErrorClass       string  `json:"error_class,omitempty"`
-	ErrorDetail      string  `json:"error_detail,omitempty"`
-	Retries          int     `json:"retries,omitempty"`
-	RetriedOn        string  `json:"retried_on,omitempty"`
-	APIKeyID         string  `json:"api_key_id,omitempty"`    // 12-hex sha256 fingerprint or "anonymous"
-	APIKeyLabel      string  `json:"api_key_label,omitempty"` // friendly label or masked hint
-	ClientName       string  `json:"client_name,omitempty"`   // sanitized UA product/version
-	Effort           string  `json:"effort,omitempty"`
-	ServiceTier      string  `json:"service_tier,omitempty"`
-	RoutingMS        int64   `json:"routing_ms"`
-	ConnectMS        int64   `json:"connect_ms"`
-	TTFTMS           int64   `json:"ttft_ms"`
-	DurationMS       int64   `json:"duration_ms"`
-	InputTokens      int64   `json:"input_tokens"`
-	CacheReadTokens  int64   `json:"cache_read_tokens"`
-	CacheWriteTokens int64   `json:"cache_write_tokens"`
-	OutputTokens     int64   `json:"output_tokens"`
-	ReasoningTokens  int64   `json:"reasoning_tokens"`
-	CostUSD          float64 `json:"cost_usd"`
+	ID                 string  `json:"id"`
+	TS                 int64   `json:"ts"` // unix milliseconds UTC
+	Model              string  `json:"model"`
+	RequestedModel     string  `json:"requested_model,omitempty"`
+	Provider           string  `json:"provider"`
+	ProviderKind       string  `json:"provider_kind,omitempty"`
+	AccountID          string  `json:"account_id,omitempty"`
+	Ingress            string  `json:"ingress"`
+	Upstream           string  `json:"upstream"`
+	Endpoint           string  `json:"endpoint,omitempty"`
+	Transport          string  `json:"transport,omitempty"` // "http" | "ws"
+	Stream             bool    `json:"stream"`
+	Status             int     `json:"status"`
+	ErrorClass         string  `json:"error_class,omitempty"`
+	ErrorDetail        string  `json:"error_detail,omitempty"`
+	Retries            int     `json:"retries,omitempty"`
+	RetriedOn          string  `json:"retried_on,omitempty"`
+	APIKeyID           string  `json:"api_key_id,omitempty"`    // 12-hex sha256 fingerprint or "anonymous"
+	APIKeyLabel        string  `json:"api_key_label,omitempty"` // friendly label or masked hint
+	ClientName         string  `json:"client_name,omitempty"`   // sanitized UA product/version
+	Effort             string  `json:"effort,omitempty"`
+	ServiceTier        string  `json:"service_tier,omitempty"`
+	RoutingMS          int64   `json:"routing_ms"`
+	ConnectMS          int64   `json:"connect_ms"`
+	TTFTMS             int64   `json:"ttft_ms"`
+	DurationMS         int64   `json:"duration_ms"`
+	InputTokens        int64   `json:"input_tokens"`
+	CacheReadTokens    int64   `json:"cache_read_tokens"`
+	CacheWriteTokens   int64   `json:"cache_write_tokens"`
+	CacheWrite1hTokens int64   `json:"cache_write_1h_tokens,omitempty"`
+	OutputTokens       int64   `json:"output_tokens"`
+	ReasoningTokens    int64   `json:"reasoning_tokens"`
+	CostUSD            float64 `json:"cost_usd"`
 }
 
 // TotalTokens returns input + cache_write + output + reasoning (note: input_tokens

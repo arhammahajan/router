@@ -421,6 +421,16 @@ When `metadata_source = "opencode-go-v1"` is configured, the router applies revi
 - Review timestamps render as epoch seconds in Go.
 - Catalog metadata acquisition does not enable effort controls.
 
+### Bundled LiteLLM fallback metadata
+
+Below explicit configuration, `[capabilities.overrides]`, live probes (such as embedded CLIProxyAPI registry observations), and the reviewed `opencode-go-v1` asset, the router embeds a checked-in, trimmed offline snapshot of LiteLLM's `model_prices_and_context_window.json` (`mode: chat` and `responses` entries only; never fetched at runtime).
+
+- For discovered catalog routes that still lack them, the snapshot fills `limits.context_window` (from `max_input_tokens`), `limits.max_output_tokens`, and `reasoning.supported` (from `supports_reasoning`) with kind `fallback` and `litellm.*` sources. It never overrides higher-priority sources and never invents effort enums, defaults, budgets, or modalities.
+- Matching is conservative: exact upstream model ID first, then exact match after stripping at most one documented gateway prefix (`opencode-go/`, `cliproxyapi/`, `bifrost/`, `openrouter/`) and/or one documented vendor prefix (`openai/`, `anthropic/`, `google/`, `gemini/`, `deepseek/`, `xai/`, `mistral/`, `groq/`, `cohere/`, `perplexity/`, `together_ai/`, `fireworks_ai/`, `dashscope/`, `moonshot/`, `minimax/`, `zhipu/`, `zai/`). No fuzzy matching is performed.
+- Provenance (`source`, `repository_revision`, `reviewed_on`, `snapshot_sha256`, `model_source`, `litellm_provider`, and optional `deprecation_date`) is surfaced under `metadata.router.sources.litellm` when applied, and snapshot provenance appears under `catalog.litellm_snapshot` in `GET /diagnostics` and `litellm` in `GET /api/pricing`.
+- Configured and discovered routes that map to a LiteLLM entry whose `deprecation_date` is in the past or within 30 days emit a metadata-only warning at startup and appear under `deprecations` in `GET /diagnostics` (omitted when none match).
+- To regenerate the checked-in snapshot offline from a reviewed local copy of LiteLLM's JSON, run `go run ./cmd/litellm-snapshot -in /path/to/model_prices_and_context_window.json`.
+
 ### Snapshots, bounds, and lifecycle
 
 - One bounded catalog `GET` runs before the server starts listening.
@@ -533,7 +543,7 @@ Configure unified SQLite usage telemetry and the optional embedded dot-matrix mo
 | `pricing_sync_url` | Optional OpenRouter-compatible pricing catalog URL (`"openrouter"` expands to `https://openrouter.ai/api/v1/models`; default disabled). |
 | `pricing_sync_interval_hours` | Periodic pricing catalog refresh interval in hours when `pricing_sync_url` is set (default `24`). |
 | `[telemetry.key_labels]` | Optional map of router API key (or 12-char SHA-256 fingerprint) to human display label. Raw keys are hashed at load time and never stored in SQLite. |
-| `[telemetry.pricing."<model>"]` | Optional USD per-1M-token overrides (`input`, `output`, `cache_read`, `cache_write`). Precedence: built-in < synced < config < UI/SQLite overrides. |
+| `[telemetry.pricing."<model>"]` | Optional USD per-1M-token overrides (`input`, `output`, `cache_read`, `cache_write`, `cache_write_1h`). Precedence: built-in defaults < bundled LiteLLM fallback (including long-context tiers and 1-hour cache-write rates) < synced < config < UI/SQLite overrides. |
 | `[telemetry.budgets.<provider>]` | Optional cycle budget (`window = "daily"|"weekly"|"monthly"`, `limit_usd`, `limit_requests`, `limit_tokens`, `priority`) for provider-invariant burn-down tracking. |
 
 Telemetry is strictly metadata-only across all four ingress dialects (OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini) and every configured provider. Records capture route/provider metadata, timings (`routing_ms`, `connect_ms`, `ttft_ms`, `duration_ms`), normalized 5-part token mix (`input`, `cache_read`, `cache_write`, `output`, `reasoning`), normalized error class, API list cost, and non-reversible key fingerprints — never prompts, completions, bodies, or raw credentials.
@@ -580,6 +590,7 @@ The translated path behaves according to these rules:
 - Reports redact configured secrets and credential-shaped text. They contain no model metadata, request bodies, headers, or session IDs.
 - Diagnostic `models` counts public canonical models.
 - When `[aliases]` is configured, the report adds an `aliases` array with each alias's target and current resolution status. See [Model aliases](#model-aliases). The key is absent otherwise.
+- When any configured or discovered route maps to a LiteLLM snapshot entry with a `deprecation_date` in the past or within 30 days, the report adds a metadata-only `deprecations` array. The key is absent otherwise. `catalog.litellm_snapshot` reports the bundled snapshot's provenance.
 
 ### Readiness endpoint and refresh deadlines
 

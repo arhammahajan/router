@@ -43,12 +43,13 @@ CREATE TABLE IF NOT EXISTS requests (
 	connect_ms         INTEGER NOT NULL DEFAULT 0,
 	ttft_ms            INTEGER NOT NULL DEFAULT 0,
 	duration_ms        INTEGER NOT NULL DEFAULT 0,
-	input_tokens       INTEGER NOT NULL DEFAULT 0,
-	cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
-	cache_write_tokens INTEGER NOT NULL DEFAULT 0,
-	output_tokens      INTEGER NOT NULL DEFAULT 0,
-	reasoning_tokens   INTEGER NOT NULL DEFAULT 0,
-	cost_usd           REAL NOT NULL DEFAULT 0.0
+	input_tokens          INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens     INTEGER NOT NULL DEFAULT 0,
+	cache_write_tokens    INTEGER NOT NULL DEFAULT 0,
+	cache_write_1h_tokens INTEGER NOT NULL DEFAULT 0,
+	output_tokens         INTEGER NOT NULL DEFAULT 0,
+	reasoning_tokens      INTEGER NOT NULL DEFAULT 0,
+	cost_usd              REAL NOT NULL DEFAULT 0.0
 );
 CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests(ts DESC);
 CREATE INDEX IF NOT EXISTS idx_requests_provider_ts ON requests(provider, ts DESC);
@@ -93,12 +94,13 @@ CREATE TABLE IF NOT EXISTS target_settings (
 );
 
 CREATE TABLE IF NOT EXISTS pricing_overrides (
-	model_pattern     TEXT PRIMARY KEY,
-	input_per_m       REAL NOT NULL DEFAULT 0,
-	output_per_m      REAL NOT NULL DEFAULT 0,
-	cache_read_per_m  REAL NOT NULL DEFAULT 0,
-	cache_write_per_m REAL NOT NULL DEFAULT 0,
-	updated_at        INTEGER NOT NULL
+	model_pattern        TEXT PRIMARY KEY,
+	input_per_m          REAL NOT NULL DEFAULT 0,
+	output_per_m         REAL NOT NULL DEFAULT 0,
+	cache_read_per_m     REAL NOT NULL DEFAULT 0,
+	cache_write_per_m    REAL NOT NULL DEFAULT 0,
+	cache_write_1h_per_m REAL NOT NULL DEFAULT 0,
+	updated_at           INTEGER NOT NULL
 );
 `
 
@@ -145,6 +147,14 @@ func OpenStore(path string) (*Store, error) {
 	if _, err := db.Exec(schemaSQL); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("telemetry store schema: %w", err)
+	}
+	if err := ensureColumn(db, "requests", "cache_write_1h_tokens", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetry store migrate requests: %w", err)
+	}
+	if err := ensureColumn(db, "pricing_overrides", "cache_write_1h_per_m", "REAL NOT NULL DEFAULT 0"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetry store migrate pricing_overrides: %w", err)
 	}
 	if path != ":memory:" && !strings.HasPrefix(path, "file:") {
 		_ = os.Chmod(path, 0o600)
@@ -197,14 +207,14 @@ func (s *Store) InsertBatch(ctx context.Context, recs []RequestRecord) error {
 			error_class, error_detail, retries, retried_on,
 			api_key_id, api_key_label, client_name, effort, service_tier,
 			routing_ms, connect_ms, ttft_ms, duration_ms,
-			input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, reasoning_tokens, cost_usd
+			input_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, cost_usd
 		) VALUES (
 			?, ?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?,
 			?, ?, ?, ?, ?,
 			?, ?, ?, ?,
-			?, ?, ?, ?, ?, ?
+			?, ?, ?, ?, ?, ?, ?
 		)`)
 	if err != nil {
 		_ = tx.Rollback()
@@ -235,7 +245,7 @@ func (s *Store) InsertBatch(ctx context.Context, recs []RequestRecord) error {
 			r.ErrorClass, r.ErrorDetail, r.Retries, r.RetriedOn,
 			r.APIKeyID, r.APIKeyLabel, r.ClientName, r.Effort, r.ServiceTier,
 			r.RoutingMS, r.ConnectMS, r.TTFTMS, r.DurationMS,
-			r.InputTokens, r.CacheReadTokens, r.CacheWriteTokens, r.OutputTokens, r.ReasoningTokens, r.CostUSD,
+			r.InputTokens, r.CacheReadTokens, r.CacheWriteTokens, r.CacheWrite1hTokens, r.OutputTokens, r.ReasoningTokens, r.CostUSD,
 		); err != nil {
 			_ = tx.Rollback()
 			return err
@@ -359,15 +369,16 @@ func (s *Store) UpsertPricingOverride(ctx context.Context, pattern string, rate 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO pricing_overrides (model_pattern, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO pricing_overrides (model_pattern, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, cache_write_1h_per_m, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(model_pattern) DO UPDATE SET
 			input_per_m = excluded.input_per_m,
 			output_per_m = excluded.output_per_m,
 			cache_read_per_m = excluded.cache_read_per_m,
 			cache_write_per_m = excluded.cache_write_per_m,
+			cache_write_1h_per_m = excluded.cache_write_1h_per_m,
 			updated_at = excluded.updated_at
-	`, strings.ToLower(strings.TrimSpace(pattern)), rate.InputPerM, rate.OutputPerM, rate.CacheReadPerM, rate.CacheWritePerM, time.Now().UTC().UnixMilli())
+	`, strings.ToLower(strings.TrimSpace(pattern)), rate.InputPerM, rate.OutputPerM, rate.CacheReadPerM, rate.CacheWritePerM, rate.CacheWrite1hPerM, time.Now().UTC().UnixMilli())
 	return err
 }
 
@@ -380,7 +391,7 @@ func (s *Store) LoadPricingOverrides(ctx context.Context) (map[string]PriceRate,
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT model_pattern, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m
+		SELECT model_pattern, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, cache_write_1h_per_m
 		FROM pricing_overrides`)
 	if err != nil {
 		return nil, err
@@ -389,7 +400,7 @@ func (s *Store) LoadPricingOverrides(ctx context.Context) (map[string]PriceRate,
 	for rows.Next() {
 		var pat string
 		var r PriceRate
-		if err := rows.Scan(&pat, &r.InputPerM, &r.OutputPerM, &r.CacheReadPerM, &r.CacheWritePerM); err != nil {
+		if err := rows.Scan(&pat, &r.InputPerM, &r.OutputPerM, &r.CacheReadPerM, &r.CacheWritePerM, &r.CacheWrite1hPerM); err != nil {
 			return nil, err
 		}
 		out[pat] = r
@@ -480,7 +491,7 @@ func (s *Store) RepriceRequests(ctx context.Context, pricer *Pricer, modelFilter
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, model, provider_kind, input_tokens, cache_read_tokens,
-		       cache_write_tokens, output_tokens, reasoning_tokens, cost_usd
+		       cache_write_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, cost_usd
 		FROM requests`)
 	if err != nil {
 		return 0, err
@@ -491,7 +502,7 @@ func (s *Store) RepriceRequests(ctx context.Context, pricer *Pricer, modelFilter
 		var oldCost float64
 		if err := rows.Scan(
 			&rec.ID, &rec.Model, &rec.ProviderKind,
-			&rec.InputTokens, &rec.CacheReadTokens, &rec.CacheWriteTokens,
+			&rec.InputTokens, &rec.CacheReadTokens, &rec.CacheWriteTokens, &rec.CacheWrite1hTokens,
 			&rec.OutputTokens, &rec.ReasoningTokens, &oldCost,
 		); err != nil {
 			rows.Close()
@@ -657,4 +668,32 @@ func (s *Store) ImportJSONL(ctx context.Context, path string, pricer *Pricer) (i
 		imported += len(batch)
 	}
 	return imported, nil
+}
+
+// ensureColumn idempotently adds column to table when migrating an existing
+// SQLite database created before the column existed.
+func ensureColumn(db *sql.DB, table, column, ddl string) error {
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + ddl)
+	return err
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/litellm"
 	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/redact"
 )
@@ -133,6 +134,8 @@ type Registry struct {
 	// config mutation cannot reach published snapshots.
 	review    capability.ReviewAsset
 	hasReview bool
+	// litellm is the immutable bundled LiteLLM fallback catalog snapshot.
+	litellm *litellm.Snapshot
 	// catEv/llamaAggEv/llamaEv are the staged source status layers.
 	catEv      SourceEvent
 	llamaAggEv SourceEvent
@@ -178,6 +181,7 @@ func NewRegistryWithClock(cfg *config.Config, clock Clock) *Registry {
 		llamaAt:      map[string]Wall{},
 		llamaEv:      map[string]ServerEvent{},
 		cacheEv:      CacheEvent{Enabled: cfg.DiscoveryCache != nil, Load: initialCacheLoad(cfg)},
+		litellm:      litellm.Embedded(),
 	}
 	if cfg.Catalog != nil && cfg.Catalog.HasReview {
 		r.review = cfg.Catalog.ReviewAsset.Clone()
@@ -216,13 +220,22 @@ func (r *Registry) CacheStatus() CacheEvent {
 	return copyCacheEvent(r.cacheEv)
 }
 
+// SetLiteLLMSnapshot replaces the registry's LiteLLM fallback snapshot and
+// atomically rebuilds the current snapshot (intended for hermetic tests).
+func (r *Registry) SetLiteLLMSnapshot(snap *litellm.Snapshot) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.litellm = snap
+	r.ptr.Store(r.buildSeedLocked())
+}
+
 // buildSeedLocked rebuilds the seed snapshot with the staged statuses.
 // Callers hold mu.
 func (r *Registry) buildSeedLocked() *Snapshot {
 	snap, err := buildSnapshot(r.static, r.trustedLlama, r.llamaOrder,
 		r.catE, r.catU, r.llama,
 		r.catEv, r.llamaAggEv, r.llamaEv, r.cacheEv,
-		r.catAt, r.catOK, r.llamaAt, r.review, r.hasReview)
+		r.catAt, r.catOK, r.llamaAt, r.review, r.hasReview, r.litellm)
 	if err != nil {
 		// Seed layers are empty and always build; fall back to static.
 		return r.static
@@ -255,7 +268,7 @@ func (r *Registry) CommitCatalog(attempt CatalogAttempt) error {
 		catAt, catOK = attempt.Success.Wall, true
 	}
 	snap, err := buildSnapshot(r.static, r.trustedLlama, r.llamaOrder, stagedE, stagedU, r.llama,
-		attempt.Event, r.llamaAggEv, r.llamaEv, r.cacheEv, catAt, catOK, r.llamaAt, r.review, r.hasReview)
+		attempt.Event, r.llamaAggEv, r.llamaEv, r.cacheEv, catAt, catOK, r.llamaAt, r.review, r.hasReview, r.litellm)
 	if err != nil {
 		return err
 	}
@@ -309,7 +322,7 @@ func (r *Registry) CommitLlama(attempt LlamaAttempt) error {
 		}
 	}
 	snap, err := buildSnapshot(r.static, r.trustedLlama, r.llamaOrder, r.catE, r.catU, staged,
-		r.catEv, attempt.Aggregate, attempt.Servers, r.cacheEv, r.catAt, r.catOK, nextAt, r.review, r.hasReview)
+		r.catEv, attempt.Aggregate, attempt.Servers, r.cacheEv, r.catAt, r.catOK, nextAt, r.review, r.hasReview, r.litellm)
 	if err != nil {
 		return err
 	}
@@ -368,7 +381,8 @@ func checkLlamaLayer(layer LlamaLayer, trusted map[string]*config.Provider) erro
 func buildSnapshot(static *Snapshot, trusted map[string]*config.Provider, order []string,
 	catE []CatalogEntry, catU []string, layer LlamaLayer,
 	catEv SourceEvent, llamaAggEv SourceEvent, llamaEv map[string]ServerEvent, cacheEv CacheEvent,
-	catAt Wall, catOK bool, llamaAt map[string]Wall, review capability.ReviewAsset, hasReview bool) (*Snapshot, error) {
+	catAt Wall, catOK bool, llamaAt map[string]Wall, review capability.ReviewAsset, hasReview bool,
+	litellmSnap *litellm.Snapshot) (*Snapshot, error) {
 	s := &Snapshot{
 		capabilityOverrides: static.capabilityOverrides,
 		index:               make(map[string]int, len(static.index)),
@@ -395,6 +409,7 @@ func buildSnapshot(static *Snapshot, trusted map[string]*config.Provider, order 
 		llamaPolicy:         static.llamaPolicy.Clone(),
 		llamaPolicies:       cloneLlamaPolicies(static.llamaPolicies),
 		aliases:             static.aliases, // immutable after New; shared read-only
+		litellm:             litellmSnap,
 	}
 	for k, v := range static.index {
 		s.index[k] = v
@@ -587,6 +602,14 @@ func buildSnapshot(static *Snapshot, trusted map[string]*config.Provider, order 
 			// same original wall success time.
 			base.ApplyCLIProxyObs(catObs[m.Name], float64(catAt))
 		}
+		// Lowest-priority fallback metadata from the bundled LiteLLM snapshot:
+		// fills only missing limits/reasoning leaves, never overriding review,
+		// live probes, or later operator overrides.
+		upstreamID := m.Upstream
+		if upstreamID == "" {
+			upstreamID = m.Name
+		}
+		base.ApplyLiteLLMFallback(upstreamID, litellmSnap)
 		s.catalogCaps[m.Name] = base
 	}
 	return s, nil
@@ -639,7 +662,7 @@ func NewWithCatalog(static *Snapshot, entries []CatalogEntry, unmapped []string)
 	return buildSnapshot(static, nil, nil, copyCatalogEntries(entries),
 		append([]string(nil), unmapped...), LlamaLayer{Servers: map[string]LlamaServerSnapshot{}},
 		SourceEvent{}, SourceEvent{}, map[string]ServerEvent{}, CacheEvent{}, 0, false, map[string]Wall{},
-		capability.ReviewAsset{}, false)
+		capability.ReviewAsset{}, false, static.litellm)
 }
 
 // catalogEntryError is a static validation failure: it never carries the

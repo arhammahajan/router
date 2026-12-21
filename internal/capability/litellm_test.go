@@ -1,0 +1,177 @@
+package capability
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/arhammahajan/router/internal/litellm"
+)
+
+func testLiteLLMSnapshot(t *testing.T) *litellm.Snapshot {
+	t.Helper()
+	tr := true
+	fa := false
+	snap, err := litellm.NewSnapshot(map[string]litellm.Model{
+		"claude-sonnet-4-5": {
+			Provider:          "anthropic",
+			MaxInputTokens:    200000,
+			MaxOutputTokens:   64000,
+			SupportsReasoning: &tr,
+			DeprecationDate:   "2026-11-30",
+		},
+		"gpt-4o": {
+			Provider:          "openai",
+			MaxInputTokens:    128000,
+			MaxOutputTokens:   16384,
+			SupportsReasoning: &fa,
+		},
+		"no-reasoning-flag": {
+			Provider:       "openai",
+			MaxInputTokens: 64000,
+		},
+	}, litellm.Provenance{
+		SchemaVersion: 1,
+		SourceURL:     litellm.DefaultSourceURL,
+		LiteLLMCommit: "ac4ced3216def44742aae650f4cbbdab70a8b4a6",
+		RetrievedDate: "2026-12-21",
+		RetrievedAt:   "2026-12-21T00:00:00Z",
+		TrimmedSHA256: "0123456789abcdef",
+		EntryCount:    3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
+func TestApplyLiteLLMFallbackFillsMissingAndSetsProvenance(t *testing.T) {
+	snap := testLiteLLMSnapshot(t)
+	c := Empty("anthropic")
+	if !c.ApplyLiteLLMFallback("opencode-go/claude-sonnet-4-5", snap) {
+		t.Fatal("expected ApplyLiteLLMFallback to apply")
+	}
+
+	rendered := Render(c, nil, StaticDiscovery(), 1800000000)
+	raw, err := json.Marshal(rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+
+	lims := wire["limits"].(map[string]any)
+	cw := lims["context_window"].(map[string]any)
+	if cw["value"] != float64(200000) || cw["kind"] != KindFallback || cw["source"] != "litellm.max_input_tokens" {
+		t.Fatalf("unexpected context_window: %v", cw)
+	}
+	mo := lims["max_output_tokens"].(map[string]any)
+	if mo["value"] != float64(64000) || mo["kind"] != KindFallback || mo["source"] != "litellm.max_output_tokens" {
+		t.Fatalf("unexpected max_output_tokens: %v", mo)
+	}
+
+	reasoning := wire["reasoning"].(map[string]any)
+	rsup := reasoning["supported"].(map[string]any)
+	if rsup["value"] != true || rsup["kind"] != KindFallback || rsup["source"] != "litellm.supports_reasoning" {
+		t.Fatalf("unexpected reasoning.supported: %v", rsup)
+	}
+	// Must never invent effort values, defaults, budgets, or toggles.
+	effort := reasoning["effort"].(map[string]any)
+	if effort["supported"].(map[string]any)["value"] != nil || effort["values"].(map[string]any)["value"] != nil {
+		t.Fatalf("litellm must not invent effort capabilities: %v", effort)
+	}
+	budget := reasoning["budget"].(map[string]any)
+	if budget["supported"].(map[string]any)["value"] != nil {
+		t.Fatalf("litellm must not invent budget capabilities: %v", budget)
+	}
+
+	// Provenance source must be present with full fields.
+	src, ok := wire["sources"].(map[string]any)["litellm"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing litellm source: %v", wire["sources"])
+	}
+	if src["model_source"] != "claude-sonnet-4-5" ||
+		src["source"] != litellm.DefaultSourceURL ||
+		src["repository_revision"] != "ac4ced3216def44742aae650f4cbbdab70a8b4a6" ||
+		src["reviewed_on"] != "2026-12-21" ||
+		src["snapshot_sha256"] != "0123456789abcdef" ||
+		src["litellm_provider"] != "anthropic" ||
+		src["deprecation_date"] != "2026-11-30" {
+		t.Fatalf("unexpected litellm provenance: %v", src)
+	}
+	// Static bundled fallback must not mark itself stale.
+	if src["stale"] != nil {
+		t.Fatalf("expected null stale on litellm fallback source, got %v", src["stale"])
+	}
+}
+
+func TestApplyLiteLLMFallbackNeverOverridesHigherSources(t *testing.T) {
+	snap := testLiteLLMSnapshot(t)
+
+	// 1. Live probe (CLIProxyAPI) sets context_window, leaves max_output_tokens unknown.
+	c := Empty("anthropic")
+	obs := NewCLIProxyModelObs(CLIProxyModelInfo{
+		ContextLength: 999999,
+		Thinking:      &CLIProxyThinking{Levels: []string{"low", "high"}},
+	})
+	c.ApplyCLIProxyObs(obs, 1000)
+
+	if !c.ApplyLiteLLMFallback("claude-sonnet-4-5", snap) {
+		t.Fatal("expected LiteLLM to fill missing max_output_tokens")
+	}
+	if v, _ := c.Get("limits.context_window"); !v.Equal(IntValue(999999)) {
+		t.Fatalf("live probe context_window overwritten: %v", v)
+	}
+	if v, _ := c.Get("limits.max_output_tokens"); !v.Equal(IntValue(64000)) {
+		t.Fatalf("missing max_output_tokens not filled: %v", v)
+	}
+	// Live probe reasoning.supported=true and effort.values must stay intact.
+	caps := ReasoningFor(c)
+	if caps.Supported == nil || !*caps.Supported || !caps.EffortValues.Set || len(caps.EffortValues.List) != 2 {
+		t.Fatalf("live probe reasoning altered: %+v", caps)
+	}
+
+	// 2. When all LiteLLM fields are already filled by higher source, LiteLLM is a no-op.
+	c2 := Empty("anthropic")
+	if err := c2.Put("limits.context_window", IntValue(500000), strPtr("go.review.limits.context_window"), KindReviewed); err != nil {
+		t.Fatal(err)
+	}
+	if err := c2.Put("limits.max_output_tokens", IntValue(32000), strPtr("go.review.limits.max_output_tokens"), KindReviewed); err != nil {
+		t.Fatal(err)
+	}
+	if err := c2.Put("reasoning.supported", BoolValue(false), strPtr("go.review.reasoning.supported"), KindReviewed); err != nil {
+		t.Fatal(err)
+	}
+	if c2.ApplyLiteLLMFallback("claude-sonnet-4-5", snap) {
+		t.Fatal("expected no-op when all fields already populated")
+	}
+	if _, has := c2.sources["litellm"]; has {
+		t.Fatal("expected no litellm source when no fields were filled")
+	}
+
+	// 3. Operator overrides applied at Render win over LiteLLM fallback.
+	c3 := Empty("anthropic")
+	c3.ApplyLiteLLMFallback("claude-sonnet-4-5", snap)
+	rendered := Render(c3, Overrides{
+		"limits.context_window": IntValue(400000),
+		"reasoning.supported":   BoolValue(false),
+	}, StaticDiscovery(), 1800000000)
+	if v, _ := rendered.Get("limits.context_window"); !v.Equal(IntValue(400000)) {
+		t.Fatalf("override did not win over LiteLLM context_window: %v", v)
+	}
+	if v, _ := rendered.Get("reasoning.supported"); !v.Equal(BoolValue(false)) {
+		t.Fatalf("override did not win over LiteLLM reasoning.supported: %v", v)
+	}
+
+	// 4. LiteLLM supports_reasoning=false does not clobber an existing positive reasoning.effort.supported.
+	c4 := Empty("openai-chat")
+	if err := c4.Put("reasoning.effort.supported", BoolValue(true), strPtr("override.reasoning.effort.supported"), KindOverride); err != nil {
+		t.Fatal(err)
+	}
+	c4.ApplyLiteLLMFallback("gpt-4o", snap)
+	c4.Normalize()
+	if v, _ := c4.Get("reasoning.effort.supported"); !v.Equal(BoolValue(true)) {
+		t.Fatalf("LiteLLM false must not trigger suppression of higher-source reasoning.effort.supported: %v", v)
+	}
+}

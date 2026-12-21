@@ -189,7 +189,7 @@ func (r *Registry) restoreLocked(inv DiscoveryInventory, load string, expired *i
 	}
 	cacheEv := CacheEvent{Load: load, Expired: expired, Enabled: r.cacheEv.Enabled}
 	snap, err := buildSnapshot(r.static, r.trustedLlama, r.llamaOrder, stagedE, stagedU, staged,
-		catEv, llamaAggEv, llamaEv, cacheEv, catAt, catOK, nextAt, r.review, r.hasReview)
+		catEv, llamaAggEv, llamaEv, cacheEv, catAt, catOK, nextAt, r.review, r.hasReview, r.litellm)
 	if err != nil {
 		return err
 	}
@@ -237,7 +237,7 @@ func (r *Registry) NoteLlamaFailure(agg SourceEvent, servers map[string]ServerEv
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	snap, err := buildSnapshot(r.static, r.trustedLlama, r.llamaOrder, r.catE, r.catU, r.llama,
-		r.catEv, agg, servers, r.cacheEv, r.catAt, r.catOK, r.llamaAt, r.review, r.hasReview)
+		r.catEv, agg, servers, r.cacheEv, r.catAt, r.catOK, r.llamaAt, r.review, r.hasReview, r.litellm)
 	if err != nil {
 		return
 	}

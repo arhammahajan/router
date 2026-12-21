@@ -181,7 +181,7 @@ func (s *Snapshot) CatalogStatus(enabled bool, url string, sanitize func(string)
 	if s.catOK {
 		succeededAt = float64(s.catAt)
 	}
-	return map[string]any{
+	out := map[string]any{
 		"enabled":         enabled,
 		"url":             urlOrNil(enabled, url, sanitize),
 		"models":          s.catalogModels,
@@ -192,6 +192,17 @@ func (s *Snapshot) CatalogStatus(enabled bool, url string, sanitize func(string)
 		"refresh":         RefreshReport(s.cat, interval, now),
 		"unmapped_models": s.unmappedModels(),
 	}
+	if s.litellm != nil {
+		prov := s.litellm.Provenance()
+		out["litellm_snapshot"] = map[string]any{
+			"source_url":      prov.SourceURL,
+			"litellm_commit":  prov.LiteLLMCommit,
+			"retrieved_date":  prov.RetrievedDate,
+			"snapshot_sha256": prov.TrimmedSHA256,
+			"entries":         s.litellm.Len(),
+		}
+	}
+	return out
 }
 
 // LlamaStatus renders the llama block. order fixes server walk order;
