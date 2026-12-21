@@ -76,3 +76,8 @@ go test -race -count=1 ./...
 ```
 
 See [Verification and release archives](docs/verification-and-releases.md) for local checks and release archive builds.
+
+## License
+
+`router` is licensed under the [GNU General Public License v3.0 or later](LICENSE) (`SPDX-License-Identifier: GPL-3.0-or-later`).
+
