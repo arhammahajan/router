@@ -160,11 +160,12 @@ func (s *Server) serveTranslatedCountTokens(
 		losses []protocol.Loss
 		rerr   *protocol.RouterError
 	)
+	decodeOpts := anthropicDecodeOptions(p, model)
 	switch dest {
 	case config.DialectOpenAIResponses:
-		gen, losses, rerr = protocol.DecodeAnthropicCountTokensForResponses(body, lim)
+		gen, losses, rerr = protocol.DecodeAnthropicCountTokensForResponsesWithOptions(body, lim, decodeOpts)
 	case config.DialectGemini:
-		gen, losses, rerr = protocol.DecodeAnthropicCountTokensForGemini(body, lim)
+		gen, losses, rerr = protocol.DecodeAnthropicCountTokensForGeminiWithOptions(body, lim, decodeOpts)
 	default:
 		rerr = &protocol.RouterError{Status: 400,
 			Code: "count_tokens_unsupported",

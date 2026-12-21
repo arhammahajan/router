@@ -107,6 +107,15 @@ When `prompt_cache_hints = true` is opted in at the provider or route level (def
 - **Translated requests targeting Gemini**: out of scope because explicit Gemini caching requires stateful `cachedContents` API calls; Gemini-destination bodies are unchanged.
 - **Loss policy**: hints are additive and never diagnose a translation loss or emit `X-Model-Router-Loss`.
 
+### Claude Code billing-header stripping on translated routes
+
+Claude Code prepends a leading `system[0]` text block beginning with `x-anthropic-billing-header:` (carrying per-prompt/per-turn attribution metadata such as `cc_version=<ver>.<hash>;`, `cc_entrypoint=...;`, and `cc_is_subagent=true;`). On non-Anthropic upstreams that hash system prompts for prefix caching, leaving this client attribution block in place can pollute the system prompt and destabilize prompt-cache prefix keys.
+
+- **Translated non-Anthropic routes (`Anthropic -> Chat`, `Anthropic -> Responses`, `Anthropic -> Gemini`, and translated Anthropic `count_tokens`)**: by default (`strip_claude_billing_header = true`), the Anthropic decoder strips `system[0]` only when `system` is a JSON array whose first element is a `"type": "text"` block whose `text` starts with `x-anthropic-billing-header:`. If that block was the only system block, the system message is omitted rather than emitting an empty system prompt. Non-first blocks (`system[1+]`), non-matching text blocks, and plain-string `system` values are never stripped.
+- **Native Anthropic passthrough**: native `Anthropic -> Anthropic` generation and `count_tokens` requests are never modified and remain 100% byte-identical regardless of `strip_claude_billing_header`.
+- **Routing rules and prefix hashing**: routing rules (including `claude_code_subagent`) evaluate against the raw ingress body before translation, so `cc_is_subagent=true` continues matching even when the block is stripped for the translated upstream. Stripping runs during IR decode before `prompt_cache_hints` computes OpenAI `prompt_cache_key` prefix hashes, keeping `rtr-pfx-...` keys stable across turns whose billing-header metadata changes.
+- **Loss policy and opt-out**: stripping this attribution block is not a `translation_loss` and works in both `strict` and `lossy` compatibility modes (with no `X-Model-Router-Loss` header). Set `strip_claude_billing_header = false` at the provider or `[[models]]` route level (route overrides provider) to preserve `system[0]` verbatim on translated routes.
+
 ### Streaming commitment and failure handling
 
 Translated streams use lazy commitment before the first valid downstream write. If an upstream stream fails or truncates before commit, the router returns HTTP 502 for invalid or truncated responses, or HTTP 504 for a typed deadline expiry. It never returns an empty HTTP 200.

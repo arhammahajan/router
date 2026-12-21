@@ -43,10 +43,41 @@ const (
 	anthropicDestGemini
 )
 
+// ClaudeBillingHeaderPrefix is the prefix of Claude Code's leading
+// attribution/billing system block (e.g.
+// "x-anthropic-billing-header: cc_version=2.1.353.7ba; cc_entrypoint=sdk-cli;").
+const ClaudeBillingHeaderPrefix = "x-anthropic-billing-header:"
+
+// AnthropicDecodeOptions configures optional Anthropic request decoding
+// behaviors on translated non-Anthropic routes.
+type AnthropicDecodeOptions struct {
+	// StripClaudeBillingHeader controls whether a leading system[0] text block
+	// starting with ClaudeBillingHeaderPrefix is stripped from array-form
+	// system prompts during translation. Default is true (via
+	// DefaultAnthropicDecodeOptions).
+	StripClaudeBillingHeader bool
+}
+
+// DefaultAnthropicDecodeOptions returns the default decode options for
+// translated non-Anthropic routes.
+func DefaultAnthropicDecodeOptions() AnthropicDecodeOptions {
+	return AnthropicDecodeOptions{
+		StripClaudeBillingHeader: true,
+	}
+}
+
 // DecodeAnthropicRequest decodes raw JSON Anthropic Messages request bytes
-// into the IR plus the planned losses. It performs no I/O.
+// into the IR plus the planned losses using DefaultAnthropicDecodeOptions.
+// It performs no I/O.
 func DecodeAnthropicRequest(raw []byte, lim Limits) (*Generation, []Loss, *RouterError) {
-	return decodeAnthropicSource(raw, lim, anthropicDestChat)
+	return DecodeAnthropicRequestWithOptions(raw, lim, DefaultAnthropicDecodeOptions())
+}
+
+// DecodeAnthropicRequestWithOptions decodes raw JSON Anthropic Messages
+// request bytes into the IR plus the planned losses with explicit options.
+// It performs no I/O.
+func DecodeAnthropicRequestWithOptions(raw []byte, lim Limits, opts AnthropicDecodeOptions) (*Generation, []Loss, *RouterError) {
+	return decodeAnthropicSourceWithOptions(raw, lim, anthropicDestChat, false, opts)
 }
 
 // decodeAnthropicSource is the single private Anthropic source validator.
@@ -58,10 +89,14 @@ func DecodeAnthropicRequest(raw []byte, lim Limits) (*Generation, []Loss, *Route
 // additionally has no Gemini mapping and is diagnosed there. Public Chat
 // and Responses errors and losses are unchanged.
 func decodeAnthropicSource(raw []byte, lim Limits, dest anthropicDestination) (*Generation, []Loss, *RouterError) {
-	return decodeAnthropicSourceWithMode(raw, lim, dest, false)
+	return decodeAnthropicSourceWithOptions(raw, lim, dest, false, DefaultAnthropicDecodeOptions())
 }
 
 func decodeAnthropicSourceWithMode(raw []byte, lim Limits, dest anthropicDestination, countTokens bool) (*Generation, []Loss, *RouterError) {
+	return decodeAnthropicSourceWithOptions(raw, lim, dest, countTokens, DefaultAnthropicDecodeOptions())
+}
+
+func decodeAnthropicSourceWithOptions(raw []byte, lim Limits, dest anthropicDestination, countTokens bool, opts AnthropicDecodeOptions) (*Generation, []Loss, *RouterError) {
 	var top map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -277,10 +312,28 @@ func decodeAnthropicSourceWithMode(raw []byte, lim Limits, dest anthropicDestina
 					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 						Msg: "'system' must contain text block objects"}
 				}
-				t, rerr := decodeAnthropicTextBlock(fmt.Sprintf("system[%d]", bi), b, lose)
+				var blockLosses []Loss
+				blockLose := func(field, reason string, approx bool) {
+					action := "dropped"
+					if approx {
+						action = "approximated"
+					}
+					blockLosses = append(blockLosses, Loss{Field: field, Reason: reason, Action: action})
+				}
+				t, rerr := decodeAnthropicTextBlock(fmt.Sprintf("system[%d]", bi), b, blockLose)
 				if rerr != nil {
 					return nil, nil, rerr
 				}
+				if bi == 0 && opts.StripClaudeBillingHeader && isClaudeBillingSystemBlock(b, t.Text) {
+					// Strip Claude Code's leading attribution/billing system
+					// block on translated non-Anthropic routes. Stripping this
+					// client metadata block is not a translation loss (works
+					// in both strict and lossy modes), and any validated
+					// cache_control hint on the stripped block is discarded
+					// with it.
+					continue
+				}
+				losses = append(losses, blockLosses...)
 				sys.Texts = append(sys.Texts, *t)
 			}
 			if len(sys.Texts) > 0 {
@@ -979,6 +1032,16 @@ func anthropicBlockType(prefix string, bi int, b map[string]json.RawMessage) str
 		return ""
 	}
 	return typ
+}
+
+// isClaudeBillingSystemBlock reports whether a system[0] block is Claude Code's
+// attribution/billing text block: explicit type "text" whose text begins with
+// ClaudeBillingHeaderPrefix ("x-anthropic-billing-header:").
+func isClaudeBillingSystemBlock(b map[string]json.RawMessage, text string) bool {
+	if anthropicBlockType("system", 0, b) != "text" {
+		return false
+	}
+	return strings.HasPrefix(text, ClaudeBillingHeaderPrefix)
 }
 
 // decodeAnthropicTextBlock validates one text block. A validated

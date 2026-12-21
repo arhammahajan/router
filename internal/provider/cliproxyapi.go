@@ -19,7 +19,8 @@ var cliproxyAPIAllowedKeys = map[string]bool{
 	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"compatibility": true, "config_path": true, "passthrough": true,
 	"refresh_seconds": true, "probe_timeout": true,
-	"prompt_cache_hints": true, "defaults": true, "force": true,
+	"prompt_cache_hints": true, "strip_claude_billing_header": true,
+	"defaults": true, "force": true,
 }
 
 func (*CLIProxyAPIPlugin) Kind() string { return KindCLIProxyAPI }
@@ -27,7 +28,7 @@ func (*CLIProxyAPIPlugin) Kind() string { return KindCLIProxyAPI }
 func (*CLIProxyAPIPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ string, _ func(string) (string, bool)) (*ParseResult, error) {
 	where := "providers." + common.Name
 	if err := RejectUnknown(raw, cliproxyAPIAllowedKeys, where,
-		" (supported: base_url, api_key/api_key_env/api_key_file, auth_header, headers, timeout, stream_idle_timeout, first_byte_timeout, anthropic_beta, anthropic_beta_allow, compatibility, config_path, passthrough, refresh_seconds, probe_timeout)"); err != nil {
+		" (supported: base_url, api_key/api_key_env/api_key_file, auth_header, headers, timeout, stream_idle_timeout, first_byte_timeout, anthropic_beta, anthropic_beta_allow, compatibility, config_path, passthrough, refresh_seconds, probe_timeout, prompt_cache_hints, strip_claude_billing_header, defaults, force)"); err != nil {
 		return nil, err
 	}
 	base := DefaultCLIProxyAPIBaseURL
@@ -74,23 +75,24 @@ func (*CLIProxyAPIPlugin) ParseConfig(common CommonConfig, raw map[string]any, _
 	}
 
 	cli := &CLIProxySpec{
-		BaseURL:            base,
-		APIKey:             common.APIKey,
-		ConfigPath:         configPath,
-		Lossy:              lossy,
-		Passthrough:        passthrough,
-		CompatibilityRaw:   common.CompatibilityRaw,
-		RefreshSeconds:     refreshSeconds,
-		ProbeTimeout:       probeTimeout,
-		AuthHeader:         common.AuthHeader,
-		Headers:            CopyHeaders(common.Headers),
-		Timeout:            timeout,
-		StreamIdleTimeout:  common.StreamIdleTimeout,
-		FirstByteTimeout:   common.FirstByteTimeout,
-		AnthropicBeta:      common.AnthropicBeta,
-		AnthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
-		PromptCacheHints:   common.PromptCacheHints,
-		RequestParams:      common.RequestParams.Clone(),
+		BaseURL:                  base,
+		APIKey:                   common.APIKey,
+		ConfigPath:               configPath,
+		Lossy:                    lossy,
+		Passthrough:              passthrough,
+		CompatibilityRaw:         common.CompatibilityRaw,
+		RefreshSeconds:           refreshSeconds,
+		ProbeTimeout:             probeTimeout,
+		AuthHeader:               common.AuthHeader,
+		Headers:                  CopyHeaders(common.Headers),
+		Timeout:                  timeout,
+		StreamIdleTimeout:        common.StreamIdleTimeout,
+		FirstByteTimeout:         common.FirstByteTimeout,
+		AnthropicBeta:            common.AnthropicBeta,
+		AnthropicBetaAllow:       CopyStrings(common.AnthropicBetaAllow),
+		PromptCacheHints:         common.PromptCacheHints,
+		StripClaudeBillingHeader: CopyBoolPtr(common.StripClaudeBillingHeader),
+		RequestParams:            common.RequestParams.Clone(),
 	}
 	return &ParseResult{
 		Provider: cli.Provider(),

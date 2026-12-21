@@ -17,21 +17,22 @@ import (
 // CommonProviderKeys are the keys parsed by ParseCommonConfig for every
 // [providers.<name>] table.
 var CommonProviderKeys = map[string]bool{
-	"base_url":             true,
-	"api_key":              true,
-	"api_key_env":          true,
-	"api_key_file":         true,
-	"auth_header":          true,
-	"headers":              true,
-	"timeout":              true,
-	"stream_idle_timeout":  true,
-	"first_byte_timeout":   true,
-	"compatibility":        true,
-	"anthropic_beta":       true,
-	"anthropic_beta_allow": true,
-	"prompt_cache_hints":   true,
-	"defaults":             true,
-	"force":                true,
+	"base_url":                    true,
+	"api_key":                     true,
+	"api_key_env":                 true,
+	"api_key_file":                true,
+	"auth_header":                 true,
+	"headers":                     true,
+	"timeout":                     true,
+	"stream_idle_timeout":         true,
+	"first_byte_timeout":          true,
+	"compatibility":               true,
+	"anthropic_beta":              true,
+	"anthropic_beta_allow":        true,
+	"prompt_cache_hints":          true,
+	"strip_claude_billing_header": true,
+	"defaults":                    true,
+	"force":                       true,
 }
 
 // --- strict TOML/JSON decoded-value helpers ---
@@ -492,6 +493,13 @@ func ParseCommonConfig(name string, tab map[string]any, env func(string) (string
 		}
 		c.PromptCacheHints = b
 	}
+	if v, ok := tab["strip_claude_billing_header"]; ok {
+		b, ok := AsBool(v)
+		if !ok {
+			return CommonConfig{}, fmt.Errorf("%s: 'strip_claude_billing_header' must be boolean", where)
+		}
+		c.StripClaudeBillingHeader = &b
+	}
 	reqParams, err := requestparams.ParseConfig(tab, where)
 	if err != nil {
 		return CommonConfig{}, err
@@ -588,6 +596,15 @@ func CloneLimitOverrides(in map[string]map[string]*int64) map[string]map[string]
 
 // CopyInt64Ptr returns a fresh copy of p (nil stays nil).
 func CopyInt64Ptr(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// CopyBoolPtr returns a fresh copy of p (nil stays nil).
+func CopyBoolPtr(p *bool) *bool {
 	if p == nil {
 		return nil
 	}

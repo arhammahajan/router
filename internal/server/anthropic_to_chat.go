@@ -38,13 +38,19 @@ import (
 	"github.com/arhammahajan/router/internal/transport"
 )
 
+func anthropicDecodeOptions(p *config.Provider, model *config.Model) protocol.AnthropicDecodeOptions {
+	return protocol.AnthropicDecodeOptions{
+		StripClaudeBillingHeader: model.EffectiveStripClaudeBillingHeader(p),
+	}
+}
+
 // serveAnthropicTranslated bridges POST /v1/messages to an openai-chat
 // upstream. The caller passes the same pinned snapshot from the preamble so
 // route, provider and capability facts stay on one state; the handler never
 // repins.
 func (s *Server) serveAnthropicTranslated(w http.ResponseWriter, r *http.Request, p *config.Provider, model *config.Model, body []byte, sess router.Session, snap *router.Snapshot) int {
 	lim := protocol.DefaultLimits()
-	gen, losses, rerr := protocol.DecodeAnthropicRequest(body, lim)
+	gen, losses, rerr := protocol.DecodeAnthropicRequestWithOptions(body, lim, anthropicDecodeOptions(p, model))
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return rerr.Status

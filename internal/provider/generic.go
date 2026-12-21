@@ -24,7 +24,8 @@ var genericAllowedKeys = map[string]bool{
 	"session_header": true, "session_source_headers": true,
 	"session_prompt_cache_key": true, "session_body_prompt_cache_key": true,
 	"session_missing": true, "prompt_cache_hints": true,
-	"defaults": true, "force": true,
+	"strip_claude_billing_header": true,
+	"defaults":                    true, "force": true,
 }
 
 var nativeSessionSources = map[string]bool{
@@ -60,22 +61,23 @@ func (*GenericPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ str
 	}
 
 	p := &Spec{
-		Name:               common.Name,
-		Kind:               KindGeneric,
-		DefaultDialect:     dialect,
-		SupportedDialects:  []string{dialect},
-		BaseURL:            common.BaseURL,
-		APIKey:             common.APIKey,
-		AuthHeader:         common.AuthHeader,
-		Headers:            CopyHeaders(common.Headers),
-		Timeout:            common.Timeout,
-		StreamIdleTimeout:  common.StreamIdleTimeout,
-		FirstByteTimeout:   common.FirstByteTimeout,
-		AnthropicBeta:      common.AnthropicBeta,
-		AnthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
-		PromptCacheHints:   common.PromptCacheHints,
-		CompatibilityRaw:   common.CompatibilityRaw,
-		RequestParams:      common.RequestParams.Clone(),
+		Name:                     common.Name,
+		Kind:                     KindGeneric,
+		DefaultDialect:           dialect,
+		SupportedDialects:        []string{dialect},
+		BaseURL:                  common.BaseURL,
+		APIKey:                   common.APIKey,
+		AuthHeader:               common.AuthHeader,
+		Headers:                  CopyHeaders(common.Headers),
+		Timeout:                  common.Timeout,
+		StreamIdleTimeout:        common.StreamIdleTimeout,
+		FirstByteTimeout:         common.FirstByteTimeout,
+		AnthropicBeta:            common.AnthropicBeta,
+		AnthropicBetaAllow:       CopyStrings(common.AnthropicBetaAllow),
+		PromptCacheHints:         common.PromptCacheHints,
+		StripClaudeBillingHeader: CopyBoolPtr(common.StripClaudeBillingHeader),
+		CompatibilityRaw:         common.CompatibilityRaw,
+		RequestParams:            common.RequestParams.Clone(),
 	}
 	if common.Lossy != nil {
 		p.Lossy = *common.Lossy

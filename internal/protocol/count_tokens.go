@@ -16,19 +16,33 @@ import (
 )
 
 // DecodeAnthropicCountTokensForResponses decodes an Anthropic count_tokens
-// request body into the shared IR plus the Responses-destination loss plan.
-// Unlike Messages generation, max_tokens is optional and stream=true is
-// rejected.
+// request body into the shared IR plus the Responses-destination loss plan
+// using DefaultAnthropicDecodeOptions. Unlike Messages generation, max_tokens
+// is optional and stream=true is rejected.
 func DecodeAnthropicCountTokensForResponses(raw []byte, lim Limits) (*Generation, []Loss, *RouterError) {
-	return decodeAnthropicSourceWithMode(raw, lim, anthropicDestResponses, true)
+	return DecodeAnthropicCountTokensForResponsesWithOptions(raw, lim, DefaultAnthropicDecodeOptions())
+}
+
+// DecodeAnthropicCountTokensForResponsesWithOptions decodes an Anthropic
+// count_tokens request body into the shared IR plus the Responses-destination
+// loss plan with explicit options.
+func DecodeAnthropicCountTokensForResponsesWithOptions(raw []byte, lim Limits, opts AnthropicDecodeOptions) (*Generation, []Loss, *RouterError) {
+	return decodeAnthropicSourceWithOptions(raw, lim, anthropicDestResponses, true, opts)
 }
 
 // DecodeAnthropicCountTokensForGemini decodes an Anthropic count_tokens
-// request body into the shared IR plus the Gemini-destination loss plan.
-// Unlike Messages generation, max_tokens is optional and stream=true is
-// rejected.
+// request body into the shared IR plus the Gemini-destination loss plan using
+// DefaultAnthropicDecodeOptions. Unlike Messages generation, max_tokens is
+// optional and stream=true is rejected.
 func DecodeAnthropicCountTokensForGemini(raw []byte, lim Limits) (*Generation, []Loss, *RouterError) {
-	return decodeAnthropicSourceWithMode(raw, lim, anthropicDestGemini, true)
+	return DecodeAnthropicCountTokensForGeminiWithOptions(raw, lim, DefaultAnthropicDecodeOptions())
+}
+
+// DecodeAnthropicCountTokensForGeminiWithOptions decodes an Anthropic
+// count_tokens request body into the shared IR plus the Gemini-destination
+// loss plan with explicit options.
+func DecodeAnthropicCountTokensForGeminiWithOptions(raw []byte, lim Limits, opts AnthropicDecodeOptions) (*Generation, []Loss, *RouterError) {
+	return decodeAnthropicSourceWithOptions(raw, lim, anthropicDestGemini, true, opts)
 }
 
 // EncodeResponsesCountTokensRequest renders the IR plus planned effort as an
