@@ -552,8 +552,7 @@
       "losses": [
         "contents[1].parts[0].thought:dropped",
         "contents[1].parts[1].thoughtSignature:dropped",
-        "generationConfig.thinkingConfig.includeThoughts:dropped",
-        "generationConfig.thinkingConfig.thinkingLevel:dropped"
+        "generationConfig.thinkingConfig.includeThoughts:dropped"
       ]
     },
     "requests/gemini/thinking-\u003echat": {
