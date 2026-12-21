@@ -309,6 +309,17 @@ func (s *Server) dispatchGeminiTarget(w http.ResponseWriter, r *http.Request, mo
 	}
 	s.observeSession(r.Context(), provider.Name, sess)
 	body = effBody
+	if mode != "native" && mode != "gemini_to_chat" && mode != "gemini_to_responses" && mode != "gemini_to_anthropic" {
+		return fail(400, protocol.RouterError{Status: 400, Code: "unsupported_route",
+			Msg: "Upstream dialect is not implemented for this ingress; use a same-protocol route"})
+	}
+	body, vfApplied, vfErr := s.applyVisionFallback(r.Context(), config.DialectGemini, snap, model, provider, body)
+	if vfErr != nil {
+		return fail(vfErr.Status, *vfErr)
+	}
+	if vfApplied {
+		w = newVisionLossResponseWriter(w)
+	}
 	if mode == "gemini_to_chat" {
 		// Branch before native forwarding: the parsed URL model/method
 		// selects the public name and the streaming mode; the body carries
@@ -325,10 +336,6 @@ func (s *Server) dispatchGeminiTarget(w http.ResponseWriter, r *http.Request, mo
 		// Same shared preamble: URL-owned model/method, auth, query
 		// allowlist, deadline, generation slot and body.
 		return s.serveGeminiToAnthropic(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
-	}
-	if mode != "native" {
-		return fail(400, protocol.RouterError{Status: 400, Code: "unsupported_route",
-			Msg: "Upstream dialect is not implemented for this ingress; use a same-protocol route"})
 	}
 	// Dynamic provider/model routes resolve the public name; the upstream
 	// path always uses the configured upstream model ID, escaped.

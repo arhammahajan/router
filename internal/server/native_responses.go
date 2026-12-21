@@ -104,6 +104,20 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dispatchResponsesPrepared(w http.ResponseWriter, r *http.Request, model *config.Model, prov *config.Provider, dest, mode string, effBody []byte, sess router.Session, snap *router.Snapshot) int {
+	if mode != "native" && mode != "responses_to_chat" && mode != "responses_to_anthropic" && mode != "responses_to_gemini" {
+		s.writeIngressError(w, config.DialectOpenAIResponses, protocol.RouterError{Status: 400,
+			Code: "unsupported_route",
+			Msg:  fmt.Sprintf("Upstream dialect %q is not implemented for this ingress; use a same-protocol route", dest)})
+		return 400
+	}
+	effBody, vfApplied, vfErr := s.applyVisionFallback(r.Context(), config.DialectOpenAIResponses, snap, model, prov, effBody)
+	if vfErr != nil {
+		s.writeIngressError(w, config.DialectOpenAIResponses, *vfErr)
+		return vfErr.Status
+	}
+	if vfApplied {
+		w = newVisionLossResponseWriter(w)
+	}
 	if mode == "responses_to_chat" {
 		return s.serveResponsesTranslated(w, r, prov, model, effBody, sess, snap)
 	}
@@ -112,12 +126,6 @@ func (s *Server) dispatchResponsesPrepared(w http.ResponseWriter, r *http.Reques
 	}
 	if mode == "responses_to_gemini" {
 		return s.serveResponsesToGemini(w, r, prov, model, effBody, sess, snap)
-	}
-	if mode != "native" {
-		s.writeIngressError(w, config.DialectOpenAIResponses, protocol.RouterError{Status: 400,
-			Code: "unsupported_route",
-			Msg:  fmt.Sprintf("Upstream dialect %q is not implemented for this ingress; use a same-protocol route", dest)})
-		return 400
 	}
 	upstreamBody, rerr := rewriteModelAlias(effBody, model.Upstream)
 	if rerr != nil {

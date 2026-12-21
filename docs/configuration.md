@@ -344,6 +344,7 @@ Configure explicit model routes with `[[models]]` tables.
 | `sticky_session` | Optional boolean (default `false`). When `true` and a session identity is available, remembers the last succeeding target for `(session, route)` in a bounded in-memory map (max 10,000 entries, evicting soonest-expiring first) for `sticky_session_ttl` seconds and starts there. |
 | `sticky_session_ttl` | Optional positive finite number of seconds bounding sticky pin lifetime (default `1800` when `sticky_session = true`). Rejected at startup unless `sticky_session = true`. |
 | `fallback_on_first_byte_timeout` | Optional boolean (default `false`). Opts into falling back when `providers.*.first_byte_timeout` fires before any upstream byte arrives. Disabled by default to prevent double-billing slow-thinking upstreams; `stream_idle_timeout` never triggers fallback. |
+| `vision_fallback` | Optional opt-in lossy image-to-text preprocessing mode: `"off"` (default), `"auto"` (runs only when the target's capability contract reports `modalities.input.image = false`), or `"always"` (runs whenever the request contains images). Allowed **only** on routes whose provider sets `compatibility = "lossy"`, and requires `[vision_fallback]` with a non-empty `descriptor_model`. |
 
 Setting `enabled = false` reserves the model `name` and all `aliases` and returns HTTP 404 for requests to them, even when dynamic routing is enabled. The router omits disabled entries from the model list and from the readiness count.
 
@@ -895,6 +896,40 @@ The translated path behaves according to these rules:
 - The router refuses additional tools, search filters, and stateful requests.
 - Native Responses routes forward hosted search directly to the provider.
 - The `internal/server` regressions pin the accepted behavior.
+
+## Opt-in lossy vision fallback
+
+Configure `[vision_fallback]` and opt in per route with `[[models]].vision_fallback` to preprocess image inputs into text descriptions via a vision-capable descriptor model before dispatching to a non-vision target. Because replacing images with text descriptions is inherently lossy, it is disabled by default (`"off"`) with zero overhead and byte-identical passthrough, and startup validation rejects `"auto"` or `"always"` on any route whose provider is not `compatibility = "lossy"`.
+
+```toml
+[vision_fallback]
+descriptor_model = "vision-helper" # any router route, alias, or discovered model ID
+prompt = "Describe this image concisely, preserving visible text, code, and errors."
+cache_size = 500                   # in-memory LRU cache entries; 0 disables caching
+max_images = 16                    # per-request cap; exceeding fails pre-commit with HTTP 400
+timeout = 60.0                     # seconds, clamped to the parent request deadline
+
+[[models]]
+name = "text-only-route"
+provider = "lossy_provider"
+model = "deepseek-reasoner"
+vision_fallback = "auto"           # "off" | "auto" | "always"
+```
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `descriptor_model` | *(required)* | Any router route name, `[aliases]` entry, discovered model (for example `cliproxyapi/...` or `llama_swap/...`), or dynamic `provider/model` resolved against the request's pinned snapshot. |
+| `prompt` | Concise factual description prompt | Text prompt paired with each image when calling `descriptor_model`. |
+| `cache_size` | `500` | Bounded per-server in-memory LRU cache size (`>= 0`, keyed by descriptor model + SHA-256 of prompt and image identity). Set `0` to disable caching. |
+| `max_images` | `16` | Maximum images allowed per request (`> 0`). Requests above this cap fail pre-commit with HTTP 400. |
+| `timeout` | `60.0` | Timeout in seconds for descriptor preprocessing, clamped to the parent request context deadline. |
+
+Runtime guarantees:
+
+- **Modes:** `"off"` leaves requests byte-identical; `"auto"` triggers only when the request contains images **and** the target's capability contract reports `modalities.input.image = false`; `"always"` triggers whenever the request contains images (useful when vision modality is unknown/unobserved).
+- **Per-target execution:** Preprocessing runs immediately before each target dispatch, so cross-provider fallbacks naturally send raw images to a vision primary and described text to a text-only fallback route.
+- **No SSRF fetching:** The router never fetches remote image URLs itself; data URIs and remote URLs are forwarded verbatim to `descriptor_model` via an internal in-process Chat Completions dispatch on the same pinned snapshot, protected by a recursion guard.
+- **Fail closed & loss diagnostics:** Any descriptor resolution error, non-2xx status, empty description, or timeout fails closed before calling the target upstream with a sanitized HTTP 502 (`vision_fallback_failed`) or HTTP 504 (`vision_fallback_timeout`) in the ingress dialect's error envelope. Whenever images are replaced, `X-Model-Router-Loss` records `vision_fallback` (`images replaced with text descriptions`) and merges with any other translation losses.
 
 ## Diagnostics and readiness
 

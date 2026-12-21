@@ -39,6 +39,8 @@ const (
 	CodeOverloaded            = "overloaded"
 	CodeUnauthorized          = "unauthorized"
 	CodeContextLengthExceeded = "context_length_exceeded"
+	CodeVisionFallbackFailed  = "vision_fallback_failed"
+	CodeVisionFallbackTimeout = "vision_fallback_timeout"
 )
 
 // --- Typed semantic IR (no map[string]any) ---

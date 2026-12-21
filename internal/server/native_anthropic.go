@@ -102,6 +102,20 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dispatchMessagesPrepared(w http.ResponseWriter, r *http.Request, model *config.Model, prov *config.Provider, dest, mode string, effBody []byte, sess router.Session, snap *router.Snapshot) int {
+	if mode != "native" && mode != "anthropic_to_chat" && mode != "anthropic_to_responses" && mode != "anthropic_to_gemini" {
+		s.writeIngressError(w, config.DialectAnthropic, protocol.RouterError{Status: 400,
+			Code: "unsupported_route",
+			Msg:  fmt.Sprintf("Upstream dialect %q is not implemented for this ingress; use a same-protocol route", dest)})
+		return 400
+	}
+	effBody, vfApplied, vfErr := s.applyVisionFallback(r.Context(), config.DialectAnthropic, snap, model, prov, effBody)
+	if vfErr != nil {
+		s.writeIngressError(w, config.DialectAnthropic, *vfErr)
+		return vfErr.Status
+	}
+	if vfApplied {
+		w = newVisionLossResponseWriter(w)
+	}
 	if mode == "anthropic_to_chat" {
 		return s.serveAnthropicTranslated(w, r, prov, model, effBody, sess, snap)
 	}
@@ -110,12 +124,6 @@ func (s *Server) dispatchMessagesPrepared(w http.ResponseWriter, r *http.Request
 	}
 	if mode == "anthropic_to_gemini" {
 		return s.serveAnthropicToGemini(w, r, prov, model, effBody, sess, snap)
-	}
-	if mode != "native" {
-		s.writeIngressError(w, config.DialectAnthropic, protocol.RouterError{Status: 400,
-			Code: "unsupported_route",
-			Msg:  fmt.Sprintf("Upstream dialect %q is not implemented for this ingress; use a same-protocol route", dest)})
-		return 400
 	}
 	upstreamBody, rerr := rewriteModelAlias(effBody, model.Upstream)
 	if rerr != nil {

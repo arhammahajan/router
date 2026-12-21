@@ -107,6 +107,17 @@ When `prompt_cache_hints = true` is opted in at the provider or route level (def
 - **Translated requests targeting Gemini**: out of scope because explicit Gemini caching requires stateful `cachedContents` API calls; Gemini-destination bodies are unchanged.
 - **Loss policy**: hints are additive and never diagnose a translation loss or emit `X-Model-Router-Loss`.
 
+### Opt-in lossy vision fallback
+
+When a `compatibility = "lossy"` route enables `vision_fallback = "auto"` (and its capability contract reports `modalities.input.image = false`) or `vision_fallback = "always"`, the router preprocesses image blocks in place before native forwarding or cross-dialect translation using `json.RawMessage` so all unrelated fields and large integers stay exact:
+
+- **OpenAI Chat** (`messages[].content[]` with `type: "image_url"`): replaced with `{"type":"text","text":"[Image Description: ...]"}`.
+- **OpenAI Responses** (`input[].content[]` / `input[].output[]` with `type: "input_image"`): replaced with `{"type":"input_text","text":"[Image Description: ...]"}`. An `input_image` referencing only `file_id` without `image_url` fails closed with HTTP 400.
+- **Anthropic Messages** (`messages[].content[]` and nested `tool_result.content[]` with `type: "image"` and `source.type` of `"base64"` or `"url"`): replaced with `{"type":"text","text":"[Image Description: ...]"}`.
+- **Gemini** (`contents[].parts[]` with `inlineData` whose `mimeType` begins with `"image/"`): replaced with `{"text":"[Image Description: ...]"}`; non-image `inlineData` parts remain untouched.
+
+Images in a single request are described concurrently (bounded to 4 in-flight descriptor calls, capped by `vision_fallback.max_images`) in exact order via internal in-process Chat dispatch on the pinned snapshot with a recursion guard and bounded per-server LRU cache. Failures fail closed pre-commit with a sanitized HTTP 502 (`vision_fallback_failed`) or HTTP 504 (`vision_fallback_timeout`) in the ingress error envelope without calling the target upstream. On success, `X-Model-Router-Loss` records `vision_fallback` (`action: "approximated"`) and merges with any other translation losses on both JSON and streaming responses.
+
 ### Streaming commitment and failure handling
 
 Translated streams use lazy commitment before the first valid downstream write. If an upstream stream fails or truncates before commit, the router returns HTTP 502 for invalid or truncated responses, or HTTP 504 for a typed deadline expiry. It never returns an empty HTTP 200.
