@@ -295,6 +295,10 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 	if g.Temperature, rerr = num("temperature", 0, 2); rerr != nil {
 		return nil, nil, rerr
 	}
+	if pol.dest == chatDestAnthropic && g.Temperature != nil && *g.Temperature > 1 {
+		loseDrop("temperature", "temperature above 1 has no Anthropic representation")
+		g.Temperature = nil
+	}
 	if g.TopP, rerr = num("top_p", 0, 1); rerr != nil {
 		return nil, nil, rerr
 	}

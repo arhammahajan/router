@@ -98,13 +98,15 @@ type AnthropicStreamDecoder struct {
 	// a safety signal.
 	sawStopDetails bool
 
-	inputBase   int
-	cacheCreate int
-	cacheRead   int
-	hasCreation bool
-	hasRead     bool
-	output      int
-	hasOutput   bool
+	inputBase    int
+	cacheCreate  int
+	cacheRead    int
+	hasCreation  bool
+	hasRead      bool
+	output       int
+	hasOutput    bool
+	reasoning    int
+	hasReasoning bool
 
 	blocks    map[int]*anthropicStreamBlock
 	seenIdx   map[int]bool
@@ -113,28 +115,40 @@ type AnthropicStreamDecoder struct {
 	toolCount int
 	nextItem  int
 
-	// gatewayDrop drops validated gateway billing metadata
-	// (usage.cost, usage.opencode) when true (lossy compatibility).
-	// False keeps the strict 502. Set via NewAnthropicStreamDecoderWithPolicy.
-	gatewayDrop bool
+	// policy controls narrow lossy exclusions (gateway billing metadata
+	// and private thinking/redacted_thinking blocks + thinking_tokens).
+	policy AnthropicResponsePolicy
 }
+
+type anthropicDropKind uint8
+
+const (
+	anthropicDropNone anthropicDropKind = iota
+	anthropicDropThinking
+	anthropicDropRedacted
+)
 
 // anthropicStreamBlock accumulates one Anthropic content block keyed by its
 // source index. Argument bytes buffer under the Limits bounds (the
 // decoder's only retention); text emits immediately and is never kept.
+// Dropped thinking/redacted_thinking blocks (lossy policy only) retain no
+// payload bytes and emit no semantic events, while staying in blocks until
+// content_block_stop so block lifecycle invariants remain enforced.
 type anthropicStreamBlock struct {
-	kind    BlockKind
-	item    ItemID
-	call    CallID
-	name    string
-	args    strings.Builder
-	argsLen int
+	kind        BlockKind
+	droppedKind anthropicDropKind
+	item        ItemID
+	call        CallID
+	name        string
+	args        strings.Builder
+	argsLen     int
 }
 
 // NewAnthropicStreamDecoder creates the Anthropic source stream decoder for
-// one generation (strict: gateway billing metadata fails closed).
+// one generation (strict: gateway billing metadata and thinking blocks fail
+// closed).
 func NewAnthropicStreamDecoder(lim Limits) *AnthropicStreamDecoder {
-	return NewAnthropicStreamDecoderWithPolicy(lim, false)
+	return NewAnthropicStreamDecoderWithOptions(lim, AnthropicResponsePolicy{})
 }
 
 // NewAnthropicStreamDecoderWithPolicy creates the Anthropic source stream
@@ -143,12 +157,20 @@ func NewAnthropicStreamDecoder(lim Limits) *AnthropicStreamDecoder {
 // exact in both modes; malformed or unknown nested members are 502 in both
 // modes. Authoritative counters and terminal verification are unchanged.
 func NewAnthropicStreamDecoderWithPolicy(lim Limits, gatewayDrop bool) *AnthropicStreamDecoder {
+	return NewAnthropicStreamDecoderWithOptions(lim, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop: gatewayDrop,
+	})
+}
+
+// NewAnthropicStreamDecoderWithOptions creates the Anthropic source stream
+// decoder under the explicit lossy policy options.
+func NewAnthropicStreamDecoderWithOptions(lim Limits, policy AnthropicResponsePolicy) *AnthropicStreamDecoder {
 	return &AnthropicStreamDecoder{
-		lim:         lim,
-		blocks:      map[int]*anthropicStreamBlock{},
-		seenIdx:     map[int]bool{},
-		seenCalls:   map[string]bool{},
-		gatewayDrop: gatewayDrop,
+		lim:       lim,
+		blocks:    map[int]*anthropicStreamBlock{},
+		seenIdx:   map[int]bool{},
+		seenCalls: map[string]bool{},
+		policy:    policy,
 	}
 }
 
@@ -234,8 +256,8 @@ func anthropicStreamCheckType(body map[string]json.RawMessage, want string) *Rou
 // has no Anthropic usage field: it would have to be invented, so there is
 // no bucket here.
 type anthropicStreamUsage struct {
-	input, creation, read, output          int
-	hasInput, hasCreation, hasRead, hasOut bool
+	input, creation, read, output, reasoning            int
+	hasInput, hasCreation, hasRead, hasOut, hasReasoned bool
 }
 
 // parseAnthropicStreamUsage validates one Anthropic streaming usage object
@@ -244,16 +266,23 @@ type anthropicStreamUsage struct {
 // needs input, a delta needs output). Malformed counters (negative,
 // fractional, quoted, overflowing), unknown members and non-null unmapped
 // billing members are 502s with neutral, value-free diagnostics: usage is
-// never underreported or silently trimmed. Gateway billing metadata is
-// strict by default; see parseAnthropicStreamUsageWithPolicy.
+// never underreported or silently trimmed. Gateway billing metadata and
+// nonzero thinking_tokens breakdowns are strict by default; see
+// parseAnthropicStreamUsageWithOptions.
 func parseAnthropicStreamUsage(raw json.RawMessage, what string, requireInput, requireOutput bool) (anthropicStreamUsage, *RouterError) {
-	return parseAnthropicStreamUsageWithPolicy(raw, what, requireInput, requireOutput, false)
+	return parseAnthropicStreamUsageWithOptions(raw, what, requireInput, requireOutput, AnthropicResponsePolicy{})
 }
 
 // parseAnthropicStreamUsageWithPolicy validates one Anthropic streaming
 // usage object with narrow gateway-billing policy: allowDrop drops
 // validated cost/opencode, false keeps the strict 502.
 func parseAnthropicStreamUsageWithPolicy(raw json.RawMessage, what string, requireInput, requireOutput bool, allowDrop bool) (anthropicStreamUsage, *RouterError) {
+	return parseAnthropicStreamUsageWithOptions(raw, what, requireInput, requireOutput, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop: allowDrop,
+	})
+}
+
+func parseAnthropicStreamUsageWithOptions(raw json.RawMessage, what string, requireInput, requireOutput bool, policy AnthropicResponsePolicy) (anthropicStreamUsage, *RouterError) {
 	var u anthropicStreamUsage
 	obj, rerr := chatResponseObject(raw, map[string]bool{
 		"input_tokens": true, "output_tokens": true,
@@ -266,7 +295,7 @@ func parseAnthropicStreamUsageWithPolicy(raw json.RawMessage, what string, requi
 	if rerr != nil {
 		return u, rerr
 	}
-	if rerr := validateGatewayBillingMetadata(obj, what, allowDrop); rerr != nil {
+	if rerr := validateGatewayBillingMetadata(obj, what, policy.AllowGatewayBillingDrop); rerr != nil {
 		return u, rerr
 	}
 	for _, k := range []string{"input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"} {
@@ -289,7 +318,19 @@ func parseAnthropicStreamUsageWithPolicy(raw json.RawMessage, what string, requi
 			u.read, u.hasRead = n, true
 		}
 	}
+	if rawDetails, ok := obj["output_tokens_details"]; ok && !isNull(rawDetails) {
+		thinkingTok, rerr := parseAnthropicThinkingTokens(rawDetails, what+".output_tokens_details", policy.AllowPrivateReasoningDrop)
+		if rerr != nil {
+			return u, rerr
+		}
+		if thinkingTok != nil {
+			u.reasoning, u.hasReasoned = *thinkingTok, true
+		}
+	}
 	for k := range obj {
+		if k == "output_tokens_details" {
+			continue
+		}
 		if anthropicNullAbsent[k] {
 			if v := obj[k]; !isNull(v) && !anthropicEmptyUsageEcho(k, v, u.creation) {
 				return u, anthropicStreamUnrep(what + "." + k)
@@ -396,7 +437,7 @@ func (d *AnthropicStreamDecoder) handleStart(data string) ([]ResponseEvent, *Rou
 	if !ok || isNull(rawUsage) {
 		return nil, anthropicStreamBad()
 	}
-	u, rerr := parseAnthropicStreamUsageWithPolicy(rawUsage, "message_start.message.usage", true, false, d.gatewayDrop)
+	u, rerr := parseAnthropicStreamUsageWithOptions(rawUsage, "message_start.message.usage", true, false, d.policy)
 	if rerr != nil {
 		return nil, rerr
 	}
@@ -411,6 +452,9 @@ func (d *AnthropicStreamDecoder) handleStart(data string) ([]ResponseEvent, *Rou
 	}
 	if u.hasRead {
 		d.cacheRead, d.hasRead = u.read, true
+	}
+	if u.hasReasoned {
+		d.reasoning, d.hasReasoning = u.reasoning, true
 	}
 	initial := ResponseUsage{
 		Prompt:     intPtr(prompt),
@@ -434,6 +478,13 @@ func (d *AnthropicStreamDecoder) handleStart(data string) ([]ResponseEvent, *Rou
 		}
 		initial.Completion = &o
 		initial.Total = &total
+		if u.hasReasoned {
+			if u.reasoning > o {
+				return nil, anthropicStreamBad()
+			}
+			r := u.reasoning
+			initial.Reasoning = &r
+		}
 	}
 	d.started = true
 	return []ResponseEvent{ResponseStart{

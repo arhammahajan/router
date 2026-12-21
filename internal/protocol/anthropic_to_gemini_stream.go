@@ -67,6 +67,10 @@ type AnthropicToGeminiSSETranslator struct {
 	// (usage.cost, usage.opencode) when true (lossy compatibility).
 	// False keeps the strict 502.
 	AllowGatewayBillingDrop bool
+	// AllowPrivateReasoningDrop validates and drops thinking and
+	// redacted_thinking blocks (and their deltas) and carries scalar
+	// output_tokens_details.thinking_tokens into usage when true.
+	AllowPrivateReasoningDrop bool
 }
 
 // Translate reads Anthropic SSE from r and writes Gemini SSE frames to w,
@@ -77,7 +81,10 @@ type AnthropicToGeminiSSETranslator struct {
 // error with no success marker.
 func (t *AnthropicToGeminiSSETranslator) Translate(r io.Reader, w io.Writer, flush func()) *RouterError {
 	frames := NewSSEFrameReader(r, t.Limits)
-	dec := NewAnthropicStreamDecoderWithPolicy(t.Limits, t.AllowGatewayBillingDrop)
+	dec := NewAnthropicStreamDecoderWithOptions(t.Limits, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop:   t.AllowGatewayBillingDrop,
+		AllowPrivateReasoningDrop: t.AllowPrivateReasoningDrop,
+	})
 	enc := NewGeminiEventEncoder(t.PublicModel, t.Limits, true)
 	return TranslateStream(frames, dec, enc, w, flush, t.Limits, DialectAnthropic)
 }

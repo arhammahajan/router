@@ -26,7 +26,16 @@ func TranslateAnthropicJSONToChatWithPlan(raw []byte, publicModel string, lim Li
 // customs, and renders the Chat envelope. allowDrop drops validated
 // usage.cost/usage.opencode, false keeps the strict 502.
 func TranslateAnthropicJSONToChatWithPlanAndPolicy(raw []byte, publicModel string, lim Limits, plan *ToolPlan, allowDrop bool) ([]byte, *RouterError) {
-	resp, rerr := DecodeAnthropicResponseWithPolicy(raw, lim, allowDrop)
+	return TranslateAnthropicJSONToChatWithPlanAndOptions(raw, publicModel, lim, plan, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop: allowDrop,
+	})
+}
+
+// TranslateAnthropicJSONToChatWithPlanAndOptions decodes one Anthropic
+// response under the explicit lossy policy options, restores emulated Chat
+// customs, and renders the Chat envelope.
+func TranslateAnthropicJSONToChatWithPlanAndOptions(raw []byte, publicModel string, lim Limits, plan *ToolPlan, policy AnthropicResponsePolicy) ([]byte, *RouterError) {
+	resp, rerr := DecodeAnthropicResponseWithOptions(raw, lim, policy)
 	if rerr != nil {
 		return nil, rerr
 	}

@@ -911,7 +911,7 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 	}
 	contract := snap.RequestCapability(model, p)
 	caps := capability.ReasoningFor(contract)
-	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens))
+	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens, p.IsLossy()))
 	losses = append(losses, planLosses...)
 	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
 	if rerr != nil {
@@ -946,9 +946,13 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 			res.Stream.Close()
 		}
 	}()
+	anthPolicy := protocol.AnthropicResponsePolicy{
+		AllowGatewayBillingDrop:   p.IsLossy(),
+		AllowPrivateReasoningDrop: p.IsLossy(),
+	}
 	lossHeader := protocol.EncodeLosses(kept)
 	if !gen.Stream {
-		translated, rerr := protocol.TranslateAnthropicJSONToChatWithPlanAndPolicy(res.Body, model.Name, lim, gen.ToolPlan, p.IsLossy())
+		translated, rerr := protocol.TranslateAnthropicJSONToChatWithPlanAndOptions(res.Body, model.Name, lim, gen.ToolPlan, anthPolicy)
 		if rerr != nil {
 			s.writeChatError(w, *rerr)
 			return rerr.Status
@@ -974,7 +978,8 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 	flushFailed := false
 	tr := &protocol.SSETranslator{PublicModel: model.Name,
 		IncludeUsage: gen.StreamIncludeUsage, Limits: lim, Plan: gen.ToolPlan,
-		AllowGatewayBillingDrop: p.IsLossy()}
+		AllowGatewayBillingDrop:   anthPolicy.AllowGatewayBillingDrop,
+		AllowPrivateReasoningDrop: anthPolicy.AllowPrivateReasoningDrop}
 	if rerr := tr.Translate(tracker, committer, func() {
 		if err := rc.Flush(); err != nil {
 			// Sticky downstream failure: mark the writer failed so the

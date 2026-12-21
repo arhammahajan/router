@@ -119,6 +119,7 @@ type RouteScope struct {
 	Runtime   capability.LocalRuntime
 	Target    EffortTarget
 	MaxTokens int
+	Lossy     bool
 }
 
 // OrdinaryRoute plans a Chat-destination request with no local runtime.
@@ -147,9 +148,13 @@ func LocalResponsesRoute(rt capability.LocalRuntime) RouteScope {
 
 // OrdinaryAnthropicRoute plans a translated request targeting an Anthropic
 // Messages upstream. maxTokens is the client's explicit output cap when
-// supplied (nil means absent, so the bridge default applies).
-func OrdinaryAnthropicRoute(maxTokens *int) RouteScope {
-	sc := RouteScope{Target: TargetAnthropic}
+// supplied (nil means absent, so the bridge default applies). lossy reflects
+// the provider's compatibility setting: strict routes (lossy == false)
+// refuse requests that would enable Anthropic thinking before upstream I/O
+// because returned thinking blocks cannot be represented strictly (avoiding
+// a billed 502), while disable intents still succeed strictly.
+func OrdinaryAnthropicRoute(maxTokens *int, lossy bool) RouteScope {
+	sc := RouteScope{Target: TargetAnthropic, Lossy: lossy}
 	if maxTokens != nil && *maxTokens > 0 {
 		sc.MaxTokens = *maxTokens
 	}
@@ -213,7 +218,7 @@ func PlanEffort(intent ReasoningIntent, caps capability.ReasoningCapabilities, s
 	}
 
 	if scope.Target == TargetAnthropic {
-		return planAnthropicEffort(intent, caps, scope.MaxTokens)
+		return planAnthropicEffort(intent, caps, scope.MaxTokens, scope.Lossy)
 	}
 
 	// Unknown cached local runtime with a present intent: the Gemini
@@ -447,20 +452,24 @@ func nearestListedEffort(level string, listed []string) (string, bool) {
 	return best, true
 }
 
-func planAnthropicEffort(intent ReasoningIntent, caps capability.ReasoningCapabilities, maxTokens int) (PlannedEffort, []Loss) {
+func planAnthropicEffort(intent ReasoningIntent, caps capability.ReasoningCapabilities, maxTokens int, lossy bool) (PlannedEffort, []Loss) {
 	origin := intent.Origin()
 
 	// Disable intent (Chat/Responses "none", Gemini thinkingBudget: 0).
 	// Always-on thinking models (toggle.supported = false) diagnose a
 	// dropped loss instead of silently sending disabled. Unknown toggle
 	// support conservatively emits thinking: {type: "disabled"}, matching
-	// how the reverse direction treats unknown capabilities.
+	// how the reverse direction treats unknown capabilities. Disabling
+	// thinking returns no thinking blocks, so it is accepted in strict mode.
 	if intent.IsNone() {
 		if caps.ToggleSupported != nil && !*caps.ToggleSupported {
 			return AbsentEffort(), []Loss{droppedEffortLoss(origin, "model cannot disable thinking")}
 		}
 		return OffEffortTarget(), nil
 	}
+
+	var planned PlannedEffort
+	var losses []Loss
 
 	// Explicit positive budget (Gemini thinkingBudget > 0).
 	if budget, ok := intent.Budget(); ok {
@@ -483,40 +492,54 @@ func planAnthropicEffort(intent ReasoningIntent, caps capability.ReasoningCapabi
 		if budget > maxWireBudget {
 			return AbsentEffort(), []Loss{droppedEffortLoss(origin, "budget is outside the model's known bounds")}
 		}
-		return fitAnthropicBudget(origin, budget, caps, maxTokens, false)
+		planned, losses = fitAnthropicBudget(origin, budget, caps, maxTokens, false)
+	} else {
+		// Named effort level.
+		level, _ := intent.Level()
+		if anthropicSupportsAdaptiveEffort(caps) {
+			if caps.EffortValues.Set {
+				if containsEffort(caps.EffortValues.List, level) {
+					planned = NamedEffortTarget(level)
+				} else if nearest, ok := nearestListedEffort(level, caps.EffortValues.List); ok {
+					planned = NamedEffortTarget(nearest)
+					losses = []Loss{approximatedEffortLoss(origin, "effort level approximated to nearest supported model value")}
+				} else {
+					return AbsentEffort(), []Loss{droppedEffortLoss(origin, "effort is outside the model's known values")}
+				}
+			} else if isStandardAnthropicOutputEffort(level) {
+				planned = NamedEffortTarget(level)
+			} else if level == "minimal" {
+				planned = NamedEffortTarget("low")
+				losses = []Loss{approximatedEffortLoss(origin, "effort level approximated to nearest supported model value")}
+			} else {
+				return AbsentEffort(), []Loss{droppedEffortLoss(origin, "no reviewed Anthropic thinking mapping for this effort level")}
+			}
+		} else {
+			// Non-adaptive / unknown-capability route: map named effort to
+			// thinking: {type: "enabled", budget_tokens: N} from the documented table.
+			if caps.BudgetSupported != nil && !*caps.BudgetSupported {
+				return AbsentEffort(), []Loss{droppedEffortLoss(origin, "model budget control is unsupported")}
+			}
+			budget, ok := AnthropicBudgetForEffort(level)
+			if !ok {
+				return AbsentEffort(), []Loss{droppedEffortLoss(origin, "no reviewed Anthropic thinking mapping for this effort level")}
+			}
+			planned, losses = fitAnthropicBudget(origin, budget, caps, maxTokens, true)
+		}
 	}
 
-	// Named effort level.
-	level, _ := intent.Level()
-	if anthropicSupportsAdaptiveEffort(caps) {
-		if caps.EffortValues.Set {
-			if containsEffort(caps.EffortValues.List, level) {
-				return NamedEffortTarget(level), nil
-			}
-			if nearest, ok := nearestListedEffort(level, caps.EffortValues.List); ok {
-				return NamedEffortTarget(nearest), []Loss{approximatedEffortLoss(origin, "effort level approximated to nearest supported model value")}
-			}
-			return AbsentEffort(), []Loss{droppedEffortLoss(origin, "effort is outside the model's known values")}
+	// Strict pre-I/O refusal: enabling Anthropic thinking (adaptive or
+	// enabled budget) causes the upstream to return private thinking /
+	// redacted_thinking blocks that strict translated decoders fail closed
+	// on (HTTP 502 after billing). Refuse before I/O on strict routes so
+	// clients switch to compatibility = "lossy" or a same-protocol route.
+	if !lossy && (planned.Kind() == EffortNamed || planned.Kind() == EffortBudget) {
+		if len(losses) == 0 {
+			return AbsentEffort(), []Loss{droppedEffortLoss(origin, "Anthropic thinking blocks returned by upstream have no strict translated representation")}
 		}
-		if isStandardAnthropicOutputEffort(level) {
-			return NamedEffortTarget(level), nil
-		}
-		if level == "minimal" {
-			return NamedEffortTarget("low"), []Loss{approximatedEffortLoss(origin, "effort level approximated to nearest supported model value")}
-		}
-		return AbsentEffort(), []Loss{droppedEffortLoss(origin, "no reviewed Anthropic thinking mapping for this effort level")}
+		return AbsentEffort(), losses
 	}
-
-	// Non-adaptive / unknown-capability route: map named effort to
-	// thinking: {type: "enabled", budget_tokens: N} from the documented table.
-	if caps.BudgetSupported != nil && !*caps.BudgetSupported {
-		return AbsentEffort(), []Loss{droppedEffortLoss(origin, "model budget control is unsupported")}
-	}
-	budget, ok := AnthropicBudgetForEffort(level)
-	if !ok {
-		return AbsentEffort(), []Loss{droppedEffortLoss(origin, "no reviewed Anthropic thinking mapping for this effort level")}
-	}
-	return fitAnthropicBudget(origin, budget, caps, maxTokens, true)
+	return planned, losses
 }
 
 // fitAnthropicBudget enforces Anthropic's 1024 <= budget_tokens < max_tokens

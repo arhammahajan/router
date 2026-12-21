@@ -57,7 +57,15 @@ func TranslateAnthropicJSONToGemini(raw []byte, publicModel string, lim Limits) 
 // with narrow gateway-billing policy: allowDrop drops validated
 // usage.cost/usage.opencode, false keeps the strict 502.
 func TranslateAnthropicJSONToGeminiWithPolicy(raw []byte, publicModel string, lim Limits, allowDrop bool) ([]byte, *RouterError) {
-	resp, rerr := DecodeAnthropicResponseWithPolicy(raw, lim, allowDrop)
+	return TranslateAnthropicJSONToGeminiWithOptions(raw, publicModel, lim, AnthropicResponsePolicy{
+		AllowGatewayBillingDrop: allowDrop,
+	})
+}
+
+// TranslateAnthropicJSONToGeminiWithOptions converts one Anthropic response
+// under the explicit lossy response policy options.
+func TranslateAnthropicJSONToGeminiWithOptions(raw []byte, publicModel string, lim Limits, policy AnthropicResponsePolicy) ([]byte, *RouterError) {
+	resp, rerr := DecodeAnthropicResponseWithOptions(raw, lim, policy)
 	if rerr != nil {
 		return nil, rerr
 	}

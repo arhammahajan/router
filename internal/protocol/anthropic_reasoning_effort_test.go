@@ -72,18 +72,20 @@ func TestAnthropicPlanDisableIntent(t *testing.T) {
 		{"gemini", gemOff, "generationConfig.thinkingConfig.thinkingBudget"},
 	}
 
-	// Unknown capability: emits thinking: {type: "disabled"} with no loss.
+	// Unknown capability: emits thinking: {type: "disabled"} with no loss in both strict and lossy.
 	unknown := anthCapContract(t, nil)
-	for _, tc := range intents {
-		planned, losses := PlanEffort(tc.intent, unknown, OrdinaryAnthropicRoute(nil))
-		if len(losses) != 0 || planned.Kind() != EffortOff {
-			t.Fatalf("%s unknown disable: planned=%+v losses=%+v", tc.name, planned, losses)
-		}
-		// Short explicit max_tokens is unaffected by disable.
-		small := 16
-		planned, losses = PlanEffort(tc.intent, unknown, OrdinaryAnthropicRoute(&small))
-		if len(losses) != 0 || planned.Kind() != EffortOff {
-			t.Fatalf("%s small max_tokens disable: planned=%+v losses=%+v", tc.name, planned, losses)
+	for _, lossy := range []bool{false, true} {
+		for _, tc := range intents {
+			planned, losses := PlanEffort(tc.intent, unknown, OrdinaryAnthropicRoute(nil, lossy))
+			if len(losses) != 0 || planned.Kind() != EffortOff {
+				t.Fatalf("%s lossy=%v unknown disable: planned=%+v losses=%+v", tc.name, lossy, planned, losses)
+			}
+			// Short explicit max_tokens is unaffected by disable.
+			small := 16
+			planned, losses = PlanEffort(tc.intent, unknown, OrdinaryAnthropicRoute(&small, lossy))
+			if len(losses) != 0 || planned.Kind() != EffortOff {
+				t.Fatalf("%s lossy=%v small max_tokens disable: planned=%+v losses=%+v", tc.name, lossy, planned, losses)
+			}
 		}
 	}
 
@@ -92,7 +94,7 @@ func TestAnthropicPlanDisableIntent(t *testing.T) {
 		anthCapPut(t, c, "reasoning.supported", capability.BoolValue(false))
 	})
 	for _, tc := range intents {
-		planned, losses := PlanEffort(tc.intent, unsupported, OrdinaryAnthropicRoute(nil))
+		planned, losses := PlanEffort(tc.intent, unsupported, OrdinaryAnthropicRoute(nil, false))
 		if len(losses) != 0 || planned.IsPresent() {
 			t.Fatalf("%s unsupported disable must strip cleanly: planned=%+v losses=%+v", tc.name, planned, losses)
 		}
@@ -104,7 +106,7 @@ func TestAnthropicPlanDisableIntent(t *testing.T) {
 		anthCapPut(t, c, "reasoning.toggle.supported", capability.BoolValue(false))
 	})
 	for _, tc := range intents {
-		planned, losses := PlanEffort(tc.intent, alwaysOn, OrdinaryAnthropicRoute(nil))
+		planned, losses := PlanEffort(tc.intent, alwaysOn, OrdinaryAnthropicRoute(nil, false))
 		if planned.IsPresent() || len(losses) != 1 || losses[0].Field != tc.origin || losses[0].Action != "dropped" {
 			t.Fatalf("%s always-on disable must drop: planned=%+v losses=%+v", tc.name, planned, losses)
 		}
@@ -113,6 +115,37 @@ func TestAnthropicPlanDisableIntent(t *testing.T) {
 		}
 		if kept, rerr := EnforcePolicy(losses, true); rerr != nil || len(kept) != 1 {
 			t.Fatalf("%s always-on lossy must keep loss: %+v %v", tc.name, kept, rerr)
+		}
+	}
+}
+
+func TestAnthropicPlanStrictRefusesEnabledThinkingPreIO(t *testing.T) {
+	unknown := anthCapContract(t, nil)
+	adaptive := anthAdaptiveCaps(t, []string{"low", "medium", "high", "max"}, true)
+
+	chatMed, _ := NewChatEffort("medium")
+	respHigh, _ := NewResponsesEffort("high")
+	gemBudget, _ := NewGeminiBudget(2048)
+	gemLevel, _ := NewGeminiLevel("low")
+
+	for _, tc := range []struct {
+		name   string
+		intent ReasoningIntent
+		caps   capability.ReasoningCapabilities
+		origin string
+	}{
+		{"chat-budget", chatMed, unknown, "reasoning_effort"},
+		{"chat-adaptive", chatMed, adaptive, "reasoning_effort"},
+		{"resp-adaptive", respHigh, adaptive, "reasoning.effort"},
+		{"gem-budget", gemBudget, unknown, "generationConfig.thinkingConfig.thinkingBudget"},
+		{"gem-level", gemLevel, adaptive, "generationConfig.thinkingConfig.thinkingLevel"},
+	} {
+		planned, losses := PlanEffort(tc.intent, tc.caps, OrdinaryAnthropicRoute(nil, false))
+		if planned.IsPresent() || len(losses) != 1 || losses[0].Field != tc.origin {
+			t.Fatalf("strict %s must refuse pre-I/O: planned=%+v losses=%+v", tc.name, planned, losses)
+		}
+		if _, rerr := EnforcePolicy(losses, false); rerr == nil || rerr.Status != 400 || rerr.Code != CodeTranslationLoss {
+			t.Fatalf("strict %s EnforcePolicy: %v", tc.name, rerr)
 		}
 	}
 }
@@ -148,7 +181,7 @@ func TestAnthropicPlanNamedBudgetTableAndUnknownCaps(t *testing.T) {
 			if !ok {
 				t.Fatalf("NewChatEffort(%s) failed", tc.level)
 			}
-			planned, losses := PlanEffort(intent, caps, OrdinaryAnthropicRoute(nil))
+			planned, losses := PlanEffort(intent, caps, OrdinaryAnthropicRoute(nil, true))
 			if len(losses) != 0 {
 				t.Fatalf("%s/%s unexpected losses: %+v", capName, tc.level, losses)
 			}
@@ -176,7 +209,7 @@ func TestAnthropicPlanNamedBudgetTableAndUnknownCaps(t *testing.T) {
 
 	// Unknown effort literal drops with value-free reason.
 	bogus, _ := NewChatEffort("ultra")
-	planned, losses := PlanEffort(bogus, unknown, OrdinaryAnthropicRoute(nil))
+	planned, losses := PlanEffort(bogus, unknown, OrdinaryAnthropicRoute(nil, true))
 	if planned.IsPresent() || len(losses) != 1 || losses[0].Action != "dropped" || strings.Contains(losses[0].Reason, "ultra") {
 		t.Fatalf("unknown effort must drop value-free: %+v %+v", planned, losses)
 	}
@@ -187,7 +220,7 @@ func TestAnthropicPlanNamedBudgetTableAndUnknownCaps(t *testing.T) {
 		anthCapPut(t, c, "reasoning.budget.supported", capability.BoolValue(false))
 	})
 	med, _ := NewChatEffort("medium")
-	planned, losses = PlanEffort(med, noBudget, OrdinaryAnthropicRoute(nil))
+	planned, losses = PlanEffort(med, noBudget, OrdinaryAnthropicRoute(nil, true))
 	if planned.IsPresent() || len(losses) != 1 || losses[0].Action != "dropped" {
 		t.Fatalf("budget.supported=false must drop: %+v %+v", planned, losses)
 	}
@@ -200,10 +233,10 @@ func TestAnthropicPlanAdaptiveEffortAndApproximation(t *testing.T) {
 		Messages: []Message{{Role: RoleUser, Texts: []TextContent{{Text: "hi"}}}},
 	}
 
-	// Listed levels emit exact thinking: adaptive + output_config.effort with no loss.
+	// Listed levels emit exact thinking: adaptive + output_config.effort with no loss (lossy route).
 	for _, lvl := range []string{"low", "medium", "high", "max"} {
 		intent, _ := NewResponsesEffort(lvl)
-		planned, losses := PlanEffort(intent, caps, OrdinaryAnthropicRoute(nil))
+		planned, losses := PlanEffort(intent, caps, OrdinaryAnthropicRoute(nil, true))
 		if len(losses) != 0 {
 			t.Fatalf("%s must be exact: %+v", lvl, losses)
 		}
@@ -236,7 +269,7 @@ func TestAnthropicPlanAdaptiveEffortAndApproximation(t *testing.T) {
 		{"xhigh", "high"}, // equidistant to high & max -> lower tie-break
 	} {
 		intent, _ := NewChatEffort(tc.in)
-		planned, losses := PlanEffort(intent, caps, OrdinaryAnthropicRoute(nil))
+		planned, losses := PlanEffort(intent, caps, OrdinaryAnthropicRoute(nil, true))
 		if len(losses) != 1 || losses[0].Action != "approximated" || losses[0].Field != "reasoning_effort" {
 			t.Fatalf("%s expected approximated loss: %+v %+v", tc.in, planned, losses)
 		}
@@ -253,7 +286,7 @@ func TestAnthropicPlanAdaptiveEffortAndApproximation(t *testing.T) {
 
 	// Unrecognized literal on adaptive route drops.
 	turbo, _ := NewChatEffort("turbo")
-	planned, losses := PlanEffort(turbo, caps, OrdinaryAnthropicRoute(nil))
+	planned, losses := PlanEffort(turbo, caps, OrdinaryAnthropicRoute(nil, true))
 	if planned.IsPresent() || len(losses) != 1 || losses[0].Action != "dropped" {
 		t.Fatalf("unrecognized on adaptive must drop: %+v %+v", planned, losses)
 	}
@@ -261,7 +294,7 @@ func TestAnthropicPlanAdaptiveEffortAndApproximation(t *testing.T) {
 	// Known-empty effort enum drops every named level.
 	emptyCaps := anthAdaptiveCaps(t, []string{}, true)
 	low, _ := NewChatEffort("low")
-	planned, losses = PlanEffort(low, emptyCaps, OrdinaryAnthropicRoute(nil))
+	planned, losses = PlanEffort(low, emptyCaps, OrdinaryAnthropicRoute(nil, true))
 	if planned.IsPresent() || len(losses) != 1 || losses[0].Action != "dropped" {
 		t.Fatalf("known-empty adaptive enum must drop: %+v %+v", planned, losses)
 	}
@@ -270,13 +303,13 @@ func TestAnthropicPlanAdaptiveEffortAndApproximation(t *testing.T) {
 	noEnumCaps := anthAdaptiveCaps(t, nil, true)
 	for _, lvl := range []string{"low", "medium", "high", "xhigh", "max"} {
 		in, _ := NewChatEffort(lvl)
-		p, l := PlanEffort(in, noEnumCaps, OrdinaryAnthropicRoute(nil))
+		p, l := PlanEffort(in, noEnumCaps, OrdinaryAnthropicRoute(nil, true))
 		if len(l) != 0 || p.Kind() != EffortNamed {
 			t.Fatalf("no-enum %s must be exact: %+v %+v", lvl, p, l)
 		}
 	}
 	minIn, _ := NewChatEffort("minimal")
-	pMin, lMin := PlanEffort(minIn, noEnumCaps, OrdinaryAnthropicRoute(nil))
+	pMin, lMin := PlanEffort(minIn, noEnumCaps, OrdinaryAnthropicRoute(nil, true))
 	if got, _ := pMin.Effort(); got != "low" || len(lMin) != 1 || lMin[0].Action != "approximated" {
 		t.Fatalf("no-enum minimal must approximate to low: %+v %+v", pMin, lMin)
 	}
@@ -287,7 +320,7 @@ func TestAnthropicPlanAdaptiveEffortAndApproximation(t *testing.T) {
 		anthCapPut(t, c, "reasoning.effort.native_parameter", capability.NativeValue(np))
 	})
 	medIn, _ := NewChatEffort("medium")
-	pNat, lNat := PlanEffort(medIn, nativeOnly, OrdinaryAnthropicRoute(nil))
+	pNat, lNat := PlanEffort(medIn, nativeOnly, OrdinaryAnthropicRoute(nil, true))
 	if got, _ := pNat.Effort(); got != "medium" || len(lNat) != 0 {
 		t.Fatalf("native-only adaptive must emit Named medium: %+v %+v", pNat, lNat)
 	}
@@ -296,9 +329,9 @@ func TestAnthropicPlanAdaptiveEffortAndApproximation(t *testing.T) {
 func TestAnthropicPlanExplicitGeminiBudgetAndBounds(t *testing.T) {
 	unknown := anthCapContract(t, nil)
 
-	// Valid positive budget >= 1024 maps directly.
+	// Valid positive budget >= 1024 maps directly on lossy route.
 	b2048, _ := NewGeminiBudget(2048)
-	planned, losses := PlanEffort(b2048, unknown, OrdinaryAnthropicRoute(nil))
+	planned, losses := PlanEffort(b2048, unknown, OrdinaryAnthropicRoute(nil, true))
 	if len(losses) != 0 {
 		t.Fatalf("valid budget must be exact: %+v", losses)
 	}
@@ -308,7 +341,7 @@ func TestAnthropicPlanExplicitGeminiBudgetAndBounds(t *testing.T) {
 
 	// Below Anthropic 1024 minimum drops.
 	b512, _ := NewGeminiBudget(512)
-	planned, losses = PlanEffort(b512, unknown, OrdinaryAnthropicRoute(nil))
+	planned, losses = PlanEffort(b512, unknown, OrdinaryAnthropicRoute(nil, true))
 	if planned.IsPresent() || len(losses) != 1 || losses[0].Action != "dropped" ||
 		losses[0].Field != "generationConfig.thinkingConfig.thinkingBudget" {
 		t.Fatalf("budget < 1024 must drop: %+v %+v", planned, losses)
@@ -322,26 +355,26 @@ func TestAnthropicPlanExplicitGeminiBudgetAndBounds(t *testing.T) {
 		anthCapPut(t, c, "reasoning.budget.max_tokens", capability.IntValue(8192))
 	})
 	b1500, _ := NewGeminiBudget(1500)
-	if p, l := PlanEffort(b1500, bounded, OrdinaryAnthropicRoute(nil)); p.IsPresent() || len(l) != 1 || l[0].Action != "dropped" {
+	if p, l := PlanEffort(b1500, bounded, OrdinaryAnthropicRoute(nil, true)); p.IsPresent() || len(l) != 1 || l[0].Action != "dropped" {
 		t.Fatalf("below BudgetMin must drop: %+v %+v", p, l)
 	}
 	b9000, _ := NewGeminiBudget(9000)
-	if p, l := PlanEffort(b9000, bounded, OrdinaryAnthropicRoute(nil)); p.IsPresent() || len(l) != 1 || l[0].Action != "dropped" {
+	if p, l := PlanEffort(b9000, bounded, OrdinaryAnthropicRoute(nil, true)); p.IsPresent() || len(l) != 1 || l[0].Action != "dropped" {
 		t.Fatalf("above BudgetMax must drop: %+v %+v", p, l)
 	}
 	b4096, _ := NewGeminiBudget(4096)
-	if p, l := PlanEffort(b4096, bounded, OrdinaryAnthropicRoute(nil)); len(l) != 0 {
+	if p, l := PlanEffort(b4096, bounded, OrdinaryAnthropicRoute(nil, true)); len(l) != 0 {
 		t.Fatalf("within bounds must succeed: %+v %+v", p, l)
 	}
 
 	// Derived budget clamps to model budget bounds with approximated loss.
 	maxEffort, _ := NewChatEffort("max") // 16384 > 8192
-	pMax, lMax := PlanEffort(maxEffort, bounded, OrdinaryAnthropicRoute(nil))
+	pMax, lMax := PlanEffort(maxEffort, bounded, OrdinaryAnthropicRoute(nil, true))
 	if got, _ := pMax.Budget(); got != 8192 || len(lMax) != 1 || lMax[0].Action != "approximated" {
 		t.Fatalf("derived above BudgetMax must clamp: %+v %+v", pMax, lMax)
 	}
 	lowEffort, _ := NewChatEffort("low") // 1024 < 2048
-	pLow, lLow := PlanEffort(lowEffort, bounded, OrdinaryAnthropicRoute(nil))
+	pLow, lLow := PlanEffort(lowEffort, bounded, OrdinaryAnthropicRoute(nil, true))
 	if got, _ := pLow.Budget(); got != 2048 || len(lLow) != 1 || lLow[0].Action != "approximated" {
 		t.Fatalf("derived below BudgetMin must clamp: %+v %+v", pLow, lLow)
 	}
@@ -351,9 +384,9 @@ func TestAnthropicPlanMaxTokensInterplay(t *testing.T) {
 	unknown := anthCapContract(t, nil)
 	high, _ := NewChatEffort("high") // budget 4096
 
-	// Explicit max_tokens > budget: exact, no loss.
+	// Explicit max_tokens > budget: exact, no loss (lossy route).
 	mt5000 := 5000
-	p, l := PlanEffort(high, unknown, OrdinaryAnthropicRoute(&mt5000))
+	p, l := PlanEffort(high, unknown, OrdinaryAnthropicRoute(&mt5000, true))
 	if len(l) != 0 {
 		t.Fatalf("max_tokens > budget must be exact: %+v", l)
 	}
@@ -363,7 +396,7 @@ func TestAnthropicPlanMaxTokensInterplay(t *testing.T) {
 
 	// Explicit max_tokens == budget (> 1024): clamped to max_tokens - 1 with approximated loss.
 	mt4096 := 4096
-	p, l = PlanEffort(high, unknown, OrdinaryAnthropicRoute(&mt4096))
+	p, l = PlanEffort(high, unknown, OrdinaryAnthropicRoute(&mt4096, true))
 	if len(l) != 1 || l[0].Action != "approximated" || l[0].Field != "reasoning_effort" {
 		t.Fatalf("max_tokens == budget must clamp with approximated loss: %+v %+v", p, l)
 	}
@@ -373,7 +406,7 @@ func TestAnthropicPlanMaxTokensInterplay(t *testing.T) {
 
 	// Explicit max_tokens in (1024, budget): clamped to max_tokens - 1.
 	mt2000 := 2000
-	p, l = PlanEffort(high, unknown, OrdinaryAnthropicRoute(&mt2000))
+	p, l = PlanEffort(high, unknown, OrdinaryAnthropicRoute(&mt2000, true))
 	if len(l) != 1 || l[0].Action != "approximated" {
 		t.Fatalf("max_tokens 2000 must clamp: %+v %+v", p, l)
 	}
@@ -400,7 +433,7 @@ func TestAnthropicPlanMaxTokensInterplay(t *testing.T) {
 	// Explicit max_tokens <= 1024: dropped with loss.
 	for _, small := range []int{16, 512, 1024} {
 		mt := small
-		p, l = PlanEffort(high, unknown, OrdinaryAnthropicRoute(&mt))
+		p, l = PlanEffort(high, unknown, OrdinaryAnthropicRoute(&mt, true))
 		if p.IsPresent() || len(l) != 1 || l[0].Action != "dropped" {
 			t.Fatalf("max_tokens=%d must drop thinking: %+v %+v", small, p, l)
 		}
@@ -412,9 +445,39 @@ func TestAnthropicPlanMaxTokensInterplay(t *testing.T) {
 	// Adaptive route is NOT limited by budget_tokens < max_tokens.
 	adaptive := anthAdaptiveCaps(t, []string{"low", "medium", "high"}, true)
 	mt512 := 512
-	p, l = PlanEffort(high, adaptive, OrdinaryAnthropicRoute(&mt512))
+	p, l = PlanEffort(high, adaptive, OrdinaryAnthropicRoute(&mt512, true))
 	if len(l) != 0 || p.Kind() != EffortNamed {
 		t.Fatalf("adaptive must not be blocked by small max_tokens: %+v %+v", p, l)
+	}
+}
+
+func TestAnthropicDecodeChatTemperatureAboveOne(t *testing.T) {
+	// temperature == 1 is exact.
+	g, losses, rerr := DecodeChatRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"temperature":1}`), DefaultLimits())
+	if rerr != nil || len(losses) != 0 || g.Temperature == nil || *g.Temperature != 1 {
+		t.Fatalf("temperature=1 must be exact: g=%+v losses=%+v err=%v", g, losses, rerr)
+	}
+	// temperature in (1, 2]: diagnosed loss and dropped (never clamped).
+	g, losses, rerr = DecodeChatRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"temperature":1.5}`), DefaultLimits())
+	if rerr != nil {
+		t.Fatalf("temperature=1.5 must decode: %v", rerr)
+	}
+	if len(losses) != 1 || losses[0].Field != "temperature" || losses[0].Action != "dropped" {
+		t.Fatalf("temperature=1.5 must diagnose dropped loss: %+v", losses)
+	}
+	if g.Temperature != nil {
+		t.Fatalf("temperature=1.5 must be dropped, got %v", *g.Temperature)
+	}
+	if _, rerr := EnforcePolicy(losses, false); rerr == nil || rerr.Code != CodeTranslationLoss {
+		t.Fatalf("strict must refuse temperature=1.5: %v", rerr)
+	}
+	out, rerr := EncodeAnthropicRequest(g, "up")
+	if rerr != nil || strings.Contains(string(out), "temperature") {
+		t.Fatalf("dropped temperature must not reach wire: %s %v", out, rerr)
+	}
+	// Out-of-range > 2 remains 400 invalid_request.
+	if _, _, rerr := DecodeChatRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"temperature":2.5}`), DefaultLimits()); rerr == nil || rerr.Status != 400 || rerr.Code != CodeInvalidRequest {
+		t.Fatalf("temperature=2.5 must 400 invalid_request: %v", rerr)
 	}
 }
 
@@ -435,7 +498,7 @@ func TestAnthropicDecodeChatConflictAndDefaultedIntent(t *testing.T) {
 		t.Fatal("NewChatEffort(none) failed")
 	}
 	g.Reasoning = def
-	planned, planLosses := PlanEffort(g.Reasoning, anthCapContract(t, nil), OrdinaryAnthropicRoute(g.MaxTokens))
+	planned, planLosses := PlanEffort(g.Reasoning, anthCapContract(t, nil), OrdinaryAnthropicRoute(g.MaxTokens, false))
 	if len(planLosses) != 0 || planned.Kind() != EffortOff {
 		t.Fatalf("defaulted none must plan Off: %+v %+v", planned, planLosses)
 	}
