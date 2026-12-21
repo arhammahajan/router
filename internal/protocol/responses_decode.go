@@ -162,6 +162,15 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 				if isNull(top[key]) {
 					continue // explicit null means absent.
 				}
+				if key == "prompt_cache_key" && dest == responsesDestChat {
+					var s string
+					if err := json.Unmarshal(top[key], &s); err != nil || s == "" {
+						return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
+							Msg: "'prompt_cache_key' must be a string"}
+					}
+					g.PromptCacheKey = s
+					continue
+				}
 				if rerr := validateResponsesLossField(key, top[key], loseDrop); rerr != nil {
 					return nil, nil, rerr
 				}

@@ -147,22 +147,23 @@ func (c *cacheSanitizer) safeID(s string) bool {
 
 func cacheIdentity(cfg *config.Config) string {
 	type providerView struct {
-		Kind              string            `json:"kind,omitempty"`
-		DefaultDialect    string            `json:"default_dialect"`
-		SupportedDialects []string          `json:"supported_dialects,omitempty"`
-		BaseURL           string            `json:"base_url"`
-		APIKey            string            `json:"api_key"`
-		CountTokens       *bool             `json:"count_tokens,omitempty"`
-		Headers           map[string]string `json:"headers"`
-		Timeout           float64           `json:"timeout"`
-		Lossy             bool              `json:"lossy"`
-		AuthHeader        string            `json:"auth_header"`
-		LitellmProvider   string            `json:"litellm_provider"`
-		TranslatedHeaders map[string]string `json:"translated_headers,omitempty"`
-		SessionHeader     string            `json:"session_header,omitempty"`
-		SessionSources    []string          `json:"session_sources,omitempty"`
-		SessionCacheKey   bool              `json:"session_cache_key,omitempty"`
-		SessionMissing    string            `json:"session_missing,omitempty"`
+		Kind                string            `json:"kind,omitempty"`
+		DefaultDialect      string            `json:"default_dialect"`
+		SupportedDialects   []string          `json:"supported_dialects,omitempty"`
+		BaseURL             string            `json:"base_url"`
+		APIKey              string            `json:"api_key"`
+		CountTokens         *bool             `json:"count_tokens,omitempty"`
+		Headers             map[string]string `json:"headers"`
+		Timeout             float64           `json:"timeout"`
+		Lossy               bool              `json:"lossy"`
+		AuthHeader          string            `json:"auth_header"`
+		LitellmProvider     string            `json:"litellm_provider"`
+		TranslatedHeaders   map[string]string `json:"translated_headers,omitempty"`
+		SessionHeader       string            `json:"session_header,omitempty"`
+		SessionSources      []string          `json:"session_sources,omitempty"`
+		SessionCacheKey     bool              `json:"session_cache_key,omitempty"`
+		SessionBodyCacheKey bool              `json:"session_body_cache_key,omitempty"`
+		SessionMissing      string            `json:"session_missing,omitempty"`
 	}
 	type modelView struct {
 		Provider string   `json:"provider"`
@@ -192,7 +193,7 @@ func cacheIdentity(cfg *config.Config) string {
 			AuthHeader: p.AuthHeader, LitellmProvider: p.LitellmProvider,
 			TranslatedHeaders: copyStrMap(p.TranslatedHeaders),
 			SessionHeader:     p.SessionHeader, SessionSources: append([]string(nil), p.SessionSourceHeaders...),
-			SessionCacheKey: p.SessionPromptCacheKey, SessionMissing: p.SessionMissing,
+			SessionCacheKey: p.SessionPromptCacheKey, SessionBodyCacheKey: p.SessionBodyPromptCacheKey, SessionMissing: p.SessionMissing,
 		}
 	}
 	models := map[string]modelView{}

@@ -239,12 +239,12 @@ Custom `[providers.<name>]` entries also accept:
 
 ### Session affinity
 
-Configure provider-scoped session affinity on generation requests using `session_header`, `session_source_headers`, `session_prompt_cache_key`, and `session_missing`.
+Configure provider-scoped session affinity on generation requests using `session_header`, `session_source_headers`, `session_prompt_cache_key`, `session_body_prompt_cache_key`, and `session_missing`.
 
 The router selects a session identity in this precedence order:
 
 1. The configured destination header wins first.
-2. Ordered reviewed native source headers come next.
+2. Ordered reviewed native source headers come next (`x-claude-code-session-id` has highest default priority, followed by `session-id`, `session_id`, `thread-id`, `conversation_id`, `x-session-id`, and `x-mavis-session-id`).
 3. The optional body fallback through `prompt_cache_key` applies if enabled.
 4. When `server.bearer_session_compat = true`, keyless bearer compatibility provides the final fallback on Gemini generation requests.
 
@@ -253,9 +253,11 @@ Session affinity obeys these rules:
 - Setting `session_source_headers` to an explicit empty list disables native source header selection.
 - The router validates all reviewed native source values, including losing values. Duplicate or invalid identities return HTTP 400 before upstream I/O.
 - When no identity is found, the router either omits the header or rejects the request according to `session_missing`.
-- When the router selects an identity, it emits only that identity upstream.
+- When the router selects an identity, it emits only that identity upstream under `session_header` (for example `session_header = "session_id"` for Codex backends).
 - Without a configured affinity policy, the Go router strips native session headers. The Python router forwards them on native routes.
-- Native request bodies retain `prompt_cache_key`. Translated request bodies consume `prompt_cache_key` only when the body fallback is enabled.
+- Native request bodies retain `prompt_cache_key` and stay byte-identical regardless of `session_body_prompt_cache_key`. Translated request bodies consume `prompt_cache_key` only when the body fallback (`session_prompt_cache_key = true`) is enabled.
+- Setting `session_body_prompt_cache_key = true` (opt-in, default `false`; requires `session_header`) carries the selected session identity into the top-level `prompt_cache_key` body field on **translated** requests whose effective destination dialect is `openai-responses` or `openai-chat` (including route-level `dialect` overrides). It never modifies native requests or non-OpenAI destinations, and omits the field when no session identity is selected. When a translated OpenAI request already carries a non-empty client `prompt_cache_key` (and `session_prompt_cache_key` is disabled so the field was not consumed as an inbound fallback), the client's `prompt_cache_key` wins.
+- Rather than placing raw session identities into translated JSON bodies, `session_body_prompt_cache_key` emits a deterministic, provider-namespaced SHA-256 prefix: `rtr-pck-<48-lowercase-hex>` (56 ASCII characters, 192 bits of entropy, computed over `router:prompt_cache_key:v1\x00<provider>\x00<session_id>`). Hashing guarantees keys stay within OpenAI's 64-character `prompt_cache_key` bound even for 256-character session IDs or 72-character `agy-acp-*` compatibility hashes, prevents raw client session tokens from leaking into upstream JSON bodies, and isolates keys across providers while staying identical across turns and retries.
 - Token counting does not perform affinity selection.
 - Session affinity maintains no session store.
 

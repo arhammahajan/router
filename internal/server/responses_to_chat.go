@@ -66,6 +66,7 @@ func (s *Server) serveResponsesTranslated(w http.ResponseWriter, r *http.Request
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
 	}
+	applySessionPromptCacheKey(gen, p, sess)
 	upstreamBody, rerr := protocol.EncodeChatRequest(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)

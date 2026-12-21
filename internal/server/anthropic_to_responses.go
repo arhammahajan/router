@@ -50,6 +50,7 @@ func (s *Server) serveAnthropicToResponses(w http.ResponseWriter, r *http.Reques
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return rerr.Status
 	}
+	applySessionPromptCacheKey(gen, p, sess)
 	upstreamBody, rerr := protocol.EncodeResponsesRequest(gen, planned, model.Upstream)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)

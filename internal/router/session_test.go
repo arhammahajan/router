@@ -211,3 +211,76 @@ func TestSessionErrorsCarryNoValues(t *testing.T) {
 		t.Fatalf("error must not echo identity value: %q", dup.Msg)
 	}
 }
+
+func TestSessionPromptCacheKeyDerivation(t *testing.T) {
+	p := testProvider()
+	sess := Session{ID: "claude-sess-secret-123", Has: true}
+
+	// Disabled by default -> empty.
+	if got := SessionPromptCacheKey(p, sess); got != "" {
+		t.Fatalf("disabled must return empty, got %q", got)
+	}
+	// Nil provider or missing session -> empty.
+	p.SessionBodyPromptCacheKey = true
+	if got := SessionPromptCacheKey(nil, sess); got != "" {
+		t.Fatalf("nil provider must return empty, got %q", got)
+	}
+	if got := SessionPromptCacheKey(p, Session{}); got != "" {
+		t.Fatalf("no session must return empty, got %q", got)
+	}
+	if got := SessionPromptCacheKey(p, Session{ID: "x", Has: false}); got != "" {
+		t.Fatalf("Has=false must return empty, got %q", got)
+	}
+	if got := SessionPromptCacheKey(p, Session{ID: "", Has: true}); got != "" {
+		t.Fatalf("empty ID must return empty, got %q", got)
+	}
+
+	// Deterministic, bounded <= 64 chars, valid ASCII, does not leak raw ID.
+	k1 := SessionPromptCacheKey(p, sess)
+	k2 := SessionPromptCacheKey(p, sess)
+	if k1 == "" || k1 != k2 {
+		t.Fatalf("must be deterministic non-empty: %q vs %q", k1, k2)
+	}
+	if !strings.HasPrefix(k1, "rtr-pck-") || len(k1) != 56 || len(k1) > 64 {
+		t.Fatalf("unexpected format/length (%d): %q", len(k1), k1)
+	}
+	if !validSessionValue(k1) {
+		t.Fatalf("derived key must satisfy safe ASCII grammar: %q", k1)
+	}
+	if strings.Contains(k1, "claude-sess-secret-123") {
+		t.Fatalf("derived key must not contain raw session value: %q", k1)
+	}
+
+	// Max-length 256-char session ID and 72-char agy-acp-* hash stay bounded at 56 chars.
+	longID := "a" + strings.Repeat("z", 255)
+	if kLong := SessionPromptCacheKey(p, Session{ID: longID, Has: true}); len(kLong) != 56 {
+		t.Fatalf("256-char ID must hash to 56 chars, got %d (%q)", len(kLong), kLong)
+	}
+	compatID := "agy-acp-" + strings.Repeat("a", 64)
+	if kCompat := SessionPromptCacheKey(p, Session{ID: compatID, Has: true}); len(kCompat) != 56 {
+		t.Fatalf("72-char compat ID must hash to 56 chars, got %d (%q)", len(kCompat), kCompat)
+	}
+
+	// Provider-namespaced: same session ID on different providers yields distinct keys.
+	pOther := testProvider()
+	pOther.Name = "other-provider"
+	pOther.SessionBodyPromptCacheKey = true
+	if kOther := SessionPromptCacheKey(pOther, sess); kOther == k1 {
+		t.Fatalf("different providers must not share prompt_cache_key: %q", kOther)
+	}
+
+	// Different session IDs on same provider yield distinct keys.
+	if kDiff := SessionPromptCacheKey(p, Session{ID: "other-sess", Has: true}); kDiff == k1 {
+		t.Fatalf("different sessions must not collide: %q", kDiff)
+	}
+
+	// Snapshot preserves SessionBodyPromptCacheKey.
+	snap := New(&config.Config{
+		Providers: map[string]*config.Provider{"up": p},
+		Models:    []config.Model{{Name: "m", Provider: "up", Upstream: "upstream"}},
+	})
+	_, resolved, fault := snap.Resolve("m")
+	if fault != Found || !resolved.SessionBodyPromptCacheKey {
+		t.Fatalf("snapshot must preserve SessionBodyPromptCacheKey: %+v", resolved)
+	}
+}

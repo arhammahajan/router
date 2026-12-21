@@ -91,14 +91,16 @@ type Spec struct {
 	Lossy             bool // compatibility = "lossy" (or legacy drop_params = true)
 	SessionHeader     string
 	// Session affinity routing: SessionHeader plus an ordered subset of the
-	// reviewed native source headers, an optional prompt_cache_key fallback
-	// and omit|reject missing policy. Nil SessionSourceHeaders with a header
-	// set means the baseline default order; explicit [] disables native selection.
-	SessionSourceHeaders  []string
-	SessionPromptCacheKey bool
-	SessionMissing        string
-	CompatibilityRaw      string
-	LitellmProvider       string
+	// reviewed native source headers, an optional prompt_cache_key fallback,
+	// optional translated-body prompt_cache_key emission, and omit|reject
+	// missing policy. Nil SessionSourceHeaders with a header set means the
+	// baseline default order; explicit [] disables native selection.
+	SessionSourceHeaders      []string
+	SessionPromptCacheKey     bool
+	SessionBodyPromptCacheKey bool
+	SessionMissing            string
+	CompatibilityRaw          string
+	LitellmProvider           string
 }
 
 // EffectiveKey returns the stripped API key or the unauthenticated placeholder.

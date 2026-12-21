@@ -112,6 +112,9 @@ func EncodeResponsesRequest(gen *Generation, planned PlannedEffort, upstreamMode
 	if gen.ParallelToolCalls != nil {
 		body["parallel_tool_calls"] = *gen.ParallelToolCalls
 	}
+	if gen.PromptCacheKey != "" {
+		body["prompt_cache_key"] = gen.PromptCacheKey
+	}
 	if planned.IsPresent() {
 		// The Responses encoder admits only named-effort/absence variants.
 		// Budget/off targets are Chat-native controls; reaching this

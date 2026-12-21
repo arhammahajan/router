@@ -66,6 +66,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 	}
 	headers := transport.OutboundHeaders(r.Header, p, config.DialectOpenAIResponses, dest, sess.ID, sess.Has)
 
+	applySessionPromptCacheKey(gen, p, sess)
 	first := *gen
 	first.Stream = false
 	upstreamBody1, rerr := protocol.EncodeChatRequest(&first, planned, model.Upstream)
@@ -189,6 +190,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 		TopP:              gen.TopP,
 		ParallelToolCalls: gen.ParallelToolCalls,
 		Reasoning:         gen.Reasoning,
+		PromptCacheKey:    gen.PromptCacheKey,
 	}
 	upstreamBody2, rerr := protocol.EncodeChatRequest(gen2, planned, model.Upstream)
 	if rerr != nil {
