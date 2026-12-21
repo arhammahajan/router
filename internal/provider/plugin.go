@@ -30,6 +30,13 @@ var Dialects = []string{
 	DialectGemini,
 }
 
+// Policies for filtering inbound anthropic-beta request headers per provider.
+const (
+	AnthropicBetaPassthrough = "passthrough"
+	AnthropicBetaDrop        = "drop"
+	AnthropicBetaAllowlist   = "allowlist"
+)
+
 // UnauthenticatedUpstreamKey is sent when a provider config has no key,
 // using a placeholder to avoid sending an empty credential.
 const UnauthenticatedUpstreamKey = "router-no-auth"
@@ -94,8 +101,14 @@ type Spec struct {
 	// FirstByteTimeout bounds the wait from dispatch until the first byte of
 	// a stream body including response headers (seconds; 0 = disabled).
 	FirstByteTimeout float64
-	Lossy            bool // compatibility = "lossy" (or legacy drop_params = true)
-	SessionHeader    string
+	// AnthropicBeta controls filtering of inbound anthropic-beta request
+	// headers: ""/"passthrough" (default), "drop", or "allowlist".
+	AnthropicBeta string
+	// AnthropicBetaAllow lists permitted beta tokens when AnthropicBeta is
+	// "allowlist". Nil otherwise.
+	AnthropicBetaAllow []string
+	Lossy              bool // compatibility = "lossy" (or legacy drop_params = true)
+	SessionHeader      string
 	// Session affinity routing: SessionHeader plus an ordered subset of the
 	// reviewed native source headers, an optional prompt_cache_key fallback,
 	// optional translated-body prompt_cache_key emission, and omit|reject
@@ -123,6 +136,15 @@ func (p *Spec) EffectiveKey() string {
 // IsLossy reports whether the provider opts into diagnosed approximation.
 func (p *Spec) IsLossy() bool {
 	return p != nil && p.Lossy
+}
+
+// EffectiveAnthropicBeta returns the provider's anthropic-beta filtering
+// policy, defaulting empty values to AnthropicBetaPassthrough.
+func (p *Spec) EffectiveAnthropicBeta() string {
+	if p == nil || p.AnthropicBeta == "" {
+		return AnthropicBetaPassthrough
+	}
+	return p.AnthropicBeta
 }
 
 // SupportsDialect reports whether the provider natively accepts dialect.
@@ -176,47 +198,54 @@ type CommonConfig struct {
 	HasStreamIdleTimeout bool
 	FirstByteTimeout     float64
 	HasFirstByteTimeout  bool
+	AnthropicBeta        string
+	AnthropicBetaAllow   []string
+	HasAnthropicBeta     bool
 }
 
 // LocalServer is one validated local discovery server from [providers.llama_cpp],
 // [providers.strata], or [providers.basalt].
 type LocalServer struct {
-	Name              string
-	ExplicitName      bool
-	URL               string // probe URL, trailing slash and /v1 stripped
-	BaseURL           string // generation URL, with /v1 suffix
-	APIKey            string
-	AuthHeader        string
-	Headers           map[string]string
-	Timeout           float64 // generation timeout (default 600.0)
-	StreamIdleTimeout float64 // per-read idle timeout after first byte (0 = disabled)
-	FirstByteTimeout  float64 // dispatch-to-first-byte timeout (0 = disabled)
-	ProbeTimeout      float64 // discovery probe timeout (default 2.0)
-	RefreshSeconds    float64 // discovery refresh cadence (default 30.0)
-	Kind              string  // KindLlamaCpp, KindStrata, or KindBasalt
-	Prefix            string
-	ExposeAliases     bool
-	Lossy             bool
-	CompatibilityRaw  string
-	ContextFallback   *int64
-	LimitOverrides    map[string]map[string]*int64
+	Name               string
+	ExplicitName       bool
+	URL                string // probe URL, trailing slash and /v1 stripped
+	BaseURL            string // generation URL, with /v1 suffix
+	APIKey             string
+	AuthHeader         string
+	Headers            map[string]string
+	Timeout            float64 // generation timeout (default 600.0)
+	StreamIdleTimeout  float64 // per-read idle timeout after first byte (0 = disabled)
+	FirstByteTimeout   float64 // dispatch-to-first-byte timeout (0 = disabled)
+	AnthropicBeta      string
+	AnthropicBetaAllow []string
+	ProbeTimeout       float64 // discovery probe timeout (default 2.0)
+	RefreshSeconds     float64 // discovery refresh cadence (default 30.0)
+	Kind               string  // KindLlamaCpp, KindStrata, or KindBasalt
+	Prefix             string
+	ExposeAliases      bool
+	Lossy              bool
+	CompatibilityRaw   string
+	ContextFallback    *int64
+	LimitOverrides     map[string]map[string]*int64
 }
 
 // CLIProxySpec is the validated [providers.cliproxyapi] configuration.
 type CLIProxySpec struct {
-	BaseURL           string
-	APIKey            string
-	ConfigPath        string
-	Lossy             bool
-	Passthrough       bool
-	CompatibilityRaw  string
-	RefreshSeconds    float64
-	ProbeTimeout      float64
-	AuthHeader        string
-	Headers           map[string]string
-	Timeout           float64
-	StreamIdleTimeout float64
-	FirstByteTimeout  float64
+	BaseURL            string
+	APIKey             string
+	ConfigPath         string
+	Lossy              bool
+	Passthrough        bool
+	CompatibilityRaw   string
+	RefreshSeconds     float64
+	ProbeTimeout       float64
+	AuthHeader         string
+	Headers            map[string]string
+	Timeout            float64
+	StreamIdleTimeout  float64
+	FirstByteTimeout   float64
+	AnthropicBeta      string
+	AnthropicBetaAllow []string
 }
 
 // Provider builds the runtime Spec for this CLIProxyAPI configuration.
@@ -233,38 +262,42 @@ func (c *CLIProxySpec) Provider() *Spec {
 		supported = []string{DialectOpenAIChat, DialectOpenAIResponses, DialectAnthropic}
 	}
 	return &Spec{
-		Name:              CLIProxyAPIProviderName,
-		Kind:              KindCLIProxyAPI,
-		DefaultDialect:    DialectOpenAIChat,
-		SupportedDialects: supported,
-		BaseURL:           c.BaseURL,
-		APIKey:            c.APIKey,
-		AuthHeader:        c.AuthHeader,
-		Headers:           CopyHeaders(c.Headers),
-		Timeout:           timeout,
-		StreamIdleTimeout: c.StreamIdleTimeout,
-		FirstByteTimeout:  c.FirstByteTimeout,
-		Lossy:             c.Lossy,
-		LitellmProvider:   "openai",
-		CompatibilityRaw:  c.CompatibilityRaw,
+		Name:               CLIProxyAPIProviderName,
+		Kind:               KindCLIProxyAPI,
+		DefaultDialect:     DialectOpenAIChat,
+		SupportedDialects:  supported,
+		BaseURL:            c.BaseURL,
+		APIKey:             c.APIKey,
+		AuthHeader:         c.AuthHeader,
+		Headers:            CopyHeaders(c.Headers),
+		Timeout:            timeout,
+		StreamIdleTimeout:  c.StreamIdleTimeout,
+		FirstByteTimeout:   c.FirstByteTimeout,
+		AnthropicBeta:      c.AnthropicBeta,
+		AnthropicBetaAllow: CopyStrings(c.AnthropicBetaAllow),
+		Lossy:              c.Lossy,
+		LitellmProvider:    "openai",
+		CompatibilityRaw:   c.CompatibilityRaw,
 	}
 }
 
 // BifrostSpec is the validated [providers.bifrost] configuration.
 type BifrostSpec struct {
-	BaseURL           string
-	APIKey            string
-	ConfigPath        string
-	Lossy             bool
-	Passthrough       bool
-	CompatibilityRaw  string
-	RefreshSeconds    float64
-	ProbeTimeout      float64
-	AuthHeader        string
-	Headers           map[string]string
-	Timeout           float64
-	StreamIdleTimeout float64
-	FirstByteTimeout  float64
+	BaseURL            string
+	APIKey             string
+	ConfigPath         string
+	Lossy              bool
+	Passthrough        bool
+	CompatibilityRaw   string
+	RefreshSeconds     float64
+	ProbeTimeout       float64
+	AuthHeader         string
+	Headers            map[string]string
+	Timeout            float64
+	StreamIdleTimeout  float64
+	FirstByteTimeout   float64
+	AnthropicBeta      string
+	AnthropicBetaAllow []string
 }
 
 // Provider builds the runtime Spec for this Bifrost configuration.
@@ -281,20 +314,22 @@ func (b *BifrostSpec) Provider() *Spec {
 		supported = []string{DialectOpenAIChat, DialectOpenAIResponses, DialectAnthropic}
 	}
 	return &Spec{
-		Name:              BifrostProviderName,
-		Kind:              KindBifrost,
-		DefaultDialect:    DialectOpenAIChat,
-		SupportedDialects: supported,
-		BaseURL:           b.BaseURL,
-		APIKey:            b.APIKey,
-		AuthHeader:        b.AuthHeader,
-		Headers:           CopyHeaders(b.Headers),
-		Timeout:           timeout,
-		StreamIdleTimeout: b.StreamIdleTimeout,
-		FirstByteTimeout:  b.FirstByteTimeout,
-		Lossy:             b.Lossy,
-		LitellmProvider:   "openai",
-		CompatibilityRaw:  b.CompatibilityRaw,
+		Name:               BifrostProviderName,
+		Kind:               KindBifrost,
+		DefaultDialect:     DialectOpenAIChat,
+		SupportedDialects:  supported,
+		BaseURL:            b.BaseURL,
+		APIKey:             b.APIKey,
+		AuthHeader:         b.AuthHeader,
+		Headers:            CopyHeaders(b.Headers),
+		Timeout:            timeout,
+		StreamIdleTimeout:  b.StreamIdleTimeout,
+		FirstByteTimeout:   b.FirstByteTimeout,
+		AnthropicBeta:      b.AnthropicBeta,
+		AnthropicBetaAllow: CopyStrings(b.AnthropicBetaAllow),
+		Lossy:              b.Lossy,
+		LitellmProvider:    "openai",
+		CompatibilityRaw:   b.CompatibilityRaw,
 	}
 }
 

@@ -233,6 +233,9 @@ func copyProvider(p *config.Provider) *config.Provider {
 	if p.SessionSourceHeaders != nil {
 		out.SessionSourceHeaders = append([]string{}, p.SessionSourceHeaders...)
 	}
+	if p.AnthropicBetaAllow != nil {
+		out.AnthropicBetaAllow = append([]string(nil), p.AnthropicBetaAllow...)
+	}
 	if p.CountTokens != nil {
 		b := *p.CountTokens
 		out.CountTokens = &b

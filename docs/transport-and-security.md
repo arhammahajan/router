@@ -10,6 +10,8 @@ Upstream requests always use the credential configured for the provider, with su
 
 Header forwarding depends on whether the route is native or bridged. Native requests forward all reviewed inbound headers, including on Gemini native routes. Bridged requests forward only destination-dialect opt-in headers. The router forwards `anthropic-version` and `anthropic-beta` toward Anthropic upstreams, `openai-beta` toward Chat or Responses upstreams, and no opt-in headers toward Gemini upstreams.
 
+Inbound `anthropic-beta` values are filtered per provider via `anthropic_beta` (default `"passthrough"`): `"passthrough"` forwards inbound values unchanged, `"drop"` strips inbound `anthropic-beta` completely, and `"allowlist"` (paired with `anthropic_beta_allow`) splits comma-separated tokens across all inbound `anthropic-beta` header fields, trims whitespace, keeps only listed tokens (deduplicated in first-seen order), and omits the header when no tokens remain. The policy applies uniformly across native Anthropic passthrough (including CLIProxyAPI, Bifrost, and local fleet passthrough paths), translated requests whose destination is Anthropic, route-level `dialect = "anthropic"` overrides, and Anthropic `count_tokens`, without modifying native request bodies. Trusted static provider `headers` still take precedence over inbound headers, and dropped beta tokens are never logged.
+
 In all paths, the router drops the following inbound headers:
 
 - Headers nominated by the `Connection` header

@@ -157,6 +157,8 @@ func cacheIdentity(cfg *config.Config) string {
 		Timeout             float64           `json:"timeout"`
 		StreamIdleTimeout   float64           `json:"stream_idle_timeout,omitempty"`
 		FirstByteTimeout    float64           `json:"first_byte_timeout,omitempty"`
+		AnthropicBeta       string            `json:"anthropic_beta,omitempty"`
+		AnthropicBetaAllow  []string          `json:"anthropic_beta_allow,omitempty"`
 		Lossy               bool              `json:"lossy"`
 		AuthHeader          string            `json:"auth_header"`
 		LitellmProvider     string            `json:"litellm_provider"`
@@ -187,12 +189,17 @@ func cacheIdentity(cfg *config.Config) string {
 			b := *p.CountTokens
 			countTokens = &b
 		}
+		betaMode := p.AnthropicBeta
+		if betaMode == config.AnthropicBetaPassthrough {
+			betaMode = ""
+		}
 		providers[n] = providerView{
 			Kind: p.Kind, DefaultDialect: p.DefaultDialect,
 			SupportedDialects: append([]string(nil), p.SupportedDialects...),
 			BaseURL:           p.BaseURL, APIKey: p.APIKey, CountTokens: countTokens,
 			Headers: copyStrMap(p.Headers), Timeout: p.Timeout,
 			StreamIdleTimeout: p.StreamIdleTimeout, FirstByteTimeout: p.FirstByteTimeout,
+			AnthropicBeta: betaMode, AnthropicBetaAllow: append([]string(nil), p.AnthropicBetaAllow...),
 			Lossy:      p.Lossy,
 			AuthHeader: p.AuthHeader, LitellmProvider: p.LitellmProvider,
 			TranslatedHeaders: copyStrMap(p.TranslatedHeaders),
@@ -221,22 +228,24 @@ func cacheIdentity(cfg *config.Config) string {
 		cat = &catalogView{URL: cfg.Catalog.URL, Headers: copyStrMap(cfg.Catalog.Headers), ModelProviders: copyStrMap(cfg.Catalog.ModelProviders), Rules: rules, MetadataSource: cfg.Catalog.MetadataSource}
 	}
 	type llamaServerView struct {
-		URL               string                       `json:"url"`
-		Name              string                       `json:"name"`
-		Kind              string                       `json:"kind,omitempty"`
-		APIKey            string                       `json:"api_key"`
-		AuthHeader        string                       `json:"auth_header,omitempty"`
-		Headers           map[string]string            `json:"headers"`
-		Timeout           float64                      `json:"timeout,omitempty"`
-		StreamIdleTimeout float64                      `json:"stream_idle_timeout,omitempty"`
-		FirstByteTimeout  float64                      `json:"first_byte_timeout,omitempty"`
-		ProbeTimeout      float64                      `json:"probe_timeout,omitempty"`
-		Prefix            string                       `json:"prefix,omitempty"`
-		ExposeAliases     bool                         `json:"expose_aliases,omitempty"`
-		CompatibilityRaw  string                       `json:"compatibility,omitempty"`
-		Lossy             bool                         `json:"lossy,omitempty"`
-		Fallback          *int64                       `json:"context_fallback,omitempty"`
-		Overrides         map[string]map[string]*int64 `json:"limit_overrides,omitempty"`
+		URL                string                       `json:"url"`
+		Name               string                       `json:"name"`
+		Kind               string                       `json:"kind,omitempty"`
+		APIKey             string                       `json:"api_key"`
+		AuthHeader         string                       `json:"auth_header,omitempty"`
+		Headers            map[string]string            `json:"headers"`
+		Timeout            float64                      `json:"timeout,omitempty"`
+		StreamIdleTimeout  float64                      `json:"stream_idle_timeout,omitempty"`
+		FirstByteTimeout   float64                      `json:"first_byte_timeout,omitempty"`
+		AnthropicBeta      string                       `json:"anthropic_beta,omitempty"`
+		AnthropicBetaAllow []string                     `json:"anthropic_beta_allow,omitempty"`
+		ProbeTimeout       float64                      `json:"probe_timeout,omitempty"`
+		Prefix             string                       `json:"prefix,omitempty"`
+		ExposeAliases      bool                         `json:"expose_aliases,omitempty"`
+		CompatibilityRaw   string                       `json:"compatibility,omitempty"`
+		Lossy              bool                         `json:"lossy,omitempty"`
+		Fallback           *int64                       `json:"context_fallback,omitempty"`
+		Overrides          map[string]map[string]*int64 `json:"limit_overrides,omitempty"`
 	}
 	type llamaView struct {
 		Servers []llamaServerView `json:"servers"`
@@ -280,12 +289,18 @@ func cacheIdentity(cfg *config.Config) string {
 				v := *s.ContextFallback
 				sfb = &v
 			}
+			sBetaMode := s.AnthropicBeta
+			if sBetaMode == config.AnthropicBetaPassthrough {
+				sBetaMode = ""
+			}
 			lv.Servers = append(lv.Servers, llamaServerView{
 				URL: s.URL, Name: s.Name, Kind: s.Kind, APIKey: s.APIKey,
 				AuthHeader: s.AuthHeader, Headers: copyStrMap(s.Headers),
 				Timeout: s.Timeout, StreamIdleTimeout: s.StreamIdleTimeout,
-				FirstByteTimeout: s.FirstByteTimeout, ProbeTimeout: s.ProbeTimeout,
-				Prefix: s.Prefix, ExposeAliases: s.ExposeAliases,
+				FirstByteTimeout: s.FirstByteTimeout, AnthropicBeta: sBetaMode,
+				AnthropicBetaAllow: append([]string(nil), s.AnthropicBetaAllow...),
+				ProbeTimeout:       s.ProbeTimeout,
+				Prefix:             s.Prefix, ExposeAliases: s.ExposeAliases,
 				CompatibilityRaw: s.CompatibilityRaw, Lossy: s.Lossy,
 				Fallback: sfb, Overrides: copyOverrides(s.LimitOverrides),
 			})

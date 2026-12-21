@@ -70,20 +70,22 @@ func (l *LlamaConfig) LlamaProviders() map[string]*Provider {
 			dialects = []string{DialectOpenAIChat, DialectOpenAIResponses, DialectAnthropic}
 		}
 		out[s.Name] = &Provider{
-			Name:              s.Name,
-			Kind:              kind,
-			DefaultDialect:    DialectOpenAIChat,
-			SupportedDialects: dialects,
-			BaseURL:           base,
-			APIKey:            s.APIKey,
-			AuthHeader:        s.AuthHeader,
-			Headers:           provider.CopyHeaders(s.Headers),
-			Timeout:           timeout,
-			StreamIdleTimeout: s.StreamIdleTimeout,
-			FirstByteTimeout:  s.FirstByteTimeout,
-			Lossy:             lossy,
-			LitellmProvider:   "openai",
-			CompatibilityRaw:  compat,
+			Name:               s.Name,
+			Kind:               kind,
+			DefaultDialect:     DialectOpenAIChat,
+			SupportedDialects:  dialects,
+			BaseURL:            base,
+			APIKey:             s.APIKey,
+			AuthHeader:         s.AuthHeader,
+			Headers:            provider.CopyHeaders(s.Headers),
+			Timeout:            timeout,
+			StreamIdleTimeout:  s.StreamIdleTimeout,
+			FirstByteTimeout:   s.FirstByteTimeout,
+			AnthropicBeta:      s.AnthropicBeta,
+			AnthropicBetaAllow: provider.CopyStrings(s.AnthropicBetaAllow),
+			Lossy:              lossy,
+			LitellmProvider:    "openai",
+			CompatibilityRaw:   compat,
 		}
 	}
 	return out

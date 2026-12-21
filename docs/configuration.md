@@ -103,7 +103,8 @@ api_key = "replace-this-proxy-key"
 
 `[providers.cliproxyapi]` accepts all shared `[providers.<name>]` common fields
 (`base_url`, `api_key`, `api_key_env`, `api_key_file`, `auth_header`, `headers`,
-`compatibility`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`) plus these CLIProxyAPI-specific keys:
+`compatibility`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`,
+`anthropic_beta`, `anthropic_beta_allow`) plus these CLIProxyAPI-specific keys:
 
 | Key | Description |
 | --- | --- |
@@ -174,7 +175,8 @@ base_url = "http://127.0.0.1:8080/v1"
 
 `[providers.bifrost]` accepts all shared `[providers.<name>]` common fields
 (`base_url`, `api_key`, `api_key_env`, `api_key_file`, `auth_header`, `headers`,
-`compatibility`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`) plus these Bifrost-specific keys:
+`compatibility`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`,
+`anthropic_beta`, `anthropic_beta_allow`) plus these Bifrost-specific keys:
 
 | Key | Description |
 | --- | --- |
@@ -229,6 +231,8 @@ Every `[providers.<name>]` table (built-in or custom) accepts these common field
 | `timeout` | Upstream generation request timeout in seconds. Defaults to `600` (`600s`). For discovery-backed providers (`cliproxyapi`, `bifrost`, `llama_cpp`, `strata`, `basalt`), `timeout` bounds generation requests while `probe_timeout` separately bounds discovery probes. |
 | `stream_idle_timeout` | Optional per-read idle timeout in seconds for streaming responses once the upstream body has produced its first byte. Defaults to `0` (disabled). When set, must be a positive finite number not larger than `timeout`. The timer runs only while blocked waiting on an upstream read, so slow downstream consumers and long pre-first-byte reasoning pauses never trip it. |
 | `first_byte_timeout` | Optional timeout in seconds from dispatch until the first byte of a streaming response body (including response headers), clamped to the remaining absolute `[retry] deadline`. Defaults to `0` (disabled). When set, must be a positive finite number not larger than `timeout`. |
+| `anthropic_beta` | Optional policy for filtering inbound `anthropic-beta` request headers. Supported values are `passthrough` (default, leaves existing behavior unchanged), `drop` (removes inbound `anthropic-beta`), and `allowlist` (keeps only tokens listed in `anthropic_beta_allow`, filtering the comma-separated header value token-by-token, trimming whitespace, deduplicating in first-seen order, and omitting the header when nothing remains). Applies on native Anthropic passthrough, translated requests targeting Anthropic, route-level `dialect = "anthropic"` overrides, and `count_tokens`. Static provider `headers` still override inbound headers. |
+| `anthropic_beta_allow` | Required non-empty array of beta token strings when `anthropic_beta = "allowlist"`; rejected at startup with any other `anthropic_beta` mode (or when `anthropic_beta` is omitted). Each token must be unique and match `^[A-Za-z0-9][A-Za-z0-9._-]*$` (up to 256 characters, no whitespace, commas, or wildcards). |
 
 ### Custom provider fields
 
@@ -447,7 +451,7 @@ given.
 | Key | Description |
 | --- | --- |
 | `base_url` | Single local server URL. Cannot be combined with `servers` or `ports`. |
-| `servers`, `ports` | Configured local servers and ports to probe. Each server entry accepts `url`, `name`, `headers`, `auth_header`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`, `api_key`, `api_key_env`, and `api_key_file`. |
+| `servers`, `ports` | Configured local servers and ports to probe. Each server entry accepts `url`, `name`, `headers`, `auth_header`, `timeout`, `stream_idle_timeout`, `first_byte_timeout`, `anthropic_beta`, `anthropic_beta_allow`, `api_key`, `api_key_env`, and `api_key_file`. |
 | `headers`, `auth_header`, `api_key`, `api_key_env`, `api_key_file` | Trusted fleet-wide headers, auth header override, and credentials applied to all probes and generation requests unless overridden per server. |
 | `prefix` | Optional prefix added to discovered model names. Defaults to `""` (empty) for `llama_cpp`, `strata`, and `basalt`. |
 | `aliases` | Optional boolean exposing unprefixed aliases for discovered models. Defaults to `true`. |

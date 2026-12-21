@@ -37,6 +37,13 @@ const (
 	DialectGemini          = provider.DialectGemini
 )
 
+// Policies for filtering inbound anthropic-beta request headers per provider.
+const (
+	AnthropicBetaPassthrough = provider.AnthropicBetaPassthrough
+	AnthropicBetaDrop        = provider.AnthropicBetaDrop
+	AnthropicBetaAllowlist   = provider.AnthropicBetaAllowlist
+)
+
 // UnauthenticatedUpstreamKey is sent when a provider config has no key,
 // using a placeholder to avoid sending an empty credential.
 const UnauthenticatedUpstreamKey = provider.UnauthenticatedUpstreamKey
