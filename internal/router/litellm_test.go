@@ -27,6 +27,23 @@ func syntheticLiteLLMSnapshot(t *testing.T) *litellm.Snapshot {
 			MaxOutputTokens:   22222,
 			SupportsReasoning: &tr,
 		},
+		"opencode_go/gpt-4o": {
+			Provider:        "opencode_go",
+			MaxInputTokens:  128000,
+			MaxOutputTokens: 16384,
+			DeprecationDate: "2027-01-14",
+		},
+		"opencode_go/gemini-4-argon": {
+			Provider:        "opencode_go",
+			MaxInputTokens:  1048576,
+			MaxOutputTokens: 65536,
+		},
+		"gemini/gemini-4-argon": {
+			Provider:        "gemini",
+			MaxInputTokens:  1048576,
+			MaxOutputTokens: 65536,
+			DeprecationDate: "2026-12-15",
+		},
 		"gpt-4o": {
 			Provider:        "openai",
 			MaxInputTokens:  128000,
@@ -128,8 +145,11 @@ func TestCatalogLiteLLMFallbackPrecedenceAndPrefixStrip(t *testing.T) {
 		t.Fatalf("operator override must win over LiteLLM reasoning.supported: %v", sonnetReas)
 	}
 	litSrc := sonnetWire["sources"].(map[string]any)["litellm"].(map[string]any)
-	if litSrc["model_source"] != "claude-sonnet-4-5" || litSrc["repository_revision"] != "deadbeef1234" || litSrc["deprecation_date"] != "2026-11-30" {
+	if litSrc["model_source"] != "claude-sonnet-4-5" || litSrc["repository_revision"] != "deadbeef1234" {
 		t.Fatalf("unexpected litellm provenance: %v", litSrc)
+	}
+	if _, hasDep := litSrc["deprecation_date"]; hasDep {
+		t.Fatalf("stripped bare fallback must not carry another reseller's deprecation_date: %v", litSrc)
 	}
 
 	// 4. Undocumented prefix stays unknown.
@@ -155,15 +175,24 @@ func TestSnapshotDeprecationWarnings(t *testing.T) {
 			"up": {Name: "up", DefaultDialect: config.DialectOpenAIChat, BaseURL: "http://127.0.0.1:9"},
 		},
 		Models: []config.Model{
-			{Name: "active-past", Provider: "up", Upstream: "anthropic/claude-sonnet-4-5"},
+			// Exact match with past deprecation -> warns.
+			{Name: "active-past", Provider: "up", Upstream: "claude-sonnet-4-5"},
+			// Stripped bare fallback to a different reseller (opencode-go -> bare anthropic) -> must NOT warn.
+			{Name: "reseller-stripped-fallback", Provider: "up", Upstream: "opencode-go/claude-sonnet-4-5"},
+			// Disabled route -> must NOT warn.
 			{Name: "disabled-past", Provider: "up", Upstream: "claude-sonnet-4-5", Disabled: true},
+			// Far-future deprecation -> must NOT warn.
 			{Name: "active-far", Provider: "up", Upstream: "future-model"},
 		},
 	}
 	reg := NewRegistry(cfg)
 	reg.SetLiteLLMSnapshot(syntheticLiteLLMSnapshot(t))
 	if err := commitCatalogShim(reg, []CatalogEntry{
+		// Namespace match (opencode-go/gpt-4o -> opencode_go/gpt-4o) with soon deprecation -> warns.
 		{Name: "opencode-go/gpt-4o", Provider: "up", Upstream: "opencode-go/gpt-4o"},
+		// Namespace match (opencode-go/gemini-4-argon -> opencode_go/gemini-4-argon, no deprecation)
+		// must NOT inherit deprecation from gemini/gemini-4-argon.
+		{Name: "opencode-go/gemini-4-argon", Provider: "up", Upstream: "opencode-go/gemini-4-argon"},
 	}, nil, 1000); err != nil {
 		t.Fatal(err)
 	}
@@ -171,12 +200,12 @@ func TestSnapshotDeprecationWarnings(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	warnings := reg.Current().DeprecationWarnings(now)
 	if len(warnings) != 2 {
-		t.Fatalf("expected 2 deprecation warnings (static past + catalog soon), got %d: %+v", len(warnings), warnings)
+		t.Fatalf("expected 2 deprecation warnings (exact static past + namespace catalog soon), got %d: %+v", len(warnings), warnings)
 	}
 	if warnings[0].Route != "active-past" || warnings[0].Source != "static" || warnings[0].Status != "deprecated" || warnings[0].LiteLLMModel != "claude-sonnet-4-5" {
 		t.Fatalf("unexpected first warning: %+v", warnings[0])
 	}
-	if warnings[1].Route != "opencode-go/gpt-4o" || warnings[1].Source != "catalog" || warnings[1].Status != "deprecating_soon" || warnings[1].DaysUntil != 24 {
+	if warnings[1].Route != "opencode-go/gpt-4o" || warnings[1].Source != "catalog" || warnings[1].Status != "deprecating_soon" || warnings[1].LiteLLMModel != "opencode_go/gpt-4o" || warnings[1].DaysUntil != 24 {
 		t.Fatalf("unexpected second warning: %+v", warnings[1])
 	}
 }

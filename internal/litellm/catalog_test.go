@@ -28,9 +28,9 @@ func TestEmbeddedSnapshotIntegrityAndKnownModels(t *testing.T) {
 	}
 
 	// Spot-check real models in the checked-in snapshot.
-	key, claude, ok := snap.Lookup("opencode-go/claude-sonnet-4-5")
-	if !ok || key != "claude-sonnet-4-5" {
-		t.Fatalf("opencode-go/claude-sonnet-4-5 lookup = (%q, %v), want claude-sonnet-4-5", key, ok)
+	key, claude, kind := snap.LookupMatch("opencode-go/claude-sonnet-4-5")
+	if kind != MatchStripped || key != "claude-sonnet-4-5" {
+		t.Fatalf("opencode-go/claude-sonnet-4-5 lookup = (%q, %v), want (claude-sonnet-4-5, MatchStripped)", key, kind)
 	}
 	if claude.MaxInputTokens != 200000 || claude.MaxOutputTokens != 64000 {
 		t.Fatalf("unexpected claude-sonnet-4-5 limits: in=%d out=%d", claude.MaxInputTokens, claude.MaxOutputTokens)
@@ -40,6 +40,40 @@ func TestEmbeddedSnapshotIntegrityAndKnownModels(t *testing.T) {
 	}
 	if claude.Pricing == nil || claude.Pricing.CacheWrite1h == nil || *claude.Pricing.CacheWrite1h <= 0 {
 		t.Fatalf("expected 1h cache write pricing on claude-sonnet-4-5: %+v", claude.Pricing)
+	}
+
+	// Real snapshot namespace mapping: opencode-go/<id> -> opencode_go/<id>
+	// takes precedence over bare first-party keys and resolves opencode_go-only entries.
+	key, hy4, kind := snap.LookupMatch("opencode-go/hy4-flash")
+	if kind != MatchNamespace || key != "opencode_go/hy4-flash" || hy4.Provider != "opencode_go" {
+		t.Fatalf("opencode-go/hy4-flash = (%q, prov=%q, kind=%v), want opencode_go/hy4-flash MatchNamespace", key, hy4.Provider, kind)
+	}
+	if hy4.MaxInputTokens != 983040 || hy4.MaxOutputTokens != 65536 {
+		t.Fatalf("unexpected opencode_go/hy4-flash limits: in=%d out=%d", hy4.MaxInputTokens, hy4.MaxOutputTokens)
+	}
+	key, haiku, kind := snap.LookupMatch("opencode-go/claude-haiku-5-5")
+	if kind != MatchNamespace || key != "opencode_go/claude-haiku-5-5" || haiku.Provider != "opencode_go" {
+		t.Fatalf("opencode-go/claude-haiku-5-5 must match opencode_go namespace over bare anthropic: key=%q prov=%q kind=%v", key, haiku.Provider, kind)
+	}
+	for _, prodID := range []string{
+		"opencode-go/hy4-flash",
+		"opencode-go/deepseek-v4.1-flash",
+		"opencode-go/glm-5.3",
+		"opencode-go/kimi-k3.1-pro",
+		"opencode-go/gemini-4-argon",
+		"opencode-go/qwen3.8-flash",
+		"opencode-go/minimax-m4",
+		"opencode-go/claude-haiku-5-5",
+		"opencode-go/gpt-6-luna",
+	} {
+		wantKey := "opencode_go/" + strings.TrimPrefix(prodID, "opencode-go/")
+		gotKey, m, gotKind := snap.LookupMatch(prodID)
+		if gotKind != MatchNamespace || gotKey != wantKey || m.Provider != "opencode_go" {
+			t.Fatalf("%s: got (%q, prov=%q, kind=%v), want (%q, opencode_go, MatchNamespace)", prodID, gotKey, m.Provider, gotKind, wantKey)
+		}
+		if m.DeprecationDate != "" {
+			t.Fatalf("%s unexpectedly carries deprecation_date %q", prodID, m.DeprecationDate)
+		}
 	}
 
 	// Long-context tier model: gemini/gemini-2.5-pro has >200k tier.
@@ -210,34 +244,52 @@ func TestParseRawRejectsInvalid(t *testing.T) {
 func TestConservativeLookupAndPrefixStrip(t *testing.T) {
 	tr := true
 	snap, err := NewSnapshot(map[string]Model{
-		"gpt-4o":                {Provider: "openai", MaxInputTokens: 128000, MaxOutputTokens: 16384},
-		"claude-sonnet-4-5":     {Provider: "anthropic", MaxInputTokens: 200000, SupportsReasoning: &tr},
-		"gemini/gemini-2.5-pro": {Provider: "gemini", MaxInputTokens: 1048576},
-		"gemini-2.5-pro":        {Provider: "vertex_ai", MaxInputTokens: 1048576},
+		"gpt-4o":                       {Provider: "openai", MaxInputTokens: 128000, MaxOutputTokens: 16384},
+		"claude-sonnet-4-5":            {Provider: "anthropic", MaxInputTokens: 200000, SupportsReasoning: &tr},
+		"claude-haiku-5-5":             {Provider: "anthropic", MaxInputTokens: 200000, MaxOutputTokens: 64000},
+		"opencode_go/claude-haiku-5-5": {Provider: "opencode_go", MaxInputTokens: 1000000, MaxOutputTokens: 128000},
+		"opencode_go/hy4-flash":        {Provider: "opencode_go", MaxInputTokens: 983040, MaxOutputTokens: 65536},
+		"gemini/gemini-2.5-pro":        {Provider: "gemini", MaxInputTokens: 1048576},
+		"gemini-2.5-pro":               {Provider: "vertex_ai", MaxInputTokens: 1048576},
 	}, Provenance{SchemaVersion: 1, SourceURL: DefaultSourceURL, LiteLLMCommit: "abc", RetrievedDate: "2026-12-21", TrimmedSHA256: "deadbeef"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Exact match wins before any stripping.
-	if k, m, ok := snap.Lookup("gemini/gemini-2.5-pro"); !ok || k != "gemini/gemini-2.5-pro" || m.Provider != "gemini" {
-		t.Fatalf("exact match must win over stripped: k=%q prov=%q ok=%v", k, m.Provider, ok)
+	// Exact match wins before any namespace mapping or stripping.
+	if k, m, kind := snap.LookupMatch("gemini/gemini-2.5-pro"); kind != MatchExact || k != "gemini/gemini-2.5-pro" || m.Provider != "gemini" {
+		t.Fatalf("exact match must win over stripped: k=%q prov=%q kind=%v", k, m.Provider, kind)
 	}
-	// Gateway prefix strip: opencode-go/x -> x.
-	if k, _, ok := snap.Lookup("opencode-go/claude-sonnet-4-5"); !ok || k != "claude-sonnet-4-5" {
-		t.Fatalf("opencode-go prefix strip failed: k=%q ok=%v", k, ok)
+	// Namespace match takes precedence over bare key when both exist.
+	if k, m, kind := snap.LookupMatch("opencode-go/claude-haiku-5-5"); kind != MatchNamespace || k != "opencode_go/claude-haiku-5-5" || m.Provider != "opencode_go" || m.MaxInputTokens != 1000000 {
+		t.Fatalf("namespace must win over bare: k=%q prov=%q in=%d kind=%v", k, m.Provider, m.MaxInputTokens, kind)
+	}
+	// Namespace match resolves entries that have no bare key.
+	if k, m, kind := snap.LookupMatch("opencode-go/hy4-flash"); kind != MatchNamespace || k != "opencode_go/hy4-flash" || m.MaxInputTokens != 983040 {
+		t.Fatalf("namespace-only entry lookup failed: k=%q in=%d kind=%v", k, m.MaxInputTokens, kind)
+	}
+	// Gateway prefix strip fallback runs only when no namespace entry exists.
+	if k, _, kind := snap.LookupMatch("opencode-go/claude-sonnet-4-5"); kind != MatchStripped || k != "claude-sonnet-4-5" {
+		t.Fatalf("opencode-go prefix strip failed: k=%q kind=%v", k, kind)
 	}
 	// Vendor prefix strip: openai/gpt-4o -> gpt-4o.
-	if k, _, ok := snap.Lookup("openai/gpt-4o"); !ok || k != "gpt-4o" {
-		t.Fatalf("openai prefix strip failed: k=%q ok=%v", k, ok)
+	if k, _, kind := snap.LookupMatch("openai/gpt-4o"); kind != MatchStripped || k != "gpt-4o" {
+		t.Fatalf("openai prefix strip failed: k=%q kind=%v", k, kind)
 	}
-	// Gateway + vendor prefix strip: bifrost/openai/gpt-4o -> gpt-4o.
-	if k, _, ok := snap.Lookup("bifrost/openai/gpt-4o"); !ok || k != "gpt-4o" {
-		t.Fatalf("gateway+vendor prefix strip failed: k=%q ok=%v", k, ok)
+	// Transparent transport prefixes (cliproxyapi/bifrost) are not mapped as namespaces,
+	// but stripping them still reaches nested vendor/gateway entries.
+	if nsMap := DocumentedNamespaceMap(); len(nsMap["cliproxyapi"]) != 0 || len(nsMap["bifrost"]) != 0 {
+		t.Fatalf("transports must not appear in namespace map: %v", nsMap)
+	}
+	if k, _, kind := snap.LookupMatch("bifrost/openai/gpt-4o"); kind != MatchStripped || k != "gpt-4o" {
+		t.Fatalf("gateway+vendor prefix strip failed: k=%q kind=%v", k, kind)
+	}
+	if k, m, kind := snap.LookupMatch("cliproxyapi/opencode-go/hy4-flash"); kind != MatchStripped || k != "opencode_go/hy4-flash" || m.Provider != "opencode_go" {
+		t.Fatalf("transport strip to namespace entry failed: k=%q prov=%q kind=%v", k, m.Provider, kind)
 	}
 	// Gateway strip lands on exact vendor-prefixed LiteLLM key first.
-	if k, m, ok := snap.Lookup("cliproxyapi/gemini/gemini-2.5-pro"); !ok || k != "gemini/gemini-2.5-pro" || m.Provider != "gemini" {
-		t.Fatalf("gateway strip to vendor-prefixed key failed: k=%q prov=%q ok=%v", k, m.Provider, ok)
+	if k, m, kind := snap.LookupMatch("cliproxyapi/gemini/gemini-2.5-pro"); kind != MatchStripped || k != "gemini/gemini-2.5-pro" || m.Provider != "gemini" {
+		t.Fatalf("gateway strip to vendor-prefixed key failed: k=%q prov=%q kind=%v", k, m.Provider, kind)
 	}
 	// Undocumented prefix MUST NOT match.
 	if k, _, ok := snap.Lookup("custom-vendor/gpt-4o"); ok {

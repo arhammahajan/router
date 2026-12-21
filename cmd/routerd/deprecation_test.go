@@ -13,9 +13,9 @@ import (
 
 func TestLogDeprecationWarnings(t *testing.T) {
 	snap, err := litellm.NewSnapshot(map[string]litellm.Model{
-		"old-model":  {Provider: "openai", DeprecationDate: "2026-11-01"},
-		"soon-model": {Provider: "anthropic", DeprecationDate: "2027-01-05"},
-		"ok-model":   {Provider: "openai", DeprecationDate: "2028-01-01"},
+		"old-model":              {Provider: "openai", DeprecationDate: "2026-11-01"},
+		"opencode_go/soon-model": {Provider: "opencode_go", DeprecationDate: "2027-01-05"},
+		"ok-model":               {Provider: "openai", DeprecationDate: "2028-01-01"},
 	}, litellm.Provenance{
 		SchemaVersion: 1,
 		SourceURL:     litellm.DefaultSourceURL,
@@ -34,6 +34,7 @@ func TestLogDeprecationWarnings(t *testing.T) {
 		Models: []config.Model{
 			{Name: "r-old", Provider: "up", Upstream: "old-model"},
 			{Name: "r-soon", Provider: "up", Upstream: "opencode-go/soon-model"},
+			{Name: "r-stripped-no-warn", Provider: "up", Upstream: "opencode-go/old-model"},
 			{Name: "r-ok", Provider: "up", Upstream: "ok-model"},
 		},
 	}
@@ -51,8 +52,8 @@ func TestLogDeprecationWarnings(t *testing.T) {
 	if !strings.Contains(out, `route "r-soon"`) || !strings.Contains(out, "scheduled for deprecation on 2027-01-05 (in 15 days)") {
 		t.Fatalf("missing soon deprecation warning: %q", out)
 	}
-	if strings.Contains(out, "r-ok") {
-		t.Fatalf("far-future model must not warn: %q", out)
+	if strings.Contains(out, "r-ok") || strings.Contains(out, "r-stripped-no-warn") {
+		t.Fatalf("far-future or stripped-fallback model must not warn: %q", out)
 	}
 	if strings.Contains(out, "sk-never-log-this") {
 		t.Fatalf("warning leaked secret: %q", out)

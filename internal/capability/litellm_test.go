@@ -19,6 +19,13 @@ func testLiteLLMSnapshot(t *testing.T) *litellm.Snapshot {
 			SupportsReasoning: &tr,
 			DeprecationDate:   "2026-11-30",
 		},
+		"opencode_go/hy4-flash": {
+			Provider:          "opencode_go",
+			MaxInputTokens:    983040,
+			MaxOutputTokens:   65536,
+			SupportsReasoning: &tr,
+			DeprecationDate:   "2026-12-01",
+		},
 		"gpt-4o": {
 			Provider:          "openai",
 			MaxInputTokens:    128000,
@@ -46,8 +53,10 @@ func testLiteLLMSnapshot(t *testing.T) *litellm.Snapshot {
 
 func TestApplyLiteLLMFallbackFillsMissingAndSetsProvenance(t *testing.T) {
 	snap := testLiteLLMSnapshot(t)
+	// Exact match carries deprecation_date; namespace match carries deprecation_date;
+	// stripped bare-name fallback fills limits/reasoning but omits deprecation_date.
 	c := Empty("anthropic")
-	if !c.ApplyLiteLLMFallback("opencode-go/claude-sonnet-4-5", snap) {
+	if !c.ApplyLiteLLMFallback("claude-sonnet-4-5", snap) {
 		t.Fatal("expected ApplyLiteLLMFallback to apply")
 	}
 
@@ -86,7 +95,7 @@ func TestApplyLiteLLMFallbackFillsMissingAndSetsProvenance(t *testing.T) {
 		t.Fatalf("litellm must not invent budget capabilities: %v", budget)
 	}
 
-	// Provenance source must be present with full fields.
+	// Provenance source must be present with full fields on exact match.
 	src, ok := wire["sources"].(map[string]any)["litellm"].(map[string]any)
 	if !ok {
 		t.Fatalf("missing litellm source: %v", wire["sources"])
@@ -103,6 +112,35 @@ func TestApplyLiteLLMFallbackFillsMissingAndSetsProvenance(t *testing.T) {
 	// Static bundled fallback must not mark itself stale.
 	if src["stale"] != nil {
 		t.Fatalf("expected null stale on litellm fallback source, got %v", src["stale"])
+	}
+
+	// Namespace match carries deprecation_date from the matched reseller entry.
+	cNS := Empty("openai-chat")
+	if !cNS.ApplyLiteLLMFallback("opencode-go/hy4-flash", snap) {
+		t.Fatal("expected namespace match to apply")
+	}
+	nsRaw, _ := json.Marshal(Render(cNS, nil, StaticDiscovery(), 1800000000))
+	var nsWire map[string]any
+	_ = json.Unmarshal(nsRaw, &nsWire)
+	nsSrc := nsWire["sources"].(map[string]any)["litellm"].(map[string]any)
+	if nsSrc["model_source"] != "opencode_go/hy4-flash" || nsSrc["deprecation_date"] != "2026-12-01" {
+		t.Fatalf("namespace match provenance mismatch: %v", nsSrc)
+	}
+
+	// Stripped fallback fills limits/reasoning but must NOT carry another reseller's deprecation_date.
+	cStrip := Empty("anthropic")
+	if !cStrip.ApplyLiteLLMFallback("opencode-go/claude-sonnet-4-5", snap) {
+		t.Fatal("expected stripped fallback to apply limits/reasoning")
+	}
+	stripRaw, _ := json.Marshal(Render(cStrip, nil, StaticDiscovery(), 1800000000))
+	var stripWire map[string]any
+	_ = json.Unmarshal(stripRaw, &stripWire)
+	stripSrc := stripWire["sources"].(map[string]any)["litellm"].(map[string]any)
+	if stripSrc["model_source"] != "claude-sonnet-4-5" {
+		t.Fatalf("stripped fallback model_source = %v", stripSrc["model_source"])
+	}
+	if _, hasDep := stripSrc["deprecation_date"]; hasDep {
+		t.Fatalf("stripped fallback must not attach another reseller's deprecation_date: %v", stripSrc)
 	}
 }
 

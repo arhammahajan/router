@@ -40,8 +40,12 @@ func (s *Snapshot) DeprecationWarningsWithin(now time.Time, soonWindow time.Dura
 		if lookupID == "" {
 			lookupID = route
 		}
-		matchedKey, model, ok := s.litellm.Lookup(lookupID)
-		if !ok {
+		// Only exact and namespace-mapped matches may produce deprecation
+		// warnings: LiteLLM deprecation_date is per reseller entry, so a
+		// bare-name prefix-strip fallback to a different reseller's entry
+		// must never trigger a false-positive deprecation warning.
+		matchedKey, model, kind := s.litellm.LookupMatch(lookupID)
+		if kind != litellm.MatchExact && kind != litellm.MatchNamespace {
 			return
 		}
 		status, days, warn := model.DeprecationStatus(now, soonWindow)

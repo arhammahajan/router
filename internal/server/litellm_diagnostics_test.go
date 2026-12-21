@@ -18,7 +18,12 @@ func TestDiagnosticsExposesDeprecationsAndLiteLLMProvenance(t *testing.T) {
 
 	cfg := diagnosticsCfg("http://127.0.0.1:9/x", "http://127.0.0.1:9/y", "router-key-1")
 	cfg.Models = []config.Model{
-		{Name: "legacy-sonnet", Provider: "up", Upstream: "opencode-go/claude-sonnet-4-5"},
+		// Exact first-party match (deprecated in snapshot) -> warns.
+		{Name: "legacy-sonnet", Provider: "up", Upstream: "claude-sonnet-4-5"},
+		// Bare-name fallback from a different reseller -> must NOT warn.
+		{Name: "reseller-sonnet", Provider: "up", Upstream: "opencode-go/claude-sonnet-4-5"},
+		// Namespace match to opencode_go/gemini-4-argon (not deprecated) -> must NOT warn from gemini/gemini-4-argon.
+		{Name: "opencode-gemini", Provider: "up", Upstream: "opencode-go/gemini-4-argon"},
 	}
 	reg := router.NewRegistryWithClock(cfg, clk)
 	srv := NewWithRegistry(cfg, reg)

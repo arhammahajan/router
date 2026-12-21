@@ -27,8 +27,8 @@ func (c *Contract) ApplyLiteLLMFallback(upstreamModelID string, snap *litellm.Sn
 	if c == nil || snap == nil {
 		return false
 	}
-	matchedKey, model, ok := snap.Lookup(upstreamModelID)
-	if !ok {
+	matchedKey, model, kind := snap.LookupMatch(upstreamModelID)
+	if kind == litellm.MatchNone {
 		return false
 	}
 	applied := false
@@ -90,7 +90,7 @@ func (c *Contract) ApplyLiteLLMFallback(upstreamModelID string, snap *litellm.Sn
 		p := model.Provider
 		src.litellmProvider = &p
 	}
-	if model.DeprecationDate != "" {
+	if model.DeprecationDate != "" && kind != litellm.MatchStripped {
 		dd := model.DeprecationDate
 		src.deprecationDate = &dd
 	}

@@ -117,9 +117,37 @@ var rateNames = []string{
 // _batches, _flex, _priority).
 var tierKey = regexp.MustCompile(`^input_cost_per_token_above_(\d+)k_tokens$`)
 
-// Documented provider-prefix strip tables for conservative lookup.
-// Gateway prefixes wrap a vendor/model or bare model ID (e.g. opencode-go/x -> x,
-// bifrost/openai/gpt-4o -> openai/gpt-4o -> gpt-4o).
+// MatchKind distinguishes how a model ID matched an entry in the LiteLLM
+// snapshot so callers can enforce stricter rules for provider-specific facts
+// such as deprecation_date.
+type MatchKind uint8
+
+const (
+	MatchNone      MatchKind = iota
+	MatchExact               // exact catalog key match (e.g. "gpt-4o", "gemini/gemini-2.5-pro")
+	MatchNamespace           // mapped gateway/provider namespace match (e.g. "opencode-go/x" -> "opencode_go/x")
+	MatchStripped            // prefix-stripped fallback match (e.g. "opencode-go/claude-sonnet-4-5" -> "claude-sonnet-4-5")
+)
+
+// Documented gateway-prefix to LiteLLM provider-namespace mapping table,
+// seeded from namespaces that actually exist in the checked-in LiteLLM
+// snapshot. Transparent router transports ("cliproxyapi", "bifrost") are
+// intentionally omitted because they are transports, not LiteLLM catalogs.
+var gatewayNamespaceMap = map[string][]string{
+	"opencode-go":       {"opencode_go"},
+	"openrouter":        {"openrouter"},
+	"together-ai":       {"together_ai"},
+	"fireworks-ai":      {"fireworks_ai"},
+	"vertex-ai":         {"vertex_ai"},
+	"azure-ai":          {"azure_ai"},
+	"github-copilot":    {"github_copilot"},
+	"nvidia-nim":        {"nvidia_nim"},
+	"vercel-ai-gateway": {"vercel_ai_gateway"},
+}
+
+// Documented provider-prefix strip tables for conservative fallback lookup.
+// Gateway/transport prefixes wrap a vendor/model or bare model ID (e.g.
+// opencode-go/x -> x, bifrost/openai/gpt-4o -> openai/gpt-4o -> gpt-4o).
 // Vendor prefixes wrap a bare model ID when LiteLLM indexes the model unprefixed
 // (e.g. openai/gpt-4o -> gpt-4o, anthropic/claude-sonnet-4-5 -> claude-sonnet-4-5).
 var (
@@ -149,6 +177,16 @@ var (
 		"zai",
 	}
 )
+
+// DocumentedNamespaceMap returns a copy of the documented router gateway
+// prefix to LiteLLM provider namespace mapping table.
+func DocumentedNamespaceMap() map[string][]string {
+	out := make(map[string][]string, len(gatewayNamespaceMap))
+	for k, v := range gatewayNamespaceMap {
+		out[k] = append([]string(nil), v...)
+	}
+	return out
+}
 
 // DocumentedStripPrefixes returns copies of the documented gateway and vendor
 // prefixes accepted by conservative prefix-strip lookup.
@@ -584,36 +622,77 @@ func (s *Snapshot) Get(key string) (Model, bool) {
 	return m.Clone(), true
 }
 
-// Lookup resolves modelID conservatively against the snapshot:
-//  1. Exact match on trimmed modelID.
-//  2. Strip at most one documented gateway prefix (opencode-go/, cliproxyapi/,
-//     bifrost/, openrouter/) and check exact match on the remainder.
-//  3. Strip at most one documented vendor prefix (openai/, anthropic/, google/,
-//     gemini/, deepseek/, xai/, etc.) from either the original ID or the
-//     gateway-stripped remainder and check exact match.
+// Lookup resolves modelID conservatively against the snapshot. See LookupMatch
+// for the exact matching tiers and precedence order.
+func (s *Snapshot) Lookup(modelID string) (matchedKey string, model Model, ok bool) {
+	key, m, kind := s.LookupMatch(modelID)
+	return key, m, kind != MatchNone
+}
+
+// LookupMatch resolves modelID conservatively against the snapshot and reports
+// how it matched:
+//  1. MatchExact: exact key match on trimmed modelID.
+//  2. MatchNamespace: for `<gw>/<rest>` where `<gw>` is in the documented
+//     gateway-to-namespace table, exact key match on `<ns>/<rest>` (for
+//     example "opencode-go/hy4-flash" -> "opencode_go/hy4-flash").
+//  3. MatchStripped: strip at most one documented gateway/transport prefix
+//     (opencode-go/, cliproxyapi/, bifrost/, openrouter/) and/or one
+//     documented vendor prefix (openai/, anthropic/, google/, gemini/, etc.)
+//     and check exact match (checking mapped namespaces on the remainder after
+//     stripping a transport prefix before bare-name fallback).
 //
 // No fuzzy, substring, regex, or version-suffix matching is ever performed.
-func (s *Snapshot) Lookup(modelID string) (matchedKey string, model Model, ok bool) {
+func (s *Snapshot) LookupMatch(modelID string) (matchedKey string, model Model, kind MatchKind) {
 	if s == nil {
-		return "", Model{}, false
+		return "", Model{}, MatchNone
 	}
 	id := strings.TrimSpace(modelID)
 	if id == "" {
-		return "", Model{}, false
+		return "", Model{}, MatchNone
 	}
+	// 1. Exact ID match.
 	if m, found := s.models[id]; found {
-		return id, m.Clone(), true
+		return id, m.Clone(), MatchExact
 	}
+	// 2. Documented gateway prefix -> LiteLLM provider namespace match.
+	if key, m, found := s.lookupNamespace(id); found {
+		return key, m, MatchNamespace
+	}
+	// 3. Documented prefix-strip fallbacks.
 	candidate := id
 	if rest, stripped := stripDocumentedPrefix(candidate, gatewayStripPrefixes); stripped {
 		if m, found := s.models[rest]; found {
-			return rest, m.Clone(), true
+			return rest, m.Clone(), MatchStripped
+		}
+		if key, m, found := s.lookupNamespace(rest); found {
+			return key, m, MatchStripped
 		}
 		candidate = rest
 	}
 	if rest, stripped := stripDocumentedPrefix(candidate, vendorStripPrefixes); stripped {
 		if m, found := s.models[rest]; found {
-			return rest, m.Clone(), true
+			return rest, m.Clone(), MatchStripped
+		}
+	}
+	return "", Model{}, MatchNone
+}
+
+func (s *Snapshot) lookupNamespace(id string) (string, Model, bool) {
+	head, rest, hasSlash := strings.Cut(id, "/")
+	if !hasSlash || rest == "" {
+		return "", Model{}, false
+	}
+	namespaces, ok := gatewayNamespaceMap[head]
+	if !ok {
+		return "", Model{}, false
+	}
+	for _, ns := range namespaces {
+		if ns == head {
+			continue // already checked by exact match
+		}
+		key := ns + "/" + rest
+		if m, found := s.models[key]; found {
+			return key, m.Clone(), true
 		}
 	}
 	return "", Model{}, false
