@@ -13,6 +13,7 @@ import (
 
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/upstreamerr"
 )
 
 const (
@@ -113,12 +114,17 @@ func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *h
 			errHeader := resp.Header.Clone()
 			errHeader.Set("Content-Type", "application/json")
 			ra := parseRetryAfter(resp.Header.Get("Retry-After"))
+			cls := upstreamerr.Classify(embedded.status, errHeader, embedded.body)
+			if strings.TrimSpace(resp.Header.Get("Retry-After")) == "" && cls.RetryDelay > 0 {
+				ra = cls.RetryDelay
+			}
 			return nil, &Result{
-				Status: embedded.status,
-				Header: errHeader,
-				Body:   embedded.body,
-				Failed: true,
-			}, retryableStatus(retry, embedded.status), &attemptError{
+				Status:         embedded.status,
+				Header:         errHeader,
+				Body:           embedded.body,
+				Failed:         true,
+				Classification: cls,
+			}, retryableStatus(retry, embedded.status) && !cls.NonRetryable, &attemptError{
 				RouterError: upErr(embedded.status),
 				retryAfter:  ra,
 			}
@@ -355,7 +361,7 @@ func embeddedErrorStatus(top, nested map[string]json.RawMessage) int {
 
 func mapKnownErrorType(v string) (int, bool) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "rate_limit_error", "rate_limit_exceeded", "resource_exhausted":
+	case "rate_limit_error", "rate_limit_exceeded", "resource_exhausted", "insufficient_quota":
 		return http.StatusTooManyRequests, true
 	case "overloaded_error", "unavailable":
 		return http.StatusServiceUnavailable, true
@@ -363,7 +369,7 @@ func mapKnownErrorType(v string) (int, bool) {
 		return http.StatusUnauthorized, true
 	case "permission_error", "permission_denied":
 		return http.StatusForbidden, true
-	case "invalid_request_error", "invalid_argument":
+	case "invalid_request_error", "invalid_argument", "context_length_exceeded":
 		return http.StatusBadRequest, true
 	case "not_found_error", "not_found":
 		return http.StatusNotFound, true

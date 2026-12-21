@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/upstreamerr"
 )
 
 func TestStreamStartEmbeddedErrors(t *testing.T) {
@@ -649,5 +650,32 @@ func TestStreamStartClosePropagatesToUpstream(t *testing.T) {
 				t.Fatal("closing inspected stream did not cancel/close upstream")
 			}
 		})
+	}
+}
+
+func TestStreamStartEmbeddedErrorIsClassified(t *testing.T) {
+	var calls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"error\":{\"message\":\"You exceeded your current quota.\",\"type\":\"insufficient_quota\",\"code\":\"insufficient_quota\"}}\n\n")
+	}))
+	defer up.Close()
+
+	c := NewClient()
+	p := testProvider(config.DialectOpenAIChat, up.URL)
+	retry := testRetry()
+	retry.MaxAttempts = 3
+	retry.Statuses = []int{429}
+	res, rerr := c.Do(context.Background(), p, retry, up.URL, map[string]string{}, []byte(`{}`), true, 1<<20)
+	if rerr == nil || res == nil || !res.Failed || res.Status != http.StatusTooManyRequests {
+		t.Fatalf("expected Failed 429, got res=%+v rerr=%+v", res, rerr)
+	}
+	if res.Classification.Class != upstreamerr.ClassQuotaExhausted || !res.Classification.NonRetryable {
+		t.Fatalf("expected non-retryable quota_exhausted classification, got %+v", res.Classification)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("quota exhaustion must not be retried, got %d calls", calls.Load())
 	}
 }
