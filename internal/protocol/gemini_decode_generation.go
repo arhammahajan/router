@@ -321,7 +321,7 @@ func (d *gdecDecoder) thinking(raw json.RawMessage, g *Generation) *RouterError 
 		if err := json.Unmarshal(levelRaw, &s); err != nil {
 			return d.bad(fmt.Sprintf("'%s.thinkingLevel' must be a string", where))
 		}
-		switch s {
+		switch strings.ToUpper(s) {
 		case "THINKING_LEVEL_UNSPECIFIED":
 		case "MINIMAL", "LOW", "MEDIUM", "HIGH":
 			if intent, ok := NewGeminiLevel(strings.ToLower(s)); ok {

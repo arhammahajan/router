@@ -62,7 +62,7 @@ func (d *ResponsesStreamDecoder) checkTerminalLineage(rawResp json.RawMessage) *
 			if probe.Type != "function_call" {
 				return contradictory
 			}
-			if rerr := checkRawToolLineage(raw, s); rerr != nil {
+			if rerr := checkRawToolLineage(raw, s, d.allowPrivateDrop); rerr != nil {
 				return rerr
 			}
 		case "custom":
@@ -237,7 +237,7 @@ func checkRawMessageLineage(raw json.RawMessage, s *responsesStreamSlot, allowLo
 // malformed name is the source fact), while argument bytes are compared
 // exactly so a contradictory terminal cannot hide behind the
 // classification.
-func checkRawToolLineage(raw json.RawMessage, s *responsesStreamSlot) *RouterError {
+func checkRawToolLineage(raw json.RawMessage, s *responsesStreamSlot, allowLossy bool) *RouterError {
 	contradictory := &RouterError{Status: 502, Code: CodeUpstreamBad,
 		Msg: "Upstream stream sent contradictory terminal output"}
 	item, rerr := responsesStreamObject(raw, map[string]bool{
@@ -263,7 +263,11 @@ func checkRawToolLineage(raw json.RawMessage, s *responsesStreamSlot) *RouterErr
 		}
 	}
 	var id string
-	if rawID, ok := item["id"]; !ok || json.Unmarshal(rawID, &id) != nil || id != s.itemID {
+	if rawID, ok := item["id"]; !ok || isNull(rawID) {
+		if !allowLossy || !s.omittedID {
+			return contradictory
+		}
+	} else if json.Unmarshal(rawID, &id) != nil || id != s.itemID {
 		return contradictory
 	}
 	var callID string

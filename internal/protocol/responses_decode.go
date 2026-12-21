@@ -1035,7 +1035,7 @@ func validateResponsesLossField(key string, raw json.RawMessage, lose func(strin
 // responsesOrderedText extracts ordered text from a string or an array of
 // input content parts. Unknown part types and malformed members are 400s in
 // both modes; image parts are diagnosed losses; file parts are refused.
-func responsesOrderedText(prefix string, raw json.RawMessage, lose func(string, string, bool)) (string, *RouterError) {
+func responsesOrderedText(prefix string, raw json.RawMessage, lose func(string, string, bool), isAssistant bool) (string, *RouterError) {
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		return s, nil
@@ -1070,6 +1070,38 @@ func responsesOrderedText(prefix string, raw json.RawMessage, lose func(string, 
 			if rawT, ok := p["text"]; !ok || isNull(rawT) || json.Unmarshal(rawT, &text) != nil {
 				return "", &RouterError{Status: 400, Code: CodeInvalidRequest,
 					Msg: pp + ".text' must be a string"}
+			}
+			sb.WriteString(text)
+		case "output_text":
+			if !isAssistant {
+				return "", &RouterError{Status: 400, Code: CodeInvalidGeneration,
+					Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", pp+".type")}
+			}
+			for k := range p {
+				switch k {
+				case "type", "text", "annotations", "logprobs":
+				default:
+					return "", &RouterError{Status: 400, Code: CodeInvalidGeneration,
+						Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", pp+"."+k)}
+				}
+			}
+			var text string
+			if rawT, ok := p["text"]; !ok || isNull(rawT) || json.Unmarshal(rawT, &text) != nil {
+				return "", &RouterError{Status: 400, Code: CodeInvalidRequest,
+					Msg: pp + ".text' must be a string"}
+			}
+			for _, k := range []string{"annotations", "logprobs"} {
+				if rawV, ok := p[k]; ok && !isNull(rawV) {
+					var arr []json.RawMessage
+					if err := json.Unmarshal(rawV, &arr); err != nil || arr == nil {
+						return "", &RouterError{Status: 400, Code: CodeInvalidRequest,
+							Msg: pp + "." + k + "' must be an array"}
+					}
+					if len(arr) > 0 {
+						return "", &RouterError{Status: 400, Code: CodeInvalidGeneration,
+							Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", pp+"."+k)}
+					}
+				}
 			}
 			sb.WriteString(text)
 		case "input_image":
@@ -1224,7 +1256,7 @@ func decodeResponsesMessageItem(prefix string, obj map[string]json.RawMessage, l
 		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 			Msg: fmt.Sprintf("'%s.content' is required", prefix)}
 	}
-	text, rerr := responsesOrderedText("'"+prefix+"'", rawC, lose)
+	text, rerr := responsesOrderedText("'"+prefix+"'", rawC, lose, m.Role == RoleAssistant)
 	if rerr != nil {
 		return nil, rerr
 	}

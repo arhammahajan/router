@@ -32,7 +32,9 @@ func (d *ResponsesStreamDecoder) onMessageAdded(outIdx int, rawItem json.RawMess
 			Msg: "Upstream returned conflicting response item identities"}
 	}
 	if rawSt, ok := item["status"]; !ok || isNull(rawSt) {
-		return rsBad()
+		if !d.allowPrivateDrop {
+			return rsBad()
+		}
 	} else {
 		var st string
 		if err := json.Unmarshal(rawSt, &st); err != nil || st != "in_progress" {
@@ -101,14 +103,6 @@ func (d *ResponsesStreamDecoder) onToolAdded(outIdx int, rawItem json.RawMessage
 			return nil, rsUnrep("response.output_item.added.item.async")
 		}
 	}
-	var itemID string
-	if rawID, ok := item["id"]; !ok || json.Unmarshal(rawID, &itemID) != nil || !opaqueBoundedStream(itemID, d.lim) {
-		return nil, rsBad()
-	}
-	if d.seenItem[itemID] {
-		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad,
-			Msg: "Upstream returned conflicting response item identities"}
-	}
 	var callID string
 	if rawC, ok := item["call_id"]; !ok || json.Unmarshal(rawC, &callID) != nil || strings.TrimSpace(callID) == "" {
 		return nil, rsBad()
@@ -119,6 +113,21 @@ func (d *ResponsesStreamDecoder) onToolAdded(outIdx int, rawItem json.RawMessage
 	if d.seenCall[callID] {
 		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad,
 			Msg: "Upstream returned conflicting tool call identities"}
+	}
+	var itemID string
+	omittedID := false
+	if rawID, ok := item["id"]; !ok || isNull(rawID) {
+		if !d.allowPrivateDrop || !opaqueBoundedStream(callID, d.lim) {
+			return nil, rsBad()
+		}
+		itemID = callID
+		omittedID = true
+	} else if json.Unmarshal(rawID, &itemID) != nil || !opaqueBoundedStream(itemID, d.lim) {
+		return nil, rsBad()
+	}
+	if d.seenItem[itemID] {
+		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad,
+			Msg: "Upstream returned conflicting response item identities"}
 	}
 	// The name must be present and nonempty to open a block (identity);
 	// its 1..64 grammar is NOT enforced here (recorded for the malformed
@@ -132,7 +141,9 @@ func (d *ResponsesStreamDecoder) onToolAdded(outIdx int, rawItem json.RawMessage
 		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream tool call exceeds the size bound"}
 	}
 	if rawSt, ok := item["status"]; !ok || isNull(rawSt) {
-		return nil, rsBad()
+		if !d.allowPrivateDrop {
+			return nil, rsBad()
+		}
 	} else {
 		var st string
 		if err := json.Unmarshal(rawSt, &st); err != nil || st != "in_progress" {
@@ -159,7 +170,7 @@ func (d *ResponsesStreamDecoder) onToolAdded(outIdx int, rawItem json.RawMessage
 	d.seenCall[callID] = true
 	d.tools++
 	slot := &responsesStreamSlot{outIdx: outIdx, itemID: itemID, kind: "tool",
-		callID: callID, name: name, badName: validateToolName(name) != nil, textHash: sha256.New()}
+		callID: callID, omittedID: omittedID, name: name, badName: validateToolName(name) != nil, textHash: sha256.New()}
 	d.slots[outIdx] = slot
 	d.order = append(d.order, outIdx)
 	open, rerr := NewToolBlockOpen(ItemID(itemID), CallID(callID), name, outIdx)

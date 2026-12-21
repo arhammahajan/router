@@ -55,6 +55,10 @@ func geminiParseUsage(raw json.RawMessage) (ResponseUsage, *RouterError) {
 // share failures. Authoritative provider counters stay untouched:
 // nothing here relies on gateway accounting.
 func geminiParseUsageWithPolicy(raw json.RawMessage, allowDrop bool) (ResponseUsage, *RouterError) {
+	return geminiParseUsageWithOptions(raw, allowDrop, false)
+}
+
+func geminiParseUsageWithOptions(raw json.RawMessage, allowDrop bool, allowOmittedCandidates bool) (ResponseUsage, *RouterError) {
 	bad := &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned an invalid response"}
 	unrep := func(what string) *RouterError {
 		return &RouterError{Status: 502, Code: CodeUpstreamBad,
@@ -74,9 +78,14 @@ func geminiParseUsageWithPolicy(raw json.RawMessage, allowDrop bool) (ResponseUs
 		return ResponseUsage{}, rerr
 	}
 	var prompt, completion, total int
+	omittedCandidates := false
 	for _, k := range []string{"promptTokenCount", "candidatesTokenCount", "totalTokenCount"} {
 		rawN, ok := obj[k]
 		if !ok || isNull(rawN) {
+			if k == "candidatesTokenCount" && allowOmittedCandidates {
+				omittedCandidates = true
+				continue
+			}
 			return ResponseUsage{}, bad
 		}
 		n, rerr := responseInt(rawN)
@@ -91,6 +100,9 @@ func geminiParseUsageWithPolicy(raw json.RawMessage, allowDrop bool) (ResponseUs
 		case "totalTokenCount":
 			total = n
 		}
+	}
+	if omittedCandidates && prompt != total {
+		return ResponseUsage{}, bad
 	}
 	var cacheRead, thoughtsZero, toolUse *int
 	reasoningShare := 0

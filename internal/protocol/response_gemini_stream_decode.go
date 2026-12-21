@@ -271,7 +271,7 @@ func (d *GeminiStreamDecoder) handleObject(data []byte) ([]ResponseEvent, *Route
 	var chunkUsage *ResponseUsage
 	chunkHasUsage := false
 	if rawU, ok := top["usageMetadata"]; ok && !isNull(rawU) {
-		u, rerr := geminiParseUsageWithPolicy(rawU, d.allowDrop)
+		u, rerr := geminiParseUsageWithOptions(rawU, d.allowDrop, !hasFinish)
 		if rerr != nil {
 			return nil, rerr
 		}

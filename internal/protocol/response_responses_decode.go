@@ -84,6 +84,7 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -272,6 +273,64 @@ func responsesSourceEnvelope(raw json.RawMessage) (map[string]json.RawMessage, *
 			}
 			if b {
 				return nil, unrep("response.background")
+			}
+		case "billing":
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal(v, &obj); err != nil || obj == nil {
+				return nil, bad
+			}
+			for bk, bv := range obj {
+				if isNull(bv) {
+					continue
+				}
+				if bk != "payer" {
+					return nil, unrep("response.billing." + bk)
+				}
+				var s string
+				if err := json.Unmarshal(bv, &s); err != nil || strings.TrimSpace(s) == "" {
+					return nil, bad
+				}
+			}
+		case "frequency_penalty", "presence_penalty":
+			lit := strings.TrimSpace(string(v))
+			if lit == "" || lit[0] == '"' || lit[0] == '\'' {
+				return nil, bad
+			}
+			var n json.Number
+			if err := json.Unmarshal(v, &n); err != nil {
+				return nil, bad
+			}
+			f, err := n.Float64()
+			if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < -2 || f > 2 {
+				return nil, bad
+			}
+		case "image":
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal(v, &obj); err != nil || obj == nil {
+				return nil, bad
+			}
+			for ik, iv := range obj {
+				if isNull(iv) {
+					continue
+				}
+				if ik != "context_compression" {
+					return nil, unrep("response.image." + ik)
+				}
+				var s string
+				if err := json.Unmarshal(iv, &s); err != nil {
+					return nil, bad
+				}
+				if s != "auto" && s != "enabled" && s != "disabled" {
+					return nil, unrep("response.image.context_compression")
+				}
+			}
+		case "input_transformations":
+			var arr []json.RawMessage
+			if err := json.Unmarshal(v, &arr); err != nil || arr == nil {
+				return nil, bad
+			}
+			if len(arr) > 0 {
+				return nil, unrep("response.input_transformations")
 			}
 		case "instructions":
 			var s string
