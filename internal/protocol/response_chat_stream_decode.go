@@ -254,7 +254,7 @@ func (d *ChatStreamDecoder) handleChunk(data string) ([]ResponseEvent, *RouterEr
 		return nil, chatStreamBad()
 	}
 	if rawErr, ok := chunk["error"]; ok && !isNull(rawErr) {
-		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream stream reported an error"}
+		return nil, classifyStreamErrorBytes([]byte(data))
 	}
 	for k := range chunk {
 		switch k {

@@ -86,7 +86,7 @@ func (s *Server) serveGeminiToResponses(w http.ResponseWriter, r *http.Request, 
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = upstreamDetail(res.Status, res.Body)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status
@@ -103,6 +103,7 @@ func (s *Server) serveGeminiToResponses(w http.ResponseWriter, r *http.Request, 
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateResponsesJSONToGeminiWithPolicy(res.Body, call.name, lim, p.IsLossy())
 		if rerr != nil {
+			observeStreamRouterError(r.Context(), rerr)
 			s.writeIngressError(w, config.DialectGemini, *rerr)
 			return rerr.Status
 		}

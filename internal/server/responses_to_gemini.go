@@ -84,7 +84,7 @@ func (s *Server) serveResponsesToGemini(w http.ResponseWriter, r *http.Request, 
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = upstreamDetail(res.Status, res.Body)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return rerr.Status
@@ -192,6 +192,7 @@ func (s *Server) copyResponsesToGeminiStream(w http.ResponseWriter, r *http.Requ
 		}
 	})
 	if rerr != nil || flushFailed || committer.failed {
+		observeStreamRouterError(r.Context(), rerr)
 		if !committer.committed {
 			// Pre-commit: ordinary Responses HTTP error, never an empty
 			// 200. A stalled body past the absolute or provider deadline
@@ -220,7 +221,7 @@ func (s *Server) copyResponsesToGeminiStream(w http.ResponseWriter, r *http.Requ
 			return 200
 		}
 		if !committer.failedSent {
-			emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw)
+			emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw, rerr)
 		}
 		tracker.Close()
 		return 200

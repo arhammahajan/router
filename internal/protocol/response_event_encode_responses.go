@@ -172,16 +172,29 @@ func (e *ResponsesEventEncoder) Encode(w io.Writer, flush func(), ev ResponseEve
 // next sequence number, never a success terminal. Before commitment it
 // is a no-op; after a downstream write failure it never writes again.
 func (e *ResponsesEventEncoder) Abort(w io.Writer, flush func()) {
+	e.AbortWithError(w, flush, nil)
+}
+
+// AbortWithError reports an in-band failure after commitment, carrying a
+// sanitized context-overflow error code/message when rerr indicates
+// CodeContextLengthExceeded.
+func (e *ResponsesEventEncoder) AbortWithError(w io.Writer, flush func(), rerr *RouterError) {
 	if !e.committed || e.aborted || e.writeFailed {
 		return
 	}
 	e.aborted = true
+	errCode := "server_error"
+	errMsg := "Upstream stream reported an error"
+	if rerr != nil && rerr.Code == CodeContextLengthExceeded {
+		errCode = CodeContextLengthExceeded
+		errMsg = OpenAIOverflowMessage
+	}
 	resp := map[string]any{
 		"id": e.respID, "object": "response",
 		"created_at": e.createdAt, "model": e.publicModel,
 		"status": "failed",
 		"error": map[string]any{
-			"code": "server_error", "message": "Upstream stream reported an error",
+			"code": errCode, "message": errMsg,
 		},
 		"incomplete_details": nil,
 		"output":             []any{},

@@ -88,7 +88,7 @@ func (s *Server) serveGeminiToChat(w http.ResponseWriter, r *http.Request, p *co
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = upstreamDetail(res.Status, res.Body)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status
@@ -235,6 +235,7 @@ func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, re
 	}
 	rerr := translate(tracker, committer, flush)
 	if rerr != nil || flushFailed || committer.failed {
+		observeStreamRouterError(r.Context(), rerr)
 		if !committer.committed {
 			// Pre-commit: ordinary Gemini HTTP error, never an empty 200.
 			// A stalled body past the absolute or provider deadline is a
@@ -263,7 +264,7 @@ func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, re
 		if sse {
 			// Best effort: one sanitized error frame in the google.rpc
 			// shape. No [DONE], no invented STOP or usage.
-			emitGeminiStreamError(committer, rc, timeout)
+			emitGeminiStreamError(committer, rc, timeout, rerr)
 		}
 		// Array framing ends without ']' or a terminal object so the
 		// client detects truncation; never repair or retry.
@@ -276,9 +277,12 @@ func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, re
 // emitGeminiStreamError best-effort writes one data:{error} frame in the
 // shared sanitized google.rpc.Status shape after commitment. A write failure
 // here is terminal.
-func emitGeminiStreamError(c *geminiDownstreamCommitter, rc *http.ResponseController, timeout time.Duration) {
-	frame := append([]byte("data: "), geminiErrorPayload(protocol.RouterError{Status: 502,
-		Code: protocol.CodeUpstreamBad, Msg: "Upstream stream reported an error"})...)
+func emitGeminiStreamError(c *geminiDownstreamCommitter, rc *http.ResponseController, timeout time.Duration, rerr *protocol.RouterError) {
+	errObj := protocol.RouterError{Status: 502, Code: protocol.CodeUpstreamBad, Msg: "Upstream stream reported an error"}
+	if rerr != nil && rerr.Code == protocol.CodeContextLengthExceeded {
+		errObj = protocol.RouterError{Status: 400, Code: protocol.CodeContextLengthExceeded, Msg: protocol.GeminiOverflowMessage}
+	}
+	frame := append([]byte("data: "), geminiErrorPayload(errObj)...)
 	frame = append(frame, '\n', '\n')
 	if timeout > 0 {
 		rc.SetWriteDeadline(time.Now().Add(timeout))

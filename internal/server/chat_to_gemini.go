@@ -83,7 +83,7 @@ func (s *Server) serveChatToGemini(w http.ResponseWriter, r *http.Request, p *co
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = upstreamDetail(res.Status, res.Body)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeChatError(w, *rerr)
 		return rerr.Status
@@ -185,6 +185,7 @@ func (s *Server) copyChatToGeminiStream(w http.ResponseWriter, r *http.Request, 
 		}
 	})
 	if rerr != nil || flushFailed || committer.failed {
+		observeStreamRouterError(r.Context(), rerr)
 		if !committer.committed {
 			// Pre-commit: ordinary Chat HTTP error, never an empty 200.
 			// A stalled body past the absolute or provider deadline is a

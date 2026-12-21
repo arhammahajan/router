@@ -195,7 +195,7 @@ func (d *AnthropicStreamDecoder) DecodeFrame(frame Frame) ([]ResponseEvent, *Rou
 	case "ping":
 		return d.handlePing(frame.Data)
 	case "error":
-		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream stream reported an error"}
+		return nil, classifyStreamErrorBytes([]byte(frame.Data))
 	default:
 		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream stream event has no representation"}
 	}

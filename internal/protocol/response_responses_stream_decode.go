@@ -312,8 +312,7 @@ func (d *ResponsesStreamDecoder) DecodeFrame(frame Frame) ([]ResponseEvent, *Rou
 	// Terminal failures report the upstream error even before creation.
 	switch typ {
 	case "response.failed", "error":
-		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad,
-			Msg: "Upstream stream reported an error"}
+		return nil, classifyStreamErrorBytes([]byte(data))
 	}
 	if !d.started && typ != "response.created" {
 		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad,
@@ -551,8 +550,7 @@ func validateStreamResponseCore(top map[string]json.RawMessage, what string) *Ro
 			return rsBad()
 		}
 		if len(errObj) > 0 {
-			return &RouterError{Status: 502, Code: CodeUpstreamBad,
-				Msg: "Upstream stream reported an error"}
+			return classifyStreamErrorBytes(rawErr)
 		}
 	}
 	if phase == "pre-terminal" {

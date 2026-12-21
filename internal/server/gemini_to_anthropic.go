@@ -85,7 +85,7 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = upstreamDetail(res.Status, res.Body)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeIngressError(w, config.DialectGemini, *rerr)
 		return rerr.Status

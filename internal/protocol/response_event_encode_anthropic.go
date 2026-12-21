@@ -123,18 +123,34 @@ func (e *AnthropicEventEncoder) Committed() bool { return e.committed }
 // a no-op before commitment, after a writer failure, or when called
 // twice. It never emits a success terminal.
 func (e *AnthropicEventEncoder) Abort(w io.Writer, flush func()) {
+	e.AbortWithError(w, flush, nil)
+}
+
+// AbortWithError emits one sanitized native event:error after commitment,
+// using the Anthropic-native overflow form when rerr indicates
+// CodeContextLengthExceeded.
+func (e *AnthropicEventEncoder) AbortWithError(w io.Writer, flush func(), rerr *RouterError) {
 	if !e.committed || e.aborted || e.writeFail {
 		return
 	}
 	e.aborted = true
+	errType := "api_error"
+	errMsg := "Upstream stream reported an error"
+	if rerr != nil && rerr.Code == CodeContextLengthExceeded {
+		errType = "invalid_request_error"
+		errMsg = AnthropicOverflowMessage(rerr.PromptTokens, rerr.MaxTokens)
+	}
 	payload := map[string]any{
 		"type":  "error",
-		"error": map[string]any{"type": "api_error", "message": "Upstream stream reported an error"},
+		"error": map[string]any{"type": errType, "message": errMsg},
 	}
-	data, err := json.Marshal(payload)
-	if err != nil {
+	var dataBuf bytes.Buffer
+	enc := json.NewEncoder(&dataBuf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(payload); err != nil {
 		return
 	}
+	data := bytes.TrimSuffix(dataBuf.Bytes(), []byte("\n"))
 	var buf bytes.Buffer
 	buf.WriteString("event: error\n")
 	buf.WriteString("data: ")

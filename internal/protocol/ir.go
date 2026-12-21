@@ -21,18 +21,24 @@ type RouterError struct {
 	Status int
 	Code   string
 	Msg    string
+	// PromptTokens and MaxTokens carry strictly positive integers parsed from
+	// an upstream context-overflow error (CodeContextLengthExceeded only).
+	// Never populated with raw upstream text.
+	PromptTokens int64
+	MaxTokens    int64
 }
 
 func (e *RouterError) Error() string { return e.Msg }
 
 // Common error codes (mirror the Python router's code strings).
 const (
-	CodeTranslationLoss   = "translation_loss"
-	CodeInvalidGeneration = "invalid_generation_parameter"
-	CodeInvalidRequest    = "invalid_request"
-	CodeUpstreamBad       = "upstream_response_invalid"
-	CodeOverloaded        = "overloaded"
-	CodeUnauthorized      = "unauthorized"
+	CodeTranslationLoss       = "translation_loss"
+	CodeInvalidGeneration     = "invalid_generation_parameter"
+	CodeInvalidRequest        = "invalid_request"
+	CodeUpstreamBad           = "upstream_response_invalid"
+	CodeOverloaded            = "overloaded"
+	CodeUnauthorized          = "unauthorized"
+	CodeContextLengthExceeded = "context_length_exceeded"
 )
 
 // --- Typed semantic IR (no map[string]any) ---

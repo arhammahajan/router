@@ -85,7 +85,7 @@ func (s *Server) serveAnthropicToGemini(w http.ResponseWriter, r *http.Request, 
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = anthropicUpstreamDetail(res.Status)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return rerr.Status
@@ -182,6 +182,7 @@ func (s *Server) copyAnthropicToGeminiStream(w http.ResponseWriter, r *http.Requ
 		}
 	})
 	if rerr != nil || flushFailed || committer.failed {
+		observeStreamRouterError(r.Context(), rerr)
 		if !committer.committed {
 			// Pre-commit: ordinary Anthropic HTTP error, never an empty
 			// 200. A stalled body past the absolute or provider deadline
@@ -210,7 +211,7 @@ func (s *Server) copyAnthropicToGeminiStream(w http.ResponseWriter, r *http.Requ
 			return 200
 		}
 		if !committer.errorSent {
-			emitAnthropicStreamError(committer, rc, timeout)
+			emitAnthropicStreamError(committer, rc, timeout, rerr)
 		}
 		tracker.Close()
 		return 200
