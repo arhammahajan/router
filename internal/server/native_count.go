@@ -196,7 +196,7 @@ func (s *Server) serveTranslatedCountTokens(
 	if rerr != nil {
 		if res != nil && res.Failed {
 			forwardRetryHints(w, res.Header)
-			rerr = anthropicUpstreamDetail(res.Status)
+			rerr = upstreamErrorDetail(res)
 		}
 		s.writeIngressError(w, config.DialectAnthropic, *rerr)
 		return rerr.Status
