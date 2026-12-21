@@ -16,16 +16,18 @@ import (
 // CommonProviderKeys are the keys parsed by ParseCommonConfig for every
 // [providers.<name>] table.
 var CommonProviderKeys = map[string]bool{
-	"base_url":            true,
-	"api_key":             true,
-	"api_key_env":         true,
-	"api_key_file":        true,
-	"auth_header":         true,
-	"headers":             true,
-	"timeout":             true,
-	"stream_idle_timeout": true,
-	"first_byte_timeout":  true,
-	"compatibility":       true,
+	"base_url":             true,
+	"api_key":              true,
+	"api_key_env":          true,
+	"api_key_file":         true,
+	"auth_header":          true,
+	"headers":              true,
+	"timeout":              true,
+	"stream_idle_timeout":  true,
+	"first_byte_timeout":   true,
+	"compatibility":        true,
+	"anthropic_beta":       true,
+	"anthropic_beta_allow": true,
 }
 
 // --- strict TOML/JSON decoded-value helpers ---
@@ -202,6 +204,16 @@ func CopyHeaders(m map[string]string) map[string]string {
 	return out
 }
 
+// CopyStrings returns a fresh copy of s (nil when empty).
+func CopyStrings(s []string) []string {
+	if len(s) == 0 {
+		return nil
+	}
+	out := make([]string, len(s))
+	copy(out, s)
+	return out
+}
+
 // ResolveCredential resolves api_key > api_key_env > api_key_file > "".
 // If env is nil, os.LookupEnv is used.
 func ResolveCredential(where string, keys map[string]any, env func(string) (string, bool)) (string, error) {
@@ -316,6 +328,65 @@ func ParseAuthHeader(tab map[string]any, where string) (string, bool, error) {
 	return s, true, nil
 }
 
+// anthropicBetaToken matches valid Anthropic beta header tokens (e.g.
+// "prompt-caching-2024-07-31", "bash_20250124"), excluding whitespace,
+// commas, wildcards, and control characters.
+var anthropicBetaToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+const maxAnthropicBetaTokenLen = 256
+
+// ParseAnthropicBeta validates the anthropic_beta / anthropic_beta_allow pair.
+// Returns (mode, allow, present, err). When neither key is present, returns
+// ("", nil, false, nil).
+func ParseAnthropicBeta(tab map[string]any, where string) (string, []string, bool, error) {
+	rawMode, hasMode := tab["anthropic_beta"]
+	rawAllow, hasAllow := tab["anthropic_beta_allow"]
+	if !hasMode && !hasAllow {
+		return "", nil, false, nil
+	}
+	if !hasMode {
+		return "", nil, false, fmt.Errorf("%s: 'anthropic_beta_allow' requires 'anthropic_beta' to be %q", where, AnthropicBetaAllowlist)
+	}
+	mode, ok := AsString(rawMode)
+	if !ok {
+		return "", nil, false, fmt.Errorf("%s: 'anthropic_beta' must be %q, %q, or %q",
+			where, AnthropicBetaPassthrough, AnthropicBetaDrop, AnthropicBetaAllowlist)
+	}
+	switch mode {
+	case AnthropicBetaPassthrough, AnthropicBetaDrop:
+		if hasAllow {
+			return "", nil, false, fmt.Errorf("%s: 'anthropic_beta_allow' requires 'anthropic_beta' to be %q", where, AnthropicBetaAllowlist)
+		}
+		return mode, nil, true, nil
+	case AnthropicBetaAllowlist:
+		if !hasAllow {
+			return "", nil, false, fmt.Errorf("%s: 'anthropic_beta = %q' requires 'anthropic_beta_allow'", where, AnthropicBetaAllowlist)
+		}
+		arr, ok := AsArray(rawAllow)
+		if !ok || len(arr) == 0 {
+			return "", nil, false, fmt.Errorf("%s: 'anthropic_beta_allow' must be a non-empty array of beta tokens (use anthropic_beta = %q to drop all)",
+				where, AnthropicBetaDrop)
+		}
+		seen := make(map[string]bool, len(arr))
+		allow := make([]string, 0, len(arr))
+		for _, item := range arr {
+			tok, ok := AsString(item)
+			if !ok || len(tok) == 0 || len(tok) > maxAnthropicBetaTokenLen || !anthropicBetaToken.MatchString(tok) {
+				return "", nil, false, fmt.Errorf("%s: 'anthropic_beta_allow' must contain valid beta tokens (letters, digits, '.', '_', '-')", where)
+			}
+			if seen[tok] {
+				return "", nil, false, fmt.Errorf("%s: 'anthropic_beta_allow' contains duplicate beta tokens", where)
+			}
+			seen[tok] = true
+			allow = append(allow, tok)
+		}
+		return mode, allow, true, nil
+	default:
+		return "", nil, false, fmt.Errorf("%s: 'anthropic_beta' must be %q, %q, or %q",
+			where, AnthropicBetaPassthrough, AnthropicBetaDrop, AnthropicBetaAllowlist)
+	}
+}
+
 // ParseCommonConfig parses the common fields shared by all [providers.<name>]
 // tables without rejecting plugin-specific extra keys.
 func ParseCommonConfig(name string, tab map[string]any, env func(string) (string, bool)) (CommonConfig, error) {
@@ -398,6 +469,18 @@ func ParseCommonConfig(name string, tab map[string]any, env func(string) (string
 	}
 	c.CompatibilityRaw = compatRaw
 	c.Lossy = lossy
+
+	betaMode, betaAllow, hasBeta, err := ParseAnthropicBeta(tab, where)
+	if err != nil {
+		return CommonConfig{}, err
+	}
+	if hasBeta {
+		c.AnthropicBeta = betaMode
+		c.AnthropicBetaAllow = betaAllow
+		c.HasAnthropicBeta = true
+	} else {
+		c.AnthropicBeta = AnthropicBetaPassthrough
+	}
 	return c, nil
 }
 

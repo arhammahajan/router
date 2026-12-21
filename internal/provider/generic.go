@@ -18,6 +18,7 @@ var genericAllowedKeys = map[string]bool{
 	"dialect": true, "base_url": true, "api_key": true, "api_key_env": true,
 	"api_key_file": true, "headers": true, "timeout": true,
 	"stream_idle_timeout": true, "first_byte_timeout": true,
+	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"compatibility": true, "drop_params": true, "auth_header": true,
 	"count_tokens": true, "litellm_provider": true, "litellm_kwargs": true,
 	"session_header": true, "session_source_headers": true,
@@ -58,18 +59,20 @@ func (*GenericPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ str
 	}
 
 	p := &Spec{
-		Name:              common.Name,
-		Kind:              KindGeneric,
-		DefaultDialect:    dialect,
-		SupportedDialects: []string{dialect},
-		BaseURL:           common.BaseURL,
-		APIKey:            common.APIKey,
-		AuthHeader:        common.AuthHeader,
-		Headers:           CopyHeaders(common.Headers),
-		Timeout:           common.Timeout,
-		StreamIdleTimeout: common.StreamIdleTimeout,
-		FirstByteTimeout:  common.FirstByteTimeout,
-		CompatibilityRaw:  common.CompatibilityRaw,
+		Name:               common.Name,
+		Kind:               KindGeneric,
+		DefaultDialect:     dialect,
+		SupportedDialects:  []string{dialect},
+		BaseURL:            common.BaseURL,
+		APIKey:             common.APIKey,
+		AuthHeader:         common.AuthHeader,
+		Headers:            CopyHeaders(common.Headers),
+		Timeout:            common.Timeout,
+		StreamIdleTimeout:  common.StreamIdleTimeout,
+		FirstByteTimeout:   common.FirstByteTimeout,
+		AnthropicBeta:      common.AnthropicBeta,
+		AnthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
+		CompatibilityRaw:   common.CompatibilityRaw,
 	}
 	if common.Lossy != nil {
 		p.Lossy = *common.Lossy

@@ -16,6 +16,7 @@ var bifrostAllowedKeys = map[string]bool{
 	"base_url": true, "api_key": true, "api_key_env": true, "api_key_file": true,
 	"auth_header": true, "headers": true, "timeout": true,
 	"stream_idle_timeout": true, "first_byte_timeout": true,
+	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"compatibility": true, "config_path": true, "passthrough": true,
 	"refresh_seconds": true, "probe_timeout": true,
 }
@@ -25,7 +26,7 @@ func (*BifrostPlugin) Kind() string { return KindBifrost }
 func (*BifrostPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ string, _ func(string) (string, bool)) (*ParseResult, error) {
 	where := "providers." + common.Name
 	if err := RejectUnknown(raw, bifrostAllowedKeys, where,
-		" (supported: base_url, api_key/api_key_env/api_key_file, auth_header, headers, timeout, stream_idle_timeout, first_byte_timeout, compatibility, config_path, passthrough, refresh_seconds, probe_timeout)"); err != nil {
+		" (supported: base_url, api_key/api_key_env/api_key_file, auth_header, headers, timeout, stream_idle_timeout, first_byte_timeout, anthropic_beta, anthropic_beta_allow, compatibility, config_path, passthrough, refresh_seconds, probe_timeout)"); err != nil {
 		return nil, err
 	}
 	base := DefaultBifrostBaseURL
@@ -72,19 +73,21 @@ func (*BifrostPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ str
 	}
 
 	bf := &BifrostSpec{
-		BaseURL:           base,
-		APIKey:            common.APIKey,
-		ConfigPath:        configPath,
-		Lossy:             lossy,
-		Passthrough:       passthrough,
-		CompatibilityRaw:  common.CompatibilityRaw,
-		RefreshSeconds:    refreshSeconds,
-		ProbeTimeout:      probeTimeout,
-		AuthHeader:        common.AuthHeader,
-		Headers:           CopyHeaders(common.Headers),
-		Timeout:           timeout,
-		StreamIdleTimeout: common.StreamIdleTimeout,
-		FirstByteTimeout:  common.FirstByteTimeout,
+		BaseURL:            base,
+		APIKey:             common.APIKey,
+		ConfigPath:         configPath,
+		Lossy:              lossy,
+		Passthrough:        passthrough,
+		CompatibilityRaw:   common.CompatibilityRaw,
+		RefreshSeconds:     refreshSeconds,
+		ProbeTimeout:       probeTimeout,
+		AuthHeader:         common.AuthHeader,
+		Headers:            CopyHeaders(common.Headers),
+		Timeout:            timeout,
+		StreamIdleTimeout:  common.StreamIdleTimeout,
+		FirstByteTimeout:   common.FirstByteTimeout,
+		AnthropicBeta:      common.AnthropicBeta,
+		AnthropicBetaAllow: CopyStrings(common.AnthropicBetaAllow),
 	}
 	return &ParseResult{
 		Provider: bf.Provider(),

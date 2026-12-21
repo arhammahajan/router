@@ -18,6 +18,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -356,6 +357,8 @@ func AuthHeaders(p *config.Provider, destDialect string) map[string]string {
 //   - Connection-nominated headers are always stripped.
 //   - Native (same-dialect) requests forward reviewed non-credential inbound
 //     headers; bridged requests forward only destination-dialect opt-ins.
+//   - Inbound anthropic-beta headers are filtered according to the provider's
+//     anthropic_beta policy (passthrough by default, drop, or allowlist).
 //   - Arbitrary inbound session and idempotency identities are never forwarded.
 //   - All auth names are scrubbed before the selected configured credential
 //     is applied, so provider statics cannot leave a second credential.
@@ -386,6 +389,7 @@ func OutboundHeaders(inbound http.Header, p *config.Provider, ingress, dest stri
 	allowedTranslated := translationOptIns[dest]
 
 	out := map[string]string{}
+	var betaKeys []string
 	for name, values := range inbound {
 		lower := strings.ToLower(name)
 		if lower == "user-agent" {
@@ -408,8 +412,26 @@ func OutboundHeaders(inbound http.Header, p *config.Provider, ingress, dest stri
 				continue
 			}
 		}
+		if lower == "anthropic-beta" {
+			betaKeys = append(betaKeys, name)
+			continue
+		}
 		if len(values) > 0 && values[0] != "" {
 			out[http.CanonicalHeaderKey(name)] = values[0]
+		}
+	}
+	if len(betaKeys) > 0 {
+		var betaValues []string
+		if len(betaKeys) == 1 {
+			betaValues = inbound[betaKeys[0]]
+		} else {
+			slices.Sort(betaKeys)
+			for _, k := range betaKeys {
+				betaValues = append(betaValues, inbound[k]...)
+			}
+		}
+		if filtered, ok := filterAnthropicBeta(betaValues, p); ok {
+			out["Anthropic-Beta"] = filtered
 		}
 	}
 	out["Accept-Encoding"] = "identity"
@@ -470,6 +492,65 @@ func OutboundHeaders(inbound http.Header, p *config.Provider, ingress, dest stri
 	out["Content-Type"] = "application/json"
 	out["Accept-Encoding"] = "identity"
 	return out
+}
+
+// filterAnthropicBeta applies the provider's anthropic_beta policy to inbound
+// anthropic-beta header values.
+//   - passthrough (default): forwards unchanged (single header value verbatim;
+//     multiple non-empty header fields joined with ",").
+//   - drop: drops inbound anthropic-beta completely.
+//   - allowlist: splits comma-separated tokens across all header values, trims
+//     surrounding whitespace, keeps only tokens listed in p.AnthropicBetaAllow
+//     (deduplicated in first-seen order), and omits the header if none remain.
+func filterAnthropicBeta(values []string, p *config.Provider) (string, bool) {
+	switch p.EffectiveAnthropicBeta() {
+	case config.AnthropicBetaDrop:
+		return "", false
+	case config.AnthropicBetaAllowlist:
+		if len(p.AnthropicBetaAllow) == 0 {
+			return "", false
+		}
+		allow := make(map[string]bool, len(p.AnthropicBetaAllow))
+		for _, tok := range p.AnthropicBetaAllow {
+			allow[tok] = true
+		}
+		seen := make(map[string]bool)
+		var kept []string
+		for _, raw := range values {
+			for _, part := range strings.Split(raw, ",") {
+				tok := strings.TrimSpace(part)
+				if tok == "" || !allow[tok] || seen[tok] {
+					continue
+				}
+				seen[tok] = true
+				kept = append(kept, tok)
+			}
+		}
+		if len(kept) == 0 {
+			return "", false
+		}
+		return strings.Join(kept, ","), true
+	default:
+		if len(values) == 0 {
+			return "", false
+		}
+		if len(values) == 1 {
+			if values[0] == "" {
+				return "", false
+			}
+			return values[0], true
+		}
+		var nonEmpty []string
+		for _, v := range values {
+			if v != "" {
+				nonEmpty = append(nonEmpty, v)
+			}
+		}
+		if len(nonEmpty) == 0 {
+			return "", false
+		}
+		return strings.Join(nonEmpty, ","), true
+	}
 }
 
 // Client is an upstream HTTP client with redirects disabled and the
