@@ -166,7 +166,11 @@ func (d *ResponsesStreamDecoder) validateMessageDoneItem(rawItem json.RawMessage
 		return &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned conflicting response item identities"}
 	}
 	var st string
-	if rawSt, ok := item["status"]; !ok || json.Unmarshal(rawSt, &st) != nil || (st != "completed" && st != "incomplete") {
+	if rawSt, ok := item["status"]; !ok || isNull(rawSt) {
+		if !d.allowPrivateDrop {
+			return rsBad()
+		}
+	} else if json.Unmarshal(rawSt, &st) != nil || (st != "completed" && st != "incomplete") {
 		return rsBad()
 	}
 	s.doneStatus = st
@@ -337,7 +341,11 @@ func (d *ResponsesStreamDecoder) validateToolDoneItem(rawItem json.RawMessage, s
 		return &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned conflicting tool call identities"}
 	}
 	var st string
-	if rawSt, ok := item["status"]; !ok || json.Unmarshal(rawSt, &st) != nil || (st != "completed" && st != "incomplete") {
+	if rawSt, ok := item["status"]; !ok || isNull(rawSt) {
+		if !d.allowPrivateDrop {
+			return rsBad()
+		}
+	} else if json.Unmarshal(rawSt, &st) != nil || (st != "completed" && st != "incomplete") {
 		return rsBad()
 	}
 	s.doneStatus = st

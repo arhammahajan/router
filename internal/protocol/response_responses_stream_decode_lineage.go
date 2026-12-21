@@ -69,7 +69,7 @@ func (d *ResponsesStreamDecoder) checkTerminalLineage(rawResp json.RawMessage) *
 			if probe.Type != "custom_tool_call" {
 				return contradictory
 			}
-			if rerr := checkRawCustomLineage(raw, s); rerr != nil {
+			if rerr := checkRawCustomLineage(raw, s, d.allowPrivateDrop); rerr != nil {
 				return rerr
 			}
 		case "reasoning":
@@ -115,7 +115,11 @@ func checkRawMessageLineage(raw json.RawMessage, s *responsesStreamSlot, allowLo
 		}
 	}
 	var status string
-	if rawSt, ok := item["status"]; !ok || json.Unmarshal(rawSt, &status) != nil || status != s.doneStatus {
+	if rawSt, ok := item["status"]; !ok || isNull(rawSt) {
+		if !allowLossy || s.doneStatus != "" {
+			return contradictory
+		}
+	} else if json.Unmarshal(rawSt, &status) != nil || status != s.doneStatus {
 		return contradictory
 	}
 	rawContent, ok := item["content"]
@@ -275,7 +279,11 @@ func checkRawToolLineage(raw json.RawMessage, s *responsesStreamSlot, allowLossy
 		return contradictory
 	}
 	var status string
-	if rawSt, ok := item["status"]; !ok || json.Unmarshal(rawSt, &status) != nil || status != s.doneStatus {
+	if rawSt, ok := item["status"]; !ok || isNull(rawSt) {
+		if !allowLossy || s.doneStatus != "" {
+			return contradictory
+		}
+	} else if json.Unmarshal(rawSt, &status) != nil || status != s.doneStatus {
 		return contradictory
 	}
 	var name string
@@ -307,7 +315,7 @@ func checkRawToolLineage(raw json.RawMessage, s *responsesStreamSlot, allowLossy
 // checkRawCustomLineage validates one raw terminal custom_tool_call item
 // against its streamed slot: provider item/call identities, status,
 // name exactness and input exactness.
-func checkRawCustomLineage(raw json.RawMessage, s *responsesStreamSlot) *RouterError {
+func checkRawCustomLineage(raw json.RawMessage, s *responsesStreamSlot, allowLossy bool) *RouterError {
 	contradictory := &RouterError{Status: 502, Code: CodeUpstreamBad,
 		Msg: "Upstream stream sent contradictory terminal output"}
 	item, rerr := responsesStreamObject(raw, map[string]bool{
@@ -332,7 +340,11 @@ func checkRawCustomLineage(raw json.RawMessage, s *responsesStreamSlot) *RouterE
 		return contradictory
 	}
 	var status string
-	if rawSt, ok := item["status"]; !ok || json.Unmarshal(rawSt, &status) != nil || status != s.doneStatus {
+	if rawSt, ok := item["status"]; !ok || isNull(rawSt) {
+		if !allowLossy || s.doneStatus != "" {
+			return contradictory
+		}
+	} else if json.Unmarshal(rawSt, &status) != nil || status != s.doneStatus {
 		return contradictory
 	}
 	var name string
