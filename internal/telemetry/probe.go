@@ -15,10 +15,11 @@ type probeCtxKey struct{}
 // when telemetry is enabled. Transport attaches connect timing, retry counts,
 // and passive rate-limit headers here without touching any hot-path behavior.
 type RequestProbe struct {
-	mu        sync.Mutex
-	ConnectMS int64
-	Retries   int
-	RateLimit *RateLimitObservation
+	mu            sync.Mutex
+	ConnectMS     int64
+	Retries       int
+	RateLimit     *RateLimitObservation
+	StreamStalled bool
 }
 
 // WithProbe attaches a RequestProbe to ctx.
@@ -73,6 +74,28 @@ func (p *RequestProbe) ObserveHeaders(provider string, h http.Header, now time.T
 	p.mu.Lock()
 	p.RateLimit = &obs
 	p.mu.Unlock()
+}
+
+// MarkStreamStalled records that the upstream stream stalled (either before
+// the first byte or between reads), so telemetry classifies the failure as
+// ErrClassStreamStalled even when HTTP 200 was already committed downstream.
+func (p *RequestProbe) MarkStreamStalled() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.StreamStalled = true
+	p.mu.Unlock()
+}
+
+// IsStreamStalled reports whether the upstream stream stalled.
+func (p *RequestProbe) IsStreamStalled() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.StreamStalled
 }
 
 // Snapshot returns a thread-safe copy of the collected transport metrics.

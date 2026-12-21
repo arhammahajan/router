@@ -241,11 +241,9 @@ func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, re
 			// 504; truncation, invalid frames and client cancellation keep
 			// the existing 502 semantics.
 			tracker.Close()
-			if isPrecommitStreamTimeout(tracker, r.Context()) {
-				s.writeIngressError(w, config.DialectGemini, protocol.RouterError{Status: 504,
-					Code: "request_deadline_exceeded",
-					Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."})
-				return 504
+			if terr, ok := precommitStreamTimeoutError(tracker, r.Context()); ok {
+				s.writeIngressError(w, config.DialectGemini, terr)
+				return terr.Status
 			}
 			s.writeIngressError(w, config.DialectGemini, *rerrOrUpstream(rerr))
 			if rerr != nil {

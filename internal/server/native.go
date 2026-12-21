@@ -24,6 +24,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -340,9 +341,9 @@ func (s *Server) serveNativeForward(w http.ResponseWriter, r *http.Request, p *c
 	if wantStream {
 		defer res.Stream.Close()
 		if streamAsSSE {
-			return s.copyNativeStream(w, r, res)
+			return s.copyNativeStream(w, r, res, ingressLabel)
 		}
-		return s.copyNativeStreamPreserved(w, r, res)
+		return s.copyNativeStreamPreserved(w, r, res, ingressLabel)
 	}
 	return s.copyNativeBody(w, res)
 }
@@ -433,32 +434,42 @@ func geminiErrorPayload(rerr protocol.RouterError) []byte {
 // text/event-stream: the upstream content type is preserved (Gemini uses
 // SSE with alt=sse and a JSON array otherwise). Framing and auth headers
 // are still filtered; bytes are otherwise opaque.
-func (s *Server) copyNativeStreamPreserved(w http.ResponseWriter, r *http.Request, res *transport.Result) int {
+func (s *Server) copyNativeStreamPreserved(w http.ResponseWriter, r *http.Request, res *transport.Result, ingress string) int {
 	defer res.Stream.Close()
-	for name, value := range filteredResponseHeaders(res.Header) {
-		w.Header().Set(name, value)
-	}
-	ct := res.Header.Get("Content-Type")
-	if w.Header().Get("Content-Type") == "" {
-		if ct != "" {
-			w.Header().Set("Content-Type", ct)
-		} else {
-			w.Header().Set("Content-Type", "application/json")
-		}
-	}
-	w.Header().Set("Cache-Control", "no-cache")
 	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	rc := http.NewResponseController(w)
 	if timeout > 0 {
-		rc.SetWriteDeadline(time.Now().Add(timeout))
 		defer rc.SetWriteDeadline(time.Time{})
 	}
-	w.WriteHeader(res.Status)
+	committed := false
+	commit := func() {
+		if committed {
+			return
+		}
+		for name, value := range filteredResponseHeaders(res.Header) {
+			w.Header().Set(name, value)
+		}
+		ct := res.Header.Get("Content-Type")
+		if w.Header().Get("Content-Type") == "" {
+			if ct != "" {
+				w.Header().Set("Content-Type", ct)
+			} else {
+				w.Header().Set("Content-Type", "application/json")
+			}
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		if timeout > 0 {
+			rc.SetWriteDeadline(time.Now().Add(timeout))
+		}
+		w.WriteHeader(res.Status)
+		committed = true
+	}
 	dw := &deadlineWriter{w: w, rc: rc, timeout: timeout}
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := res.Stream.Read(buf)
 		if n > 0 {
+			commit()
 			if _, werr := dw.Write(buf[:n]); werr != nil {
 				return 200
 			}
@@ -470,6 +481,11 @@ func (s *Server) copyNativeStreamPreserved(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		if err != nil {
+			if !committed && errors.Is(err, transport.ErrStreamStalled) {
+				s.writeIngressError(w, ingress, transport.StreamStalledError())
+				return 504
+			}
+			commit()
 			if ferr := rc.Flush(); ferr != nil {
 				return 200
 			}

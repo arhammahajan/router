@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -725,7 +726,7 @@ func (s *Server) serveNative(w http.ResponseWriter, r *http.Request, p *config.P
 	}
 	if wantStream {
 		defer res.Stream.Close()
-		return s.copyNativeStream(w, r, res)
+		return s.copyNativeStream(w, r, res, config.DialectOpenAIChat)
 	}
 	return s.copyNativeBody(w, res)
 }
@@ -793,25 +794,35 @@ func (s *Server) copyNativeBody(w http.ResponseWriter, res *transport.Result) in
 	return res.Status
 }
 
-func (s *Server) copyNativeStream(w http.ResponseWriter, r *http.Request, res *transport.Result) int {
+func (s *Server) copyNativeStream(w http.ResponseWriter, r *http.Request, res *transport.Result, ingress string) int {
 	defer res.Stream.Close()
-	for name, value := range filteredResponseHeaders(res.Header) {
-		w.Header().Set(name, value)
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
 	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	rc := http.NewResponseController(w)
 	if timeout > 0 {
-		rc.SetWriteDeadline(time.Now().Add(timeout))
 		defer rc.SetWriteDeadline(time.Time{})
 	}
-	w.WriteHeader(res.Status)
+	committed := false
+	commit := func() {
+		if committed {
+			return
+		}
+		for name, value := range filteredResponseHeaders(res.Header) {
+			w.Header().Set(name, value)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		if timeout > 0 {
+			rc.SetWriteDeadline(time.Now().Add(timeout))
+		}
+		w.WriteHeader(res.Status)
+		committed = true
+	}
 	dw := &deadlineWriter{w: w, rc: rc, timeout: timeout}
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := res.Stream.Read(buf)
 		if n > 0 {
+			commit()
 			if _, werr := dw.Write(buf[:n]); werr != nil {
 				// Downstream gone: cancel upstream and stop without markers.
 				return 200
@@ -825,6 +836,11 @@ func (s *Server) copyNativeStream(w http.ResponseWriter, r *http.Request, res *t
 			}
 		}
 		if err != nil {
+			if !committed && errors.Is(err, transport.ErrStreamStalled) {
+				s.writeIngressError(w, ingress, transport.StreamStalledError())
+				return 504
+			}
+			commit()
 			// EOF ends the stream as the upstream framed it; a truncation
 			// simply stops without a synthetic success marker.
 			if ferr := rc.Flush(); ferr != nil {
@@ -898,41 +914,54 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 		s.writeJSON(w, 200, translated)
 		return 200
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	if lossHeader != "" {
-		w.Header().Set("x-model-router-loss", lossHeader)
-	}
-	forwardRetryHints(w, res.Header)
-	w.WriteHeader(200)
 	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	rc := http.NewResponseController(w)
 	if timeout > 0 {
-		rc.SetWriteDeadline(time.Now().Add(timeout))
 		defer rc.SetWriteDeadline(time.Time{})
 	}
-	dw := &deadlineWriter{w: w, rc: rc, timeout: timeout}
+	committer := &chatDownstreamCommitter{
+		w: w, rc: rc, timeout: timeout,
+		lossHeader: lossHeader, retryHeader: res.Header,
+	}
+	tracker := &anthropicStreamReadTracker{src: res.Stream}
 	flushFailed := false
 	tr := &protocol.SSETranslator{PublicModel: model.Name,
 		IncludeUsage: gen.StreamIncludeUsage, Limits: lim, Plan: gen.ToolPlan,
 		AllowGatewayBillingDrop: p.IsLossy()}
-	if rerr := tr.Translate(res.Stream, dw, func() {
+	if rerr := tr.Translate(tracker, committer, func() {
 		if err := rc.Flush(); err != nil {
 			// Sticky downstream failure: mark the writer failed so the
 			// next chunk fails fast, and close the upstream stream now
 			// so a blocked upstream Read unblocks instead of waiting
 			// for the provider deadline. Synchronous: no goroutine.
 			flushFailed = true
-			dw.failed = true
-			res.Stream.Close()
+			committer.failed = true
+			tracker.Close()
 		} else if timeout > 0 {
 			rc.SetWriteDeadline(time.Now().Add(timeout))
 		}
-	}); rerr != nil || flushFailed || dw.failed {
+	}); rerr != nil || flushFailed || committer.failed {
+		if !committer.committed {
+			tracker.Close()
+			if terr, ok := precommitStreamTimeoutError(tracker, r.Context()); ok {
+				s.writeChatError(w, terr)
+				return terr.Status
+			}
+			// Preserve existing Chat<-Anthropic contract: ordinary truncated
+			// streams commit HTTP 200 without any synthetic success marker.
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			if lossHeader != "" {
+				w.Header().Set("X-Model-Router-Loss", lossHeader)
+			}
+			forwardRetryHints(w, res.Header)
+			w.WriteHeader(200)
+			return 200
+		}
 		// Headers are committed (or the downstream write failed):
 		// terminate without a synthetic success marker. The client sees
 		// a truncated stream, never a fake finish. Cancel upstream work.
-		res.Stream.Close()
+		tracker.Close()
 		return 200
 	}
 	return 200

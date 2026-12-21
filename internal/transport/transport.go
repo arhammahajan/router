@@ -20,6 +20,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -431,16 +432,20 @@ type Result struct {
 // the body: cancelling on return would close the streaming connection while
 // the handler is still consuming it.
 type streamBody struct {
-	rc     io.ReadCloser
-	cancel context.CancelFunc
+	rc        io.ReadCloser
+	cancel    context.CancelFunc
+	closeOnce sync.Once
+	closeErr  error
 }
 
 func (s *streamBody) Read(p []byte) (int, error) { return s.rc.Read(p) }
 
 func (s *streamBody) Close() error {
-	err := s.rc.Close()
-	s.cancel()
-	return err
+	s.closeOnce.Do(func() {
+		s.closeErr = s.rc.Close()
+		s.cancel()
+	})
+	return s.closeErr
 }
 
 // Do sends body under the absolute deadline, retrying only eligible failures
@@ -563,10 +568,31 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
+	var onStall func()
+	if probe := telemetry.ProbeFromContext(ctx); probe != nil {
+		onStall = probe.MarkStreamStalled
+	}
+	var fb *firstByteWatch
+	if stream && p.FirstByteTimeout > 0 {
+		fbTimeout := time.Duration(p.FirstByteTimeout * float64(time.Second))
+		// Clamp to perAttempt; if the remaining absolute deadline is already
+		// tighter or equal, let ctx/perAttempt report request_deadline_exceeded.
+		if fbTimeout < remaining {
+			if fbTimeout > perAttempt {
+				fbTimeout = perAttempt
+			}
+			fb = newFirstByteWatch(ctx, cancel, fbTimeout, onStall)
+		}
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		fb.stop()
 		if stream {
 			cancel()
+		}
+		if ctx.Err() == nil && fb.Stalled() {
+			stalled := StreamStalledError()
+			return nil, false, &attemptError{RouterError: &stalled}
 		}
 		// Context deadlines (provider timeout or absolute deadline) are 504
 		// precommit failures, never retried as ambiguous.
@@ -584,6 +610,22 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 	}
 	if probe := telemetry.ProbeFromContext(ctx); probe != nil {
 		probe.ObserveHeaders(p.Name, resp.Header, time.Now())
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		fb.stop()
+		if fb.Stalled() {
+			resp.Body.Close()
+			if stream {
+				cancel()
+			}
+			if ctx.Err() != nil {
+				return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 504,
+					Code: "request_deadline_exceeded",
+					Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."}}
+			}
+			stalled := StreamStalledError()
+			return nil, false, &attemptError{RouterError: &stalled}
+		}
 	}
 	if isRedirect(resp.StatusCode) {
 		resp.Body.Close()
@@ -663,12 +705,27 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 			!strings.EqualFold(strings.TrimSpace(enc), "identity") {
 			// Refuse compressed streams: Content-Encoding is stripped on
 			// forwarding, so compressed bytes would corrupt the client.
+			fb.stop()
 			resp.Body.Close()
 			cancel()
 			return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 502,
 				Code: protocol.CodeUpstreamBad, Msg: "Upstream response encoding is not supported"}}
 		}
-		wrapped := &streamBody{rc: resp.Body, cancel: cancel}
+		var wrapped io.ReadCloser = &streamBody{rc: resp.Body, cancel: cancel}
+		idleTimeout := time.Duration(p.StreamIdleTimeout * float64(time.Second))
+		if fb != nil {
+			if !fb.attachBody(wrapped) {
+				wrapped.Close()
+				if ctx.Err() != nil {
+					return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 504,
+						Code: "request_deadline_exceeded",
+						Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."}}
+				}
+				stalled := StreamStalledError()
+				return nil, false, &attemptError{RouterError: &stalled}
+			}
+		}
+		wrapped = wrapStreamStall(wrapped, ctx, idleTimeout, fb, onStall)
 		return &Result{Status: resp.StatusCode, Header: resp.Header, Stream: wrapped}, false, nil
 	}
 	b, rerr := readBounded(resp.Body, maxBytes+1, resp.Header.Get("Content-Encoding"))

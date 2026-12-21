@@ -24,6 +24,7 @@ const (
 	ErrClassUpstreamReset  = "upstream_reset"
 	ErrClassClientCanceled = "client_canceled"
 	ErrClassTimeout        = "timeout"
+	ErrClassStreamStalled  = "stream_stalled"
 	ErrClassBadRequest     = "bad_request"
 	ErrClassModelNotFound  = "model_not_found"
 	ErrClassOverloaded     = "overloaded"

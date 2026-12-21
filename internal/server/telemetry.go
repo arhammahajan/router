@@ -123,6 +123,10 @@ func (s *Server) beginTelemetry(
 			status = 499
 		}
 		errClass, errDetail := telemetry.ClassifyError(status, clientCanceled && status >= 400)
+		if probe.IsStreamStalled() {
+			errClass = telemetry.ErrClassStreamStalled
+			errDetail = "Upstream stream stalled"
+		}
 		ttftMS := capture.ttftMS()
 		if ttftMS > durMS {
 			ttftMS = durMS

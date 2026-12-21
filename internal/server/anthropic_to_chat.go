@@ -248,6 +248,23 @@ func isPrecommitStreamTimeout(tracker *anthropicStreamReadTracker, ctx context.C
 	return false
 }
 
+// precommitStreamTimeoutError returns the typed pre-commit 504 RouterError if
+// a stream failed due to a stall or deadline expiry before commitment, or
+// ok=false for ordinary 502 truncation/protocol failures.
+func precommitStreamTimeoutError(tracker *anthropicStreamReadTracker, ctx context.Context) (protocol.RouterError, bool) {
+	if tracker != nil && errors.Is(tracker.firstErr, transport.ErrStreamStalled) {
+		return transport.StreamStalledError(), true
+	}
+	if isPrecommitStreamTimeout(tracker, ctx) {
+		return protocol.RouterError{
+			Status: 504,
+			Code:   "request_deadline_exceeded",
+			Msg:    "Overall upstream request deadline exceeded; generation may have been accepted and billed.",
+		}, true
+	}
+	return protocol.RouterError{}, false
+}
+
 // copyAnthropicTranslatedStream translates an upstream Chat SSE stream into
 // Anthropic Messages SSE with commitment awareness and bounded downstream
 // writes. It never buffers the whole generation and never repairs/retries.
@@ -288,11 +305,9 @@ func (s *Server) copyAnthropicTranslatedStream(w http.ResponseWriter, r *http.Re
 			// is a 504; truncation, invalid frames and client cancellation
 			// keep the existing 502 semantics.
 			tracker.Close()
-			if isPrecommitStreamTimeout(tracker, r.Context()) {
-				s.writeIngressError(w, config.DialectAnthropic, protocol.RouterError{Status: 504,
-					Code: "request_deadline_exceeded",
-					Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."})
-				return 504
+			if terr, ok := precommitStreamTimeoutError(tracker, r.Context()); ok {
+				s.writeIngressError(w, config.DialectAnthropic, terr)
+				return terr.Status
 			}
 			s.writeIngressError(w, config.DialectAnthropic, *rerrOrUpstream(rerr))
 			if rerr != nil {

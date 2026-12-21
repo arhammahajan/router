@@ -16,14 +16,16 @@ import (
 // CommonProviderKeys are the keys parsed by ParseCommonConfig for every
 // [providers.<name>] table.
 var CommonProviderKeys = map[string]bool{
-	"base_url":      true,
-	"api_key":       true,
-	"api_key_env":   true,
-	"api_key_file":  true,
-	"auth_header":   true,
-	"headers":       true,
-	"timeout":       true,
-	"compatibility": true,
+	"base_url":            true,
+	"api_key":             true,
+	"api_key_env":         true,
+	"api_key_file":        true,
+	"auth_header":         true,
+	"headers":             true,
+	"timeout":             true,
+	"stream_idle_timeout": true,
+	"first_byte_timeout":  true,
+	"compatibility":       true,
 }
 
 // --- strict TOML/JSON decoded-value helpers ---
@@ -367,6 +369,28 @@ func ParseCommonConfig(name string, tab map[string]any, env func(string) (string
 		}
 		c.Timeout = n
 		c.HasTimeout = true
+	}
+	if v, ok := tab["stream_idle_timeout"]; ok {
+		n, err := FinitePositive(v, where, "stream_idle_timeout")
+		if err != nil {
+			return CommonConfig{}, err
+		}
+		if n > c.Timeout {
+			return CommonConfig{}, fmt.Errorf("%s: 'stream_idle_timeout' must not exceed 'timeout'", where)
+		}
+		c.StreamIdleTimeout = n
+		c.HasStreamIdleTimeout = true
+	}
+	if v, ok := tab["first_byte_timeout"]; ok {
+		n, err := FinitePositive(v, where, "first_byte_timeout")
+		if err != nil {
+			return CommonConfig{}, err
+		}
+		if n > c.Timeout {
+			return CommonConfig{}, fmt.Errorf("%s: 'first_byte_timeout' must not exceed 'timeout'", where)
+		}
+		c.FirstByteTimeout = n
+		c.HasFirstByteTimeout = true
 	}
 	compatRaw, lossy, err := ParseCompatibility(tab, where)
 	if err != nil {
