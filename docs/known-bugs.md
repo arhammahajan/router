@@ -21,20 +21,6 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 - Symptom: a pre-commit 502 `upstream_response_invalid` (the decoder refused the upstream payload) is stored as `error_class = upstream_reset`, `error_detail = "Upstream connection error"`. The connection was fine; the payload was not.
 - Suggested fix: classify by `RouterError.Code` before falling back to the HTTP status.
 
-### KB-3: Responses ingress with `reasoning.effort` is refused before I/O on Anthropic routes
-
-- Severity: medium. Origin: router (`internal/protocol/responses_decode.go`).
-- Found: live pass 1, 2026-12-21.
-- Symptom: `POST /v1/responses` with `reasoning: {effort: "none"}` to an Anthropic-dialect route returns 400 `invalid_generation_parameter`, "Responses reasoning requires a same-protocol route", even when the provider is `lossy`.
-- Expected to be fixed by shortlist item 7 (effort → Anthropic thinking mapping). Re-test after it lands.
-
-### KB-4: Chat and Gemini effort controls are dropped on Anthropic routes
-
-- Severity: medium. Origin: router (effort planner).
-- Found: live pass 1, 2026-12-21.
-- Symptom: `reasoning_effort: "none"` (Chat) and `thinkingBudget: 0` (Gemini) toward an Anthropic upstream are dropped with a loss header (`no reviewed bridge mapping`, `reasoning budgets have no Anthropic representation`). The upstream then thinks by default and short `max_tokens` requests end with `max_tokens` and no text.
-- Expected to be fixed by shortlist item 7. Re-test after it lands.
-
 ### KB-5: CLIProxyAPI's OpenCode Go Responses stream is rejected by the strict Responses decoder
 
 - Severity: low for the default setup (passthrough never decodes it), high for any route that translates from a Responses upstream served by CLIProxyAPI. Origin: upstream (CLIProxyAPI OpenCode Go plugin), router policy decision.
@@ -83,6 +69,20 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 - Found: item 7 agent, pass 2, 2026-12-21.
 - Symptom: calls `protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryRoute())` (`TargetChat`) instead of `protocol.OrdinaryResponsesRoute()`. Equivalent today because Chat only produces named/off intents, but it is the wrong scope if Responses-specific planning is added.
 
+### KB-13: The bearer-compat effort header is still dropped on Gemini ingress to Anthropic routes
+
+- Severity: low (design gap). Origin: router (`internal/server/gemini_to_anthropic.go`).
+- Found: pass 2 integration, 2026-12-21.
+- Symptom: since item 7, body-level effort on Chat, Responses, and Gemini ingress maps to Anthropic thinking, but `x-model-router-reasoning-effort` on Gemini ingress still goes through the terminal compat policy (`CompatAnthropicRoute`): strict refuses, lossy drops with a loss header. A route `force` of `reasoning_effort` bypasses this and is planned normally.
+- Suggested fix: plan the compat carrier with `OrdinaryAnthropicRoute` like other intents, then retire `TargetCompatAnthropic` if nothing else needs it.
+
+### KB-14: Strict translated Anthropic routes cannot enable thinking at all
+
+- Severity: low (documented policy). Origin: router (`planAnthropicEffort`).
+- Found: item 7 review, pass 2, 2026-12-21.
+- Symptom: on a strict route, any named effort or positive budget toward an Anthropic upstream is refused before I/O with 400 `translation_loss`. The reason is that the strict decoders fail closed on returned `thinking` blocks. Only `none`/`thinkingBudget: 0` succeeds. Clients must use `compatibility = "lossy"` or a same-protocol route to get thinking.
+- Possible fix: treat private reasoning blocks as a declared, non-lossy omission (they have no representation in Chat/Gemini output) so strict routes can enable thinking.
+
 ## Upstream limitations (not router bugs)
 
 Tracked here because they block live verification of router features.
@@ -91,7 +91,8 @@ Tracked here because they block live verification of router features.
 - **UP-2: OpenCode Go sometimes masks upstream error text.** Errors sometimes arrive as "Upstream request failed: [400] Provider returned error", so context-overflow classification cannot fire. Other times the real text arrives (`Input tokens (N) exceed the configured limit M`), which the classifier handles.
 - **UP-3: No token counting for OpenCode Go.** CLIProxyAPI returns 404 for `/v1/responses/input_tokens` and 400 ("executor.count_tokens has no OpenCode Go equivalent") for `/v1/messages/count_tokens`. Translated `count_tokens` (shortlist item 2) is untested live.
 - **UP-4: OpenCode Go direct calls require `x-opencode-session`.** Requests without it fail with 400 `MissingSessionID`. Relevant to shortlist item 9 and to any custom provider pointed straight at OpenCode Go.
-- **UP-5: `hy4-flash` on `/messages` sometimes ignores `thinking: {type: "disabled"}`** and spends a short `max_tokens` budget on reasoning, returning no text. Observed on native passthrough, so the router is not involved.
+- **UP-5: `hy4-flash` on `/messages` sometimes ignores `thinking: {type: "disabled"}`** and spends a short `max_tokens` budget on reasoning, returning no text. Observed on native passthrough and, in pass 2, on Gemini ingress to `t-anth` where the router's upstream body carried `thinking: {type: "disabled"}`, so the router is not involved.
+- **UP-6: OpenCode Go via CLIProxyAPI returns no `thinking` blocks on `/messages`, even with thinking enabled.** Pass 2 sent `thinking: {type: "enabled", budget_tokens: 1024}` on every ingress and got text-only responses (2 output tokens). The lossy thinking-block drop added in item 7 is therefore covered only by unit tests; it needs a live check against an upstream that actually emits thinking blocks (for example a real Anthropic route).
 
 ## Fixed
 
@@ -102,3 +103,5 @@ Tracked here because they block live verification of router features.
 | KB-F3 | Overflow message `Input tokens (N) exceed the configured limit M` was not classified as `context_overflow`. | `034037a` |
 | KB-F4 | In-band first-event stream errors bypassed the upstream error classifier, and `insufficient_quota` mapped to 502. | `4d87b74` |
 | KB-F5 | `stream_idle_timeout` did not cover the stream-start inspection, so keepalive-then-silence hung until the upstream closed. | `15e3390` |
+| KB-F6 | (was KB-3) Responses ingress with `reasoning.effort` was refused before I/O on Anthropic routes. Live pass 2: all 6 Responses → Anthropic cases pass. | `1cf50c5` (item 7) |
+| KB-F7 | (was KB-4) Chat and Gemini effort controls were dropped on Anthropic routes. Live pass 2: the upstream body carries `thinking: {type: "disabled"}` for `none`/`thinkingBudget: 0`, and `low` becomes `{type: "enabled", budget_tokens: 1024}`. | `1cf50c5` (item 7) |
