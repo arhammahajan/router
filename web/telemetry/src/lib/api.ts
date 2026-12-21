@@ -230,6 +230,9 @@ export interface RequestItem {
   client_name?: string
   effort?: string
   service_tier?: string
+  prompt_cache_hint?: string
+  session_key?: string
+  session_source?: string
   routing_ms: number
   connect_ms: number
   ttft_ms: number
@@ -307,6 +310,116 @@ export interface AnalyticsResponse {
     count: number
     share_pct: number
   }[]
+}
+
+export interface CacheSummary {
+  requests: number
+  usage_requests: number
+  no_usage_requests: number
+  hit_requests: number
+  request_hit_pct: number
+  prompt_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  uncached_input_tokens: number
+  cache_hit_ratio: number
+  cache_hit_pct: number
+  session_requests: number
+  distinct_sessions: number
+  multi_turn_sessions: number
+  sessions_with_subsequent_hit: number
+}
+
+export interface CacheRouteRow {
+  model: string
+  provider: string
+  requests: number
+  usage_requests: number
+  no_usage_requests: number
+  hit_requests: number
+  request_hit_pct: number
+  prompt_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  uncached_input_tokens: number
+  cache_hit_ratio: number
+  cache_hit_pct: number
+  distinct_sessions: number
+}
+
+export interface CacheProviderRow {
+  provider: string
+  provider_kind?: string
+  requests: number
+  usage_requests: number
+  no_usage_requests: number
+  hit_requests: number
+  request_hit_pct: number
+  prompt_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  uncached_input_tokens: number
+  cache_hit_ratio: number
+  cache_hit_pct: number
+  distinct_sessions: number
+}
+
+export interface CacheSessionRow {
+  session_key: string
+  session_source: string
+  provider: string
+  model: string
+  first_seen_ms: number
+  last_seen_ms: number
+  requests: number
+  usage_requests: number
+  no_usage_requests: number
+  hit_requests: number
+  prompt_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  uncached_input_tokens: number
+  cache_hit_ratio: number
+  cache_hit_pct: number
+  subsequent_turns: number
+  subsequent_usage_turns: number
+  subsequent_hit_turns: number
+  subsequent_prompt_tokens: number
+  subsequent_cache_read_tokens: number
+  subsequent_hit_ratio: number
+  subsequent_hit_pct: number
+  subsequent_turns_hit_cache: boolean
+  prompt_cache_hint?: string
+  sticky_used: boolean
+  fallback_requests: number
+}
+
+export interface CacheBucketRow {
+  key: string
+  requests: number
+  usage_requests: number
+  no_usage_requests: number
+  hit_requests: number
+  request_hit_pct: number
+  prompt_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  uncached_input_tokens: number
+  cache_hit_ratio: number
+  cache_hit_pct: number
+}
+
+export interface CacheMetricsResponse {
+  period: PeriodInfo
+  limit: number
+  total_sessions: number
+  summary: CacheSummary
+  by_route: CacheRouteRow[]
+  by_provider: CacheProviderRow[]
+  by_session: CacheSessionRow[]
+  by_hint: CacheBucketRow[]
+  by_session_source: CacheBucketRow[]
+  by_routing_mode: CacheBucketRow[]
 }
 
 export interface TargetSummary {
@@ -423,6 +536,8 @@ export const api = {
     fetchJSON<RequestsResponse>(`/api/requests?${qs(params)}`),
   analytics: (params: Record<string, string | number | undefined>) =>
     fetchJSON<AnalyticsResponse>(`/api/analytics?${qs(params)}`),
+  cache: (params: Record<string, string | number | undefined>) =>
+    fetchJSON<CacheMetricsResponse>(`/api/cache?${qs(params)}`),
   targets: () => fetchJSON<TargetsResponse>('/api/targets'),
   refreshTargets: () =>
     fetchJSON<TargetsResponse>('/api/targets/refresh', { method: 'POST' }),

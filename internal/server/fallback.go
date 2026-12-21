@@ -432,10 +432,11 @@ func (s *Server) runWithFallback(
 	snap *router.Snapshot,
 	primaryModel *config.Model,
 	primaryProv *config.Provider,
-	sessionID string,
+	stickySess router.Session,
 	tryTarget func(aw http.ResponseWriter, req *http.Request, model *config.Model, prov *config.Provider) int,
 ) int {
 	strategy := primaryModel.EffectiveFallbackStrategy()
+	sessionID := stickySess.ID
 	stickyTarget := ""
 	if primaryModel.StickySession && sessionID != "" && s.sticky != nil {
 		if pinned, ok := s.sticky.Get(primaryModel.Name, sessionID); ok {
@@ -511,6 +512,11 @@ func (s *Server) runWithFallback(
 			if primaryModel.StickySession && sessionID != "" && !inContextWindowPool && status >= 200 && status < 300 && s.sticky != nil {
 				ttl := time.Duration(primaryModel.EffectiveStickySessionTTL() * float64(time.Second))
 				s.sticky.Pin(primaryModel.Name, sessionID, cand.model.Name, ttl)
+			}
+			if primaryModel.StickySession && stickySess.Has && attemptProbe != nil {
+				if k, _ := attemptProbe.SessionMeta(); k == "" {
+					s.observeSession(attemptCtx, cand.prov.Name, stickySess)
+				}
 			}
 			if override != nil {
 				dest := cand.prov.ResolveDialect(ingress, cand.model.Dialect)
@@ -588,6 +594,11 @@ func (s *Server) runWithFallback(
 	attemptsHeader := formatAttemptsHeader(records)
 	writeTimeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	if final != nil {
+		if primaryModel.StickySession && stickySess.Has && final.probe != nil {
+			if k, _ := final.probe.SessionMeta(); k == "" {
+				s.observeSession(telemetry.WithProbe(r.Context(), final.probe), final.prov.Name, stickySess)
+			}
+		}
 		if override != nil {
 			dest := final.prov.ResolveDialect(ingress, final.model.Dialect)
 			fbFrom := ""

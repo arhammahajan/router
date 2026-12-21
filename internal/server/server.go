@@ -681,6 +681,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	// candidate and merge leading plain systems. Unmarked inputs pass
 	// through untouched.
 	compatHdr := r.Header
+	chatCompatToken := ""
 	if s.cfg.Server.BearerSessionCompat {
 		newBody, newHdr, cerr := router.PrepareChatCompat(r.Header, body)
 		if cerr != nil {
@@ -688,21 +689,25 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			s.writeChatError(w, *cerr)
 			return
 		}
+		chatCompatToken = chatCompatInjectedSession(r.Header, newHdr)
 		body = newBody
 		compatHdr = newHdr
 	}
 	if !model.HasFallbackConfig() {
-		status = s.dispatchChatTarget(w, r.WithContext(ctx), model, provider, body, compatHdr, snap)
+		status = s.dispatchChatTarget(w, r.WithContext(ctx), model, provider, body, compatHdr, chatCompatToken, snap)
 		return
 	}
-	sessID := router.StickySessionID(provider, compatHdr, body, router.NoCompatFallback())
-	status = s.runWithFallback(w, r.WithContext(ctx), config.DialectOpenAIChat, snap, model, provider, sessID,
+	stickySess := applyChatCompatSessionSource(
+		router.StickySession(provider, compatHdr, body, router.NoCompatFallback()),
+		chatCompatToken,
+	)
+	status = s.runWithFallback(w, r.WithContext(ctx), config.DialectOpenAIChat, snap, model, provider, stickySess,
 		func(aw http.ResponseWriter, req *http.Request, m *config.Model, p *config.Provider) int {
-			return s.dispatchChatTarget(aw, req, m, p, body, compatHdr, snap)
+			return s.dispatchChatTarget(aw, req, m, p, body, compatHdr, chatCompatToken, snap)
 		})
 }
 
-func (s *Server) dispatchChatTarget(w http.ResponseWriter, r *http.Request, model *config.Model, provider *config.Provider, body []byte, compatHdr http.Header, snap *router.Snapshot) int {
+func (s *Server) dispatchChatTarget(w http.ResponseWriter, r *http.Request, model *config.Model, provider *config.Provider, body []byte, compatHdr http.Header, chatCompatToken string, snap *router.Snapshot) int {
 	dest := provider.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
 	translated := dest != config.DialectOpenAIChat
 	sess, effBody, serr := prepareSession(provider, compatHdr, body, translated, router.NoCompatFallback())
@@ -710,6 +715,8 @@ func (s *Server) dispatchChatTarget(w http.ResponseWriter, r *http.Request, mode
 		s.writeChatError(w, *serr)
 		return serr.Status
 	}
+	sess = applyChatCompatSessionSource(sess, chatCompatToken)
+	s.observeSession(r.Context(), provider.Name, sess)
 	r2 := r.Clone(r.Context())
 	r2.Header = compatHdr
 	if dest == config.DialectOpenAIChat {

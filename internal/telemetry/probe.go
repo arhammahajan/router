@@ -28,6 +28,8 @@ type RequestProbe struct {
 	EffectiveEffort string
 	MatchedRule     string
 	PromptCacheHint string
+	SessionKey      string
+	SessionSource   string
 }
 
 // WithProbe attaches a RequestProbe to ctx.
@@ -195,6 +197,30 @@ func (p *RequestProbe) PromptCacheHintValue() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.PromptCacheHint
+}
+
+// SetSession records the hashed telemetry session key and closed session-source
+// enum selected for this request. Callers must pass only the one-way hashed key
+// from SessionKey, never a raw client session ID.
+func (p *RequestProbe) SetSession(key, source string) {
+	if p == nil || key == "" {
+		return
+	}
+	p.mu.Lock()
+	p.SessionKey = key
+	p.SessionSource = NormalizeSessionSource(source)
+	p.mu.Unlock()
+}
+
+// SessionMeta returns the recorded hashed telemetry session key and closed
+// session-source enum.
+func (p *RequestProbe) SessionMeta() (key, source string) {
+	if p == nil {
+		return "", ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.SessionKey, p.SessionSource
 }
 
 // Snapshot returns a thread-safe copy of the collected transport metrics.

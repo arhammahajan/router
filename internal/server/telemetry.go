@@ -228,6 +228,17 @@ func (s *Server) beginTelemetry(
 		if effectiveEffort != "" {
 			recordedEffort = effectiveEffort
 		}
+		promptCacheHint := activeProbe.PromptCacheHintValue()
+		if promptCacheHint == "" {
+			promptCacheHint = probe.PromptCacheHintValue()
+		}
+		var sessionKey, sessionSource string
+		if s.cfg == nil || s.cfg.Telemetry == nil || s.cfg.Telemetry.ShouldRecordSessions() {
+			sessionKey, sessionSource = activeProbe.SessionMeta()
+			if sessionKey == "" {
+				sessionKey, sessionSource = probe.SessionMeta()
+			}
+		}
 		s.tel.Record(telemetry.RequestRecord{
 			ID:                 telemetry.NewRequestID(start),
 			TS:                 time.Now().UTC().UnixMilli(),
@@ -255,7 +266,9 @@ func (s *Server) beginTelemetry(
 			ServiceTier:        strings.TrimSpace(serviceTier),
 			ParamsApplied:      paramsApplied,
 			MatchedRule:        probe.MatchedRuleName(),
-			PromptCacheHint:    probe.PromptCacheHintValue(),
+			PromptCacheHint:    promptCacheHint,
+			SessionKey:         sessionKey,
+			SessionSource:      sessionSource,
 			RoutingMS:          routingMS,
 			ConnectMS:          connectMS,
 			TTFTMS:             ttftMS,

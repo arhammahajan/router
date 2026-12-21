@@ -26,12 +26,26 @@ var defaultNativeSourceOrder = [...]string{
 	"conversation_id", "x-session-id", "x-mavis-session-id",
 }
 
+// SessionSource classifies where a selected session identity originated.
+// Closed metadata-only enum: never contains raw session values or arbitrary
+// header names.
+type SessionSource string
+
+const (
+	SessionSourceNone               SessionSource = ""
+	SessionSourceHeaderDest         SessionSource = "header_destination"
+	SessionSourceHeaderNative       SessionSource = "header_native"
+	SessionSourceBodyPromptCacheKey SessionSource = "body_prompt_cache_key"
+	SessionSourceBearerCompat       SessionSource = "bearer_compat"
+)
+
 // Session is one request-scoped affinity selection. Has reports whether an
-// identity was selected; ID carries it. The zero value means "no policy or
-// no identity": emit nothing.
+// identity was selected; ID carries it; Source carries the closed metadata-only
+// origin class. The zero value means "no policy or no identity": emit nothing.
 type Session struct {
-	ID  string
-	Has bool
+	ID     string
+	Has    bool
+	Source SessionSource
 }
 
 // validSessionValue reports the reviewed grammar: 1-256 ASCII chars,
@@ -175,6 +189,7 @@ func PrepareSession(p *config.Provider, hdr http.Header, body []byte, translated
 	invalid := &protocol.RouterError{Status: 400, Code: "invalid_session_id",
 		Msg: "Conversation identity must be 1-256 ASCII characters: letters, digits, '.', '_', ':', '/' or '-' with a leading letter or digit"}
 	winner := ""
+	winnerSource := SessionSourceNone
 	found := false
 	for _, name := range names {
 		if nominated[name] {
@@ -193,6 +208,11 @@ func PrepareSession(p *config.Provider, hdr http.Header, body []byte, translated
 		}
 		if enabled[name] && !found {
 			winner = values[0]
+			if strings.EqualFold(name, p.SessionHeader) {
+				winnerSource = SessionSourceHeaderDest
+			} else {
+				winnerSource = SessionSourceHeaderNative
+			}
 			found = true
 		}
 	}
@@ -204,6 +224,7 @@ func PrepareSession(p *config.Provider, hdr http.Header, body []byte, translated
 			}
 			if !found {
 				winner = s
+				winnerSource = SessionSourceBodyPromptCacheKey
 				found = true
 			}
 		}
@@ -213,6 +234,7 @@ func PrepareSession(p *config.Provider, hdr http.Header, body []byte, translated
 			return Session{}, nil, invalid
 		}
 		winner = fb.ID
+		winnerSource = SessionSourceBearerCompat
 		found = true
 	}
 	if !found {
@@ -226,7 +248,7 @@ func PrepareSession(p *config.Provider, hdr http.Header, body []byte, translated
 	if translated && p.SessionPromptCacheKey {
 		effective = consumePromptCacheKey(body)
 	}
-	return Session{ID: winner, Has: true}, effective, nil
+	return Session{ID: winner, Has: true, Source: winnerSource}, effective, nil
 }
 
 // SessionPromptCacheKey derives the bounded, deterministic prompt_cache_key

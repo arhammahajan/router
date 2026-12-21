@@ -10,6 +10,7 @@ package telemetry
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -17,6 +18,49 @@ import (
 
 	"github.com/arhammahajan/router/internal/upstreamerr"
 )
+
+// Closed metadata-only session-source classifications recorded in telemetry.
+const (
+	SessionSourceNone               = ""
+	SessionSourceHeaderDestination  = "header_destination"
+	SessionSourceHeaderNative       = "header_native"
+	SessionSourceBodyPromptCacheKey = "body_prompt_cache_key"
+	SessionSourceBearerCompat       = "bearer_compat"
+)
+
+// SessionKey derives a non-reversible, domain-separated, provider-namespaced
+// 16-hex-char session key for telemetry storage.
+//
+// It follows the same versioned SHA-256 construction as
+// router.SessionPromptCacheKey ("router:prompt_cache_key:v1\x00"), but uses a
+// distinct domain-separation prefix ("router:telemetry_session:v1\x00") so
+// stored telemetry session keys cannot be correlated with outbound
+// prompt_cache_key values sent upstream. Returns "" when rawSessionID is empty.
+func SessionKey(provider, rawSessionID string) string {
+	if rawSessionID == "" {
+		return ""
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte("router:telemetry_session:v1\x00"))
+	_, _ = h.Write([]byte(provider))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(rawSessionID))
+	sum := h.Sum(nil)
+	return hex.EncodeToString(sum[:8])
+}
+
+// NormalizeSessionSource clamps source to the closed session-source enum.
+func NormalizeSessionSource(source string) string {
+	switch source {
+	case SessionSourceHeaderDestination,
+		SessionSourceHeaderNative,
+		SessionSourceBodyPromptCacheKey,
+		SessionSourceBearerCompat:
+		return source
+	default:
+		return SessionSourceNone
+	}
+}
 
 // Normalized error classes for provider-invariant failure grouping.
 const (
@@ -67,6 +111,8 @@ type RequestRecord struct {
 	ParamsApplied      string  `json:"params_applied,omitempty"`
 	MatchedRule        string  `json:"matched_rule,omitempty"`
 	PromptCacheHint    string  `json:"prompt_cache_hint,omitempty"`
+	SessionKey         string  `json:"session_key,omitempty"`
+	SessionSource      string  `json:"session_source,omitempty"`
 	RoutingMS          int64   `json:"routing_ms"`
 	ConnectMS          int64   `json:"connect_ms"`
 	TTFTMS             int64   `json:"ttft_ms"`
@@ -94,6 +140,45 @@ func (r RequestRecord) UncachedInputTokens() int64 {
 		return 0
 	}
 	return r.InputTokens - r.CacheReadTokens
+}
+
+// PromptTokens returns total prompt tokens processed by the model without
+// double-counting across dialects. At capture time, InputTokens is normalized
+// across all four dialects to include CacheReadTokens (Anthropic: uncached
+// input + cache_read; OpenAI Chat, OpenAI Responses, and Gemini: provider
+// prompt/input total which already includes cached tokens), while
+// CacheWriteTokens holds Anthropic cache-creation tokens separately. Total
+// prompt tokens are therefore max(InputTokens, CacheReadTokens) + CacheWriteTokens.
+func (r RequestRecord) PromptTokens() int64 {
+	in := r.InputTokens
+	if r.CacheReadTokens > in {
+		in = r.CacheReadTokens
+	}
+	if in < 0 {
+		in = 0
+	}
+	cw := r.CacheWriteTokens
+	if cw < 0 {
+		cw = 0
+	}
+	return in + cw
+}
+
+// CacheHitRatio returns the per-request prompt-cache hit ratio in [0, 1]
+// (cache_read_tokens / PromptTokens()), plus ok=false when the request reported
+// zero prompt tokens (for example failed requests or streaming Chat responses
+// without stream_options.include_usage) so zero-token rows are excluded from
+// hit-rate denominators and counted separately as "no usage reported".
+func (r RequestRecord) CacheHitRatio() (ratio float64, ok bool) {
+	denom := r.PromptTokens()
+	if denom <= 0 {
+		return 0, false
+	}
+	cr := r.CacheReadTokens
+	if cr < 0 {
+		cr = 0
+	}
+	return float64(cr) / float64(denom), true
 }
 
 // OutputTPS computes output tokens per second using generation duration

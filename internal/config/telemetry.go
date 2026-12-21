@@ -90,6 +90,19 @@ type TelemetryConfig struct {
 	PricingSyncURL string
 	// PricingSyncIntervalHours controls periodic pricing catalog sync (0 = disabled, default 24).
 	PricingSyncIntervalHours int
+	// RecordSessions controls whether hashed session keys and closed session-source
+	// metadata are recorded on telemetry request rows. Nil defaults to true so
+	// per-session prompt-cache hit rates work out of the box when [telemetry] is enabled.
+	RecordSessions *bool
+}
+
+// ShouldRecordSessions reports whether telemetry should record hashed session
+// keys and closed session-source metadata. Defaults to true when omitted.
+func (c *TelemetryConfig) ShouldRecordSessions() bool {
+	if c != nil && c.RecordSessions != nil {
+		return *c.RecordSessions
+	}
+	return true
 }
 
 // KeyFingerprint returns a stable 12-hex-char SHA-256 prefix for a client API
@@ -137,6 +150,7 @@ var telemetryKeys = map[string]bool{
 	"backup_keep":                 true,
 	"pricing_sync_url":            true,
 	"pricing_sync_interval_hours": true,
+	"record_sessions":             true,
 }
 
 var telemetryCurrencies = map[string]bool{
@@ -146,7 +160,7 @@ var telemetryCurrencies = map[string]bool{
 
 func fillTelemetry(tab map[string]any, configDir string) (*TelemetryConfig, error) {
 	if err := rejectUnknown(tab, telemetryKeys, "telemetry",
-		" (supported: db_path, listen, admin_key, admin_key_env, admin_key_file, retention_days, snapshot_interval_seconds, currency, key_labels, pricing, budgets, backup_dir, backup_interval_hours, backup_keep, pricing_sync_url, pricing_sync_interval_hours)"); err != nil {
+		" (supported: db_path, listen, admin_key, admin_key_env, admin_key_file, retention_days, snapshot_interval_seconds, currency, key_labels, pricing, budgets, backup_dir, backup_interval_hours, backup_keep, pricing_sync_url, pricing_sync_interval_hours, record_sessions)"); err != nil {
 		return nil, err
 	}
 	rawPath, ok := tab["db_path"]
@@ -402,6 +416,13 @@ func fillTelemetry(tab map[string]any, configDir string) (*TelemetryConfig, erro
 			return nil, fmt.Errorf("telemetry.pricing_sync_interval_hours must be an integer >= 0")
 		}
 		out.PricingSyncIntervalHours = int(n)
+	}
+	if v, ok := tab["record_sessions"]; ok {
+		b, ok := asBool(v)
+		if !ok {
+			return nil, fmt.Errorf("telemetry.record_sessions must be a boolean")
+		}
+		out.RecordSessions = &b
 	}
 	return out, nil
 }

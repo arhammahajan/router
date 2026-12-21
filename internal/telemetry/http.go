@@ -158,6 +158,9 @@ func (s *HTTPServer) registerRoutes() {
 	s.mux.HandleFunc("GET /api/overview", s.withAuth(s.handleOverview))
 	s.mux.HandleFunc("GET /api/requests", s.withAuth(s.handleRequests))
 	s.mux.HandleFunc("GET /api/analytics", s.withAuth(s.handleAnalytics))
+	s.mux.HandleFunc("GET /api/cache", s.withAuth(s.handleCacheMetrics))
+	s.mux.HandleFunc("GET /api/cache/routes", s.withAuth(s.handleCacheRoutes))
+	s.mux.HandleFunc("GET /api/cache/sessions", s.withAuth(s.handleCacheSessions))
 	s.mux.HandleFunc("GET /api/export.csv", s.withAuth(s.handleExportCSV))
 	s.mux.HandleFunc("GET /api/stream", s.withAuth(s.handleStream))
 
@@ -471,6 +474,7 @@ func (s *HTTPServer) handleRequests(w http.ResponseWriter, r *http.Request) {
 		Model:        strings.TrimSpace(q.Get("model")),
 		AccountID:    strings.TrimSpace(q.Get("account")),
 		APIKeyID:     apiKey,
+		SessionKey:   strings.TrimSpace(q.Get("session_key")),
 		StatusFilter: strings.TrimSpace(q.Get("status")),
 		Search:       strings.TrimSpace(q.Get("q")),
 		MinLatencyMS: minLat,
@@ -501,6 +505,63 @@ func (s *HTTPServer) handleAnalytics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *HTTPServer) queryCacheFromRequest(r *http.Request) (CacheMetricsResponse, error) {
+	now := time.Now().UTC()
+	p := principalFromRequest(r)
+	q := r.URL.Query()
+	endMS, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	apiKey := strings.TrimSpace(q.Get("api_key"))
+	if p.Role == "viewer" {
+		apiKey = p.APIKeyID
+	}
+	f := QueryFilter{
+		Provider:   strings.TrimSpace(q.Get("provider")),
+		Model:      strings.TrimSpace(q.Get("model")),
+		APIKeyID:   apiKey,
+		SessionKey: strings.TrimSpace(q.Get("session_key")),
+	}
+	return s.store.QueryCacheMetrics(r.Context(), q.Get("range"), endMS, f, limit, now)
+}
+
+func (s *HTTPServer) handleCacheMetrics(w http.ResponseWriter, r *http.Request) {
+	resp, err := s.queryCacheFromRequest(r)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "query_failed", "Failed to query cache metrics")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *HTTPServer) handleCacheRoutes(w http.ResponseWriter, r *http.Request) {
+	full, err := s.queryCacheFromRequest(r)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "query_failed", "Failed to query route cache metrics")
+		return
+	}
+	writeJSON(w, http.StatusOK, CacheRoutesResponse{
+		Period:     full.Period,
+		Summary:    full.Summary,
+		ByRoute:    full.ByRoute,
+		ByProvider: full.ByProvider,
+	})
+}
+
+func (s *HTTPServer) handleCacheSessions(w http.ResponseWriter, r *http.Request) {
+	full, err := s.queryCacheFromRequest(r)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "query_failed", "Failed to query session cache metrics")
+		return
+	}
+	writeJSON(w, http.StatusOK, CacheSessionsResponse{
+		Period:        full.Period,
+		Limit:         full.Limit,
+		TotalSessions: full.TotalSessions,
+		Summary:       full.Summary,
+		Sessions:      full.BySession,
+	})
 }
 
 func (s *HTTPServer) handleTargets(w http.ResponseWriter, r *http.Request) {
@@ -831,6 +892,7 @@ func (s *HTTPServer) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 		Model:        strings.TrimSpace(q.Get("model")),
 		AccountID:    strings.TrimSpace(q.Get("account")),
 		APIKeyID:     apiKey,
+		SessionKey:   strings.TrimSpace(q.Get("session_key")),
 		StatusFilter: strings.TrimSpace(q.Get("status")),
 		Search:       strings.TrimSpace(q.Get("q")),
 	}
