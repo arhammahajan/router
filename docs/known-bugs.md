@@ -52,6 +52,7 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 - Reported by the item 4 agent. Reproduced in pass 2 on `main` (`034037a`): 3 of 4 runs with `-count=4 -run TestTelemetrySeparateListenerAndEmbeddedUI ./cmd/routerd` on this aarch64 machine. CI passed the same commit.
 - Symptom: `telemetry_test.go:118: overview wrong: {Requests:0 ... Tokens:0 ... LiveRPM:1 LiveTPM:480}`. The live counters saw the request but `/api/overview?range=24h` read the store before the row was flushed or aggregated.
 - Suggested fix: flush the telemetry writer (or poll with a deadline) before asserting on the overview.
+- Likely cause (item 15 agent, 2026-12-21): see KB-28. With no `end`, `ParseRange` resolves the window end to `now` and `buildWhere` filters `ts < end`, so a row written in the same millisecond as the query is excluded. Pass 4 integration (`t3/integration-15-16`) passed the full suite locally for the first time.
 
 ### KB-11: Native `count_tokens` builds its URL with `CountTokensURL(BaseURL)` instead of the provider plugin
 
@@ -170,6 +171,27 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 - Repro: `internal/protocol/testdata/agentgateway/response/completions/stream-vllm_reasoning.json` across all 3 destinations.
 - Suggested fix: Accept `delta.reasoning` in `ChatStreamDecoder` under the same bounded validation and strict/lossy private-reasoning policy as `delta.reasoning_content` and `message.reasoning`.
 
+### KB-28: Live telemetry windows exclude rows written in the same millisecond as the query
+
+- Severity: low (a just-finished request can be missing from overview/request/analytics totals for one query). Origin: router (`internal/telemetry/query.go`).
+- Found: item 15 agent, 2026-12-21.
+- Symptom: When `end` is omitted, `ParseRange` sets the window end to `now.UnixMilli()` and `buildWhere` filters `ts < end`. `QueryOverview`, `QueryRequests` and `QueryAnalytics` therefore drop rows with `ts == now`. The new `QueryCacheMetrics` already uses `end + 1` for live windows.
+- Suggested fix: Use the same `end + 1` (inclusive) bound for live windows in the other queries. Probably fixes KB-9.
+
+### KB-29: Flaky `internal/bifrost` `TestEmbeddedEndToEnd` shutdown timeout under load
+
+- Severity: low (test only). Origin: router test (`internal/bifrost/bifrost_test.go:972`).
+- Found: item 15 agent, 2026-12-21, during `go test -race ./internal/...`.
+- Symptom: `Shutdown() = context deadline exceeded` under heavy parallel CPU load; passes in under 2s on rerun.
+- Suggested fix: Lengthen the shutdown deadline in the test, or run it without `t.Parallel` siblings.
+
+### KB-30: Per-session `fallback_requests` counts sticky-pinned turns as fallbacks
+
+- Severity: low (telemetry labeling). Origin: router (`internal/telemetry/cache_query.go`, per-session aggregation).
+- Found: pass 4 live testing, 2026-12-21.
+- Symptom: A 3-turn sticky session whose first turn fell back and whose next two turns were sticky pins reports `fallback_requests: 3`, while `by_routing_mode` for the same rows correctly reports `fallback: 1, sticky_pin: 2`. Rows count as fallbacks when `fallback_from != ""`, which is also true for sticky pins served by a non-primary target.
+- Suggested fix: Exclude rows whose `fallback_chain` contains `;sticky=1` from `fallback_requests` (or rename the field to `non_primary_requests`).
+
 ## Upstream limitations (not router bugs)
 
 Tracked here because they block live verification of router features.
@@ -195,4 +217,4 @@ Tracked here because they block live verification of router features.
 | KB-F6 | (was KB-3) Responses ingress with `reasoning.effort` was refused before I/O on Anthropic routes. Live pass 2: all 6 Responses → Anthropic cases pass. | `1cf50c5` (item 7) |
 | KB-F7 | (was KB-4) Chat and Gemini effort controls were dropped on Anthropic routes. Live pass 2: the upstream body carries `thinking: {type: "disabled"}` for `none`/`thinkingBudget: 0`, and `low` becomes `{type: "enabled", budget_tokens: 1024}`. | `1cf50c5` (item 7) |
 | KB-F8 | (was KB-18) `llama_swap` probes of `/upstream/<model>/props` and `/slots` reset llama-swap's `lastUse`, so loaded models never unloaded while the router ran. Now probed once per observed load, and telemetry reads `/running` only unless `telemetry_slots = true`. Live: a `ttl: 20` model unloaded after 21 s with the router running. | `ed216dc` (item 13 follow-up) |
-| KB-F9 | (was KB-10) `docs/features.md` referenced a nonexistent `conformance/` directory and the repository lacked a `LICENSE` file. Updated `docs/features.md` to point to `internal/protocol/*_test.go` (including the vendored agentgateway corpus) and `internal/server/*_test.go`, and added top-level GPL-3.0-or-later `LICENSE`. | (fixed on this branch) |
+| KB-F9 | (was KB-10) `docs/features.md` referenced a nonexistent `conformance/` directory and the repository lacked a `LICENSE` file. Updated `docs/features.md` to point to `internal/protocol/*_test.go` (including the vendored agentgateway corpus) and `internal/server/*_test.go`, and added top-level GPL-3.0-or-later `LICENSE`. | a161dc8 |
