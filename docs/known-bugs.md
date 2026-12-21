@@ -101,12 +101,6 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 - Symptom: `Upstream response feature "chunk.choices[0].delta.reasoning_details" has no representation` (502 before commit) on Responses, Anthropic or Gemini ingress translated to a Chat upstream whose model reasons. The complete (non-stream) decoder already accepts `message.reasoning_details`. Seen consistently through `llama_swap` → CLIProxyAPI → OpenCode Go `hy4-flash`, and intermittently on `t-chat` whenever hy4 ignores `reasoning_effort: none` (UP-5).
 - Suggested fix: accept `delta.reasoning_details` in the stream decoder with the same bounded validation and private-reasoning policy as `reasoning_content` (strict refuses substantive content, lossy drops it).
 
-### KB-19: Claude Code subagent detection relies partly on an unverified signal
-
-- Severity: low. Origin: router (`internal/router/routing_extract.go`).
-- Found: item 10 review, 2026-12-21.
-- Symptom: `claude_code_subagent` matches a `<CCR-SUBAGENT-MODEL>` marker, an `X-Claude-Code-Subagent` header, or `cc_is_subagent=true` in Claude Code's billing header block. The last field has not been confirmed against real Claude Code traffic. Verify with a captured subagent request before relying on it.
-
 ### KB-20: Responses request decoder rejects assistant history content parts with `type: "output_text"`
 
 - Severity: high (breaks multi-turn translated OpenAI Responses requests that replay prior assistant messages, including Codex CLI history). Origin: router (`internal/protocol/responses_decode.go:1060`).
@@ -181,7 +175,7 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 ### KB-29: Flaky `internal/bifrost` `TestEmbeddedEndToEnd` shutdown timeout under load
 
 - Severity: low (test only). Origin: router test (`internal/bifrost/bifrost_test.go:972`).
-- Found: item 15 agent, 2026-12-21, during `go test -race ./internal/...`.
+- Found: item 15 agent, 2026-12-21, during `go test -race ./internal/...` (also seen once by item 19 agent under parallel package load; passed in 0.04s on rerun).
 - Symptom: `Shutdown() = context deadline exceeded` under heavy parallel CPU load; passes in under 2s on rerun.
 - Suggested fix: Lengthen the shutdown deadline in the test, or run it without `t.Parallel` siblings.
 
@@ -191,6 +185,13 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 - Found: pass 4 live testing, 2026-12-21.
 - Symptom: A 3-turn sticky session whose first turn fell back and whose next two turns were sticky pins reports `fallback_requests: 3`, while `by_routing_mode` for the same rows correctly reports `fallback: 1, sticky_pin: 2`. Rows count as fallbacks when `fallback_from != ""`, which is also true for sticky pins served by a non-primary target.
 - Suggested fix: Exclude rows whose `fallback_chain` contains `;sticky=1` from `fallback_requests` (or rename the field to `non_primary_requests`).
+
+### KB-31: `decodeAnthropicTextBlock` accepts `system[]` blocks with missing or non-`"text"` `type`
+
+- Severity: low (validation leniency). Origin: router (`internal/protocol/anthropic_decode.go`).
+- Found: item 17 agent, 2026-12-21.
+- Symptom: When decoding array-form Anthropic `system` blocks, `decodeAnthropicTextBlock` does not enforce `"type": "text"` (unlike `decodeAnthropicAssistantBlocks`/`decodeAnthropicUserBlocks`, which dispatch on `anthropicBlockType`). Item 17's `isClaudeBillingSystemBlock` explicitly requires `"type": "text"`.
+- Suggested fix: Enforce `"type": "text"` on `system[]` block objects (returning 400 for non-text/missing-type system blocks) after checking agentgateway fixtures for compatibility.
 
 ## Upstream limitations (not router bugs)
 
@@ -217,4 +218,5 @@ Tracked here because they block live verification of router features.
 | KB-F6 | (was KB-3) Responses ingress with `reasoning.effort` was refused before I/O on Anthropic routes. Live pass 2: all 6 Responses → Anthropic cases pass. | `1cf50c5` (item 7) |
 | KB-F7 | (was KB-4) Chat and Gemini effort controls were dropped on Anthropic routes. Live pass 2: the upstream body carries `thinking: {type: "disabled"}` for `none`/`thinkingBudget: 0`, and `low` becomes `{type: "enabled", budget_tokens: 1024}`. | `1cf50c5` (item 7) |
 | KB-F8 | (was KB-18) `llama_swap` probes of `/upstream/<model>/props` and `/slots` reset llama-swap's `lastUse`, so loaded models never unloaded while the router ran. Now probed once per observed load, and telemetry reads `/running` only unless `telemetry_slots = true`. Live: a `ttl: 20` model unloaded after 21 s with the router running. | `ed216dc` (item 13 follow-up) |
-| KB-F9 | (was KB-10) `docs/features.md` referenced a nonexistent `conformance/` directory and the repository lacked a `LICENSE` file. Updated `docs/features.md` to point to `internal/protocol/*_test.go` (including the vendored agentgateway corpus) and `internal/server/*_test.go`, and added top-level GPL-3.0-or-later `LICENSE`. | a161dc8 |
+| KB-F9 | (was KB-10) `docs/features.md` referenced a nonexistent `conformance/` directory and the repository lacked a `LICENSE` file. Updated `docs/features.md` to point to `internal/protocol/*_test.go` (including the vendored agentgateway corpus) and `internal/server/*_test.go`, and added top-level GPL-3.0-or-later `LICENSE`. | `a161dc8` |
+| KB-F10 | (was KB-19) Verified live against Claude Code v2.1.353 via an offline local mock Anthropic server: spawning an `Agent` subagent literally sends `system[0]` `"x-anthropic-billing-header: cc_version=2.1.353.d7b; cc_entrypoint=sdk-cli; cc_is_subagent=true;"` (plus header `x-claude-code-agent-id`, not `X-Claude-Code-Subagent`). Confirmed `claude_code_subagent` routing matches live and composes with item 17 billing-header stripping. | `c8141c4` (item 17) |
