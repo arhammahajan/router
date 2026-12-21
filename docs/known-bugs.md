@@ -104,13 +104,6 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 - Symptom: `Upstream response feature "chunk.choices[0].delta.reasoning_details" has no representation` (502 before commit) on Responses, Anthropic or Gemini ingress translated to a Chat upstream whose model reasons. The complete (non-stream) decoder already accepts `message.reasoning_details`. Seen consistently through `llama_swap` → CLIProxyAPI → OpenCode Go `hy4-flash`, and intermittently on `t-chat` whenever hy4 ignores `reasoning_effort: none` (UP-5).
 - Suggested fix: accept `delta.reasoning_details` in the stream decoder with the same bounded validation and private-reasoning policy as `reasoning_content` (strict refuses substantive content, lossy drops it).
 
-### KB-18: `llama_swap` probes keep loaded models resident, defeating llama-swap's TTL
-
-- Severity: high for `llama_swap` users. Origin: router (item 13).
-- Found: live pass 3 against llama-swap v285, 2026-12-21.
-- Symptom: llama-swap stamps `lastUse` on every proxied request, including `/upstream/<model>/props` and `/slots` (`internal/process/process_command.go`, `ServeHTTP`). The router re-probed loaded models on every refresh and polled `/slots` for telemetry, so a model with `ttl: 20` stayed loaded indefinitely; it unloaded 21 s after the router stopped.
-- Status: sent back to the item 13 agent (probe once per observed load; telemetry from `/running` only by default).
-
 ### KB-19: Claude Code subagent detection relies partly on an unverified signal
 
 - Severity: low. Origin: router (`internal/router/routing_extract.go`).
@@ -141,3 +134,4 @@ Tracked here because they block live verification of router features.
 | KB-F5 | `stream_idle_timeout` did not cover the stream-start inspection, so keepalive-then-silence hung until the upstream closed. | `15e3390` |
 | KB-F6 | (was KB-3) Responses ingress with `reasoning.effort` was refused before I/O on Anthropic routes. Live pass 2: all 6 Responses → Anthropic cases pass. | `1cf50c5` (item 7) |
 | KB-F7 | (was KB-4) Chat and Gemini effort controls were dropped on Anthropic routes. Live pass 2: the upstream body carries `thinking: {type: "disabled"}` for `none`/`thinkingBudget: 0`, and `low` becomes `{type: "enabled", budget_tokens: 1024}`. | `1cf50c5` (item 7) |
+| KB-F8 | (was KB-18) `llama_swap` probes of `/upstream/<model>/props` and `/slots` reset llama-swap's `lastUse`, so loaded models never unloaded while the router ran. Now probed once per observed load, and telemetry reads `/running` only unless `telemetry_slots = true`. Live: a `ttl: 20` model unloaded after 21 s with the router running. | `ed216dc` (item 13 follow-up) |
