@@ -235,7 +235,7 @@ Custom `[providers.<name>]` entries also accept:
 | Key | Description |
 | --- | --- |
 | `dialect` | Upstream protocol dialect. Supported values are `openai-chat`, `openai-responses`, `anthropic`, and `gemini`. All four dialects execute natively. |
-| `count_tokens` | Enables token counting. Supported on Anthropic providers only. |
+| `count_tokens` | Enables token counting (`POST /v1/messages/count_tokens`). `count_tokens = true` is valid on `anthropic`, `openai-responses`, and `gemini` providers and rejected at startup on `openai-chat`. Explicit `count_tokens = false` hard-disables counting on any dialect. When omitted, only exact first-party `https://api.anthropic.com` (`anthropic` dialect) auto-enables; `openai-responses` and `gemini` providers are opt-in and require explicit `count_tokens = true`. |
 
 ### Session affinity
 
@@ -291,7 +291,7 @@ Keyless bearer compatibility does not run on read endpoints, token counting, Res
 
 Providers accept a restricted subset of legacy LiteLLM keys:
 
-- `litellm_kwargs.headers` and `litellm_kwargs.extra_headers` apply to translated traffic only. Native forwarding and token counting ignore both legacy header maps.
+- `litellm_kwargs.headers` and `litellm_kwargs.extra_headers` apply to translated traffic only. Native forwarding and native Anthropic token counting ignore both legacy header maps.
 - Header precedence is case-insensitive. From lowest priority to highest priority, the order is `litellm_kwargs.headers`, `litellm_kwargs.extra_headers`, provider `headers`, and finally the selected credential and session header.
 - The router validates all configured header values even when overridden. Static session identities remain forbidden.
 - When `litellm_provider` is present, it must match the dialect default. Valid values are `openai` for both `openai-chat` and `openai-responses`, `anthropic` for `anthropic`, and `gemini` for `gemini`. This field does not load an adapter.
@@ -319,7 +319,7 @@ Setting `enabled = false` reserves the model `name` and all `aliases` and return
 
 Route `dialect` selects the actual upstream protocol for the route. Omitting `dialect` or setting it equal to the provider dialect inherits the provider default. Aliases share the route destination. Catalog, llama.cpp, and dynamic routes inherit their provider's default dialect.
 
-The effective route destination controls dispatch, URL construction, codecs, native forwarding, translated headers, and session-body consumption. Credentials remain provider-owned. When `auth_header` is omitted, the auth header follows the destination dialect when the provider natively supports it (for example `x-api-key` for Anthropic on a multi-dialect provider) and otherwise follows the provider's default dialect (for example a single-dialect Chat provider still sends its Bearer credential on an Anthropic route override); setting `auth_header` always pins the header explicitly. A route dialect override does not grant token-count support. Both the route destination and the provider's `count_tokens` policy must allow token counting. Diagnostics continue to report the configured provider default dialect.
+The effective route destination controls dispatch, URL construction, codecs, native forwarding, translated headers, and session-body consumption. Credentials remain provider-owned. When `auth_header` is omitted, the auth header follows the destination dialect when the provider natively supports it (for example `x-api-key` for Anthropic on a multi-dialect provider) and otherwise follows the provider's default dialect (for example a single-dialect Chat provider still sends its Bearer credential on an Anthropic route override); setting `auth_header` always pins the header explicitly. A route dialect override does not grant token-count support: both the route destination (`anthropic`, `openai-responses`, or `gemini`) and the provider's `count_tokens` policy must allow token counting, and first-party Anthropic host auto-detection applies only when both provider default and route destination are `anthropic`. Diagnostics continue to report the configured provider default dialect.
 
 ## Model aliases
 

@@ -58,6 +58,10 @@ func DecodeAnthropicRequest(raw []byte, lim Limits) (*Generation, []Loss, *Route
 // additionally has no Gemini mapping and is diagnosed there. Public Chat
 // and Responses errors and losses are unchanged.
 func decodeAnthropicSource(raw []byte, lim Limits, dest anthropicDestination) (*Generation, []Loss, *RouterError) {
+	return decodeAnthropicSourceWithMode(raw, lim, dest, false)
+}
+
+func decodeAnthropicSourceWithMode(raw []byte, lim Limits, dest anthropicDestination, countTokens bool) (*Generation, []Loss, *RouterError) {
 	var top map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -98,6 +102,10 @@ func decodeAnthropicSource(raw []byte, lim Limits, dest anthropicDestination) (*
 		var b bool
 		if err := json.Unmarshal(rawStream, &b); err != nil {
 			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest, Msg: "'stream' must be bool"}
+		}
+		if countTokens && b {
+			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
+				Msg: "'stream' is not supported for count_tokens"}
 		}
 		g.Stream = b
 	}
@@ -193,20 +201,24 @@ func decodeAnthropicSource(raw []byte, lim Limits, dest anthropicDestination) (*
 		loseDrop("top_k", "no reviewed bridge mapping")
 	}
 
-	// max_tokens: required by the Anthropic contract. Zero is the documented
+	// max_tokens: required by the Anthropic Messages contract, optional for
+	// count_tokens (which counts input tokens only). Zero is the documented
 	// cache-warmup mode (no generation), which has no bridge mapping.
 	rawMax, ok := top["max_tokens"]
 	if !ok || isNull(rawMax) {
-		return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-			Msg: "'max_tokens' is required"}
+		if !countTokens {
+			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
+				Msg: "'max_tokens' is required"}
+		}
+	} else {
+		maxTok, rerr := jsonInt(rawMax, "'max_tokens' must be a positive integer")
+		if rerr != nil || maxTok <= 0 {
+			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
+				Msg: "'max_tokens' must be a positive integer"}
+		}
+		mt := int(maxTok)
+		g.MaxTokens = &mt
 	}
-	maxTok, rerr := jsonInt(rawMax, "'max_tokens' must be a positive integer")
-	if rerr != nil || maxTok <= 0 {
-		return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-			Msg: "'max_tokens' must be a positive integer"}
-	}
-	mt := int(maxTok)
-	g.MaxTokens = &mt
 
 	// stop_sequences: destination policy differs. Chat carries at most 4
 	// stop strings; longer lists are diagnosed and truncated. Gemini

@@ -159,18 +159,73 @@ func CountTokensURL(baseURL string) (string, *protocol.RouterError) {
 	return messages + "/count_tokens", nil
 }
 
-// CountTokensEnabled mirrors the Python baseline: only an Anthropic-protocol
-// provider known or declared to implement the endpoint. An explicit
-// count_tokens setting wins; absent, only the exact first-party host
-// https://api.anthropic.com qualifies (userinfo, ports and look-alikes fail).
-func CountTokensEnabled(p *config.Provider) bool {
-	if p == nil || p.DefaultDialect != config.DialectAnthropic {
+// ResponsesCountTokensURL derives the OpenAI Responses input_tokens endpoint
+// from the same suffix-tolerant base rules as generation: <responses>/input_tokens.
+func ResponsesCountTokensURL(baseURL string) (string, *protocol.RouterError) {
+	responses, rerr := UpstreamURL(baseURL, config.DialectOpenAIResponses)
+	if rerr != nil {
+		return "", rerr
+	}
+	return responses + "/input_tokens", nil
+}
+
+// GeminiCountTokensURL builds the upstream Gemini countTokens URL for a
+// resolved model using the same resource-name validation and escaping as
+// GeminiURL: <gemini-base>/<resource>:countTokens.
+func GeminiCountTokensURL(baseURL, upstreamModel string) (string, *protocol.RouterError) {
+	base, rerr := UpstreamURL(baseURL, config.DialectGemini)
+	if rerr != nil {
+		return "", rerr
+	}
+	return geminiMethodURL(base, upstreamModel, "countTokens", "")
+}
+
+// CountTokensEndpoint derives the upstream token-count URL for provider p and
+// resolved destination dialect dest.
+func CountTokensEndpoint(p *config.Provider, dest, upstreamModel string) (string, *protocol.RouterError) {
+	if p == nil {
+		return "", &protocol.RouterError{Status: 500, Code: "internal",
+			Msg: "provider is required to derive upstream endpoint"}
+	}
+	if dest == "" {
+		dest = p.DefaultDialect
+	}
+	switch dest {
+	case config.DialectAnthropic:
+		genURL, rerr := GenerationEndpoint(p, dest)
+		if rerr != nil {
+			return "", rerr
+		}
+		return genURL + "/count_tokens", nil
+	case config.DialectOpenAIResponses:
+		genURL, rerr := GenerationEndpoint(p, dest)
+		if rerr != nil {
+			return "", rerr
+		}
+		return genURL + "/input_tokens", nil
+	case config.DialectGemini:
+		base, rerr := GenerationEndpoint(p, dest)
+		if rerr != nil {
+			return "", rerr
+		}
+		return geminiMethodURL(base, upstreamModel, "countTokens", "")
+	default:
+		return "", &protocol.RouterError{Status: 400, Code: "count_tokens_unsupported",
+			Msg: "Exact token counting is unavailable for this model. The router does not estimate token counts."}
+	}
+}
+
+func isCountTokensDialect(dialect string) bool {
+	switch dialect {
+	case config.DialectAnthropic, config.DialectOpenAIResponses, config.DialectGemini:
+		return true
+	default:
 		return false
 	}
-	if p.CountTokens != nil {
-		return *p.CountTokens
-	}
-	u, err := url.Parse(strings.TrimSpace(p.BaseURL))
+}
+
+func isFirstPartyAnthropicHost(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil {
 		return false
 	}
@@ -181,6 +236,41 @@ func CountTokensEnabled(p *config.Provider) bool {
 		return false
 	}
 	return strings.ToLower(u.Host) == "api.anthropic.com"
+}
+
+// CountTokensEnabled reports whether the provider policy enables token
+// counting for its default dialect:
+//   - anthropic: explicit count_tokens wins; absent, only the exact
+//     first-party host https://api.anthropic.com qualifies (userinfo,
+//     ports and look-alikes fail).
+//   - openai-responses and gemini: opt-in via explicit count_tokens = true;
+//     absent returns false because many compatible proxies lack token-count
+//     endpoints.
+//   - openai-chat (and any other dialect): never enabled.
+func CountTokensEnabled(p *config.Provider) bool {
+	if p == nil {
+		return false
+	}
+	return CountTokensAllowed(p, p.DefaultDialect)
+}
+
+// CountTokensAllowed enforces the two-gate token-counting policy for a
+// resolved route destination: both the destination dialect and the provider
+// policy must permit counting. Explicit count_tokens = false always disables;
+// explicit count_tokens = true enables for supported provider and destination
+// dialects (anthropic, openai-responses, gemini); omitted enables only for
+// first-party https://api.anthropic.com when both provider default and route
+// destination are anthropic.
+func CountTokensAllowed(p *config.Provider, dest string) bool {
+	if p == nil || !isCountTokensDialect(dest) || !isCountTokensDialect(p.DefaultDialect) {
+		return false
+	}
+	if p.CountTokens != nil {
+		return *p.CountTokens
+	}
+	return p.DefaultDialect == config.DialectAnthropic &&
+		dest == config.DialectAnthropic &&
+		isFirstPartyAnthropicHost(p.BaseURL)
 }
 
 // GeminiURL builds the upstream generateContent URL for a resolved model.
@@ -194,6 +284,14 @@ func GeminiURL(baseURL, upstreamModel, method, alt string) (string, *protocol.Ro
 		return "", &protocol.RouterError{Status: 404, Code: "unknown_route",
 			Msg: fmt.Sprintf("Unknown Gemini method %q", method)}
 	}
+	base, rerr := UpstreamURL(baseURL, config.DialectGemini)
+	if rerr != nil {
+		return "", rerr
+	}
+	return geminiMethodURL(base, upstreamModel, method, alt)
+}
+
+func geminiMethodURL(base, upstreamModel, method, alt string) (string, *protocol.RouterError) {
 	name := upstreamModel
 	if !strings.HasPrefix(name, "models/") && !strings.HasPrefix(name, "tunedModels/") {
 		name = "models/" + name
@@ -211,10 +309,6 @@ func GeminiURL(baseURL, upstreamModel, method, alt string) (string, *protocol.Ro
 	if len(strings.Split(name, "/")) < 2 {
 		return "", &protocol.RouterError{Status: 400, Code: "invalid_model",
 			Msg: "The upstream model name cannot be used in a Gemini request path"}
-	}
-	base, rerr := UpstreamURL(baseURL, config.DialectGemini)
-	if rerr != nil {
-		return "", rerr
 	}
 	u := base + "/" + escapeGeminiName(name) + ":" + method
 	if alt == "sse" {
