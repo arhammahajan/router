@@ -420,8 +420,8 @@ func TestCutoverInvalidTruncatedUnknownLate(t *testing.T) {
 	if ce == nil || re == nil || ge == nil || ae == nil {
 		t.Fatalf("thinking delta must fail everywhere: %v %v %v %v", ce, re, ge, ae)
 	}
-	// Non-null unmapped billing fails closed at the source (all targets).
-	badBilling := cutStartStd(`{"input_tokens":8,"service_tier":"x"}`) +
+	// Non-string/non-null service_tier fails closed at the source (all targets).
+	badBilling := cutStartStd(`{"input_tokens":8,"service_tier":{"tier":"x"}}`) +
 		cutTextStart(0, "") + cutBlockStop(0) + validTail
 	_, ce, _, re, _, ge, _, ae = cutRunAll(badBilling, DefaultLimits())
 	if ce == nil || re == nil || ge == nil || ae == nil {

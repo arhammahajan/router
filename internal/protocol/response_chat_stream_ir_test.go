@@ -548,3 +548,34 @@ func TestChatStreamIRUnknownFinishValueFree(t *testing.T) {
 		t.Fatalf("finish error must be static field-only, got %q", rerr.Msg)
 	}
 }
+
+func TestChatStreamObfuscation(t *testing.T) {
+	mk := func(obf string) string {
+		return `{"id":"chatcmpl-obf","object":"chat.completion.chunk","created":1,"model":"gpt-5","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}],"obfuscation":` + obf + `}`
+	}
+	// String, empty string, and null obfuscation are accepted and discarded in both modes.
+	for _, policy := range []bool{false, true} {
+		for _, obf := range []string{`"pad-xyz-secret"`, `""`, `null`} {
+			dec := NewChatStreamDecoderWithPolicy(DefaultLimits(), policy)
+			evs, rerr := dec.DecodeFrame(Frame{Data: mk(obf)})
+			if rerr != nil {
+				t.Fatalf("policy=%v obf=%s DecodeFrame: %v", policy, obf, rerr)
+			}
+			for _, ev := range evs {
+				if tf, ok := ev.(TextFragment); ok && strings.Contains(tf.Text, "pad-xyz") {
+					t.Fatalf("obfuscation leaked into TextFragment: %q", tf.Text)
+				}
+			}
+		}
+	}
+	// Non-string/non-null types and oversized strings fail 502 in both modes.
+	big := `"` + strings.Repeat("p", DefaultLimits().MaxArgsChars+1) + `"`
+	for _, obf := range []string{`123`, `true`, `[]`, `{}`, big} {
+		for _, policy := range []bool{false, true} {
+			dec := NewChatStreamDecoderWithPolicy(DefaultLimits(), policy)
+			if _, rerr := dec.DecodeFrame(Frame{Data: mk(obf)}); rerr == nil || rerr.Status != 502 {
+				t.Fatalf("policy=%v invalid obfuscation must 502, got %v", policy, rerr)
+			}
+		}
+	}
+}

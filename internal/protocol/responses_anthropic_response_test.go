@@ -169,13 +169,13 @@ func TestA2RRejectsUnrepresentable(t *testing.T) {
 	a2rJSONExpect502(t, base(`[{"type":"tool_use","id":"t1","name":"a","input":{},"zzz":1}]`, usage))
 	a2rJSONExpect502(t, base(`[{"type":"tool_use","id":"t1","name":"a","input":[1]}]`, usage))
 	a2rJSONExpect502(t, base(`[{"type":"tool_use","id":"dup","name":"a","input":{}},{"type":"tool_use","id":"dup","name":"b","input":{}}]`, usage))
-	// Usage: honest zeros pass; nonzero unmapped billing fails.
+	// Usage: honest zeros and routine metadata strings pass; nonzero unmapped billing and bad types fail.
 	a2rJSONExpect502(t, base(`[{"type":"text","text":"x"}]`, `{"input_tokens":1,"output_tokens":1,"server_tool_use":{"web_search_requests":2}}`))
-	a2rJSONExpect502(t, base(`[{"type":"text","text":"x"}]`, `{"input_tokens":1,"output_tokens":1,"service_tier":"standard"}`))
+	a2rJSONExpect502(t, base(`[{"type":"text","text":"x"}]`, `{"input_tokens":1,"output_tokens":1,"service_tier":{"tier":"standard"}}`))
 	a2rJSONExpect502(t, base(`[{"type":"text","text":"x"}]`, `{"input_tokens":1,"output_tokens":1,"mystery":2}`))
 	a2rJSONExpect502(t, base(`[{"type":"text","text":"x"}]`, `{"input_tokens":1.5,"output_tokens":1}`))
 	a2rJSONExpect502(t, base(`[{"type":"text","text":"x"}]`, `{"input_tokens":1,"output_tokens":1,"total_tokens":99}`))
-	mustA2RJSON(t, base(`[{"type":"text","text":"x"}]`, `{"input_tokens":1,"output_tokens":1,"server_tool_use":null,"service_tier":null}`))
+	mustA2RJSON(t, base(`[{"type":"text","text":"x"}]`, `{"input_tokens":1,"output_tokens":1,"server_tool_use":null,"service_tier":"standard"}`))
 	// Unknown top-level members fail.
 	a2rJSONExpect502(t, `{"id":"m","type":"message","role":"assistant","model":"up",
 		"content":[{"type":"text","text":"x"}],"stop_reason":"end_turn","stop_sequence":null,

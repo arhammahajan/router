@@ -184,3 +184,130 @@ func TestChatStreamReasoningVariantNoTruncationExcuse(t *testing.T) {
 		}
 	}
 }
+
+func TestChatStreamReasoningDetails(t *testing.T) {
+	secret := "private-stream-detail-xyz"
+	usage := csUsage(9, 4)
+	// Null and empty arrays are exact in both strict and lossy modes.
+	for _, policy := range []bool{false, true} {
+		for _, frag := range []string{`{"reasoning_details":null}`, `{"reasoning_details":[]}`} {
+			dec := NewChatStreamDecoderWithPolicy(DefaultLimits(), policy)
+			datas := []string{
+				csReasonChunk(`{"content":"hi"}`, ""),
+				csReasonChunk(frag, "stop"),
+				csUsageChunk(usage),
+				"[DONE]",
+			}
+			for _, d := range datas {
+				if _, rerr := dec.DecodeFrame(Frame{Data: d}); rerr != nil {
+					t.Fatalf("policy=%v frag=%s DecodeFrame(%q): %v", policy, frag, d, rerr)
+				}
+			}
+			if _, rerr := dec.Close(); rerr != nil {
+				t.Fatalf("policy=%v frag=%s Close: %v", policy, frag, rerr)
+			}
+		}
+	}
+	detail := `[{"type":"reasoning.text","text":"` + secret + `","format":"unknown","index":0}]`
+	datas := []string{
+		csReasonChunk(`{"reasoning_details":`+detail+`}`, ""),
+		csReasonChunk(`{"content":"ok"}`, ""),
+		csReasonChunk(`{}`, "stop"),
+		csUsageChunk(usage),
+		"[DONE]",
+	}
+	// Strict refuses substantive delta.reasoning_details with a value-free path.
+	dec := NewChatStreamDecoderWithPolicy(DefaultLimits(), false)
+	if _, rerr := dec.DecodeFrame(Frame{Data: datas[0]}); rerr == nil || rerr.Status != 502 {
+		t.Fatalf("strict reasoning_details must 502, got %v", rerr)
+	} else if !strings.Contains(rerr.Msg, "chunk.choices[0].delta.reasoning_details") {
+		t.Fatalf("strict error missing path: %q", rerr.Msg)
+	} else if strings.Contains(rerr.Msg, secret) {
+		t.Fatalf("strict error leaked secret: %q", rerr.Msg)
+	}
+	// Lossy drops substantive delta.reasoning_details and emits only visible text.
+	dec = NewChatStreamDecoderWithPolicy(DefaultLimits(), true)
+	var texts []string
+	for _, d := range datas {
+		evs, rerr := dec.DecodeFrame(Frame{Data: d})
+		if rerr != nil {
+			t.Fatalf("lossy DecodeFrame(%q): %v", d, rerr)
+		}
+		for _, ev := range evs {
+			if f, ok := ev.(TextFragment); ok {
+				texts = append(texts, f.Text)
+			}
+		}
+	}
+	if _, rerr := dec.Close(); rerr != nil {
+		t.Fatalf("lossy Close: %v", rerr)
+	}
+	if len(texts) != 1 || texts[0] != "ok" {
+		t.Fatalf("lossy texts = %q, want [ok]", texts)
+	}
+	// Malformed, unknown variants, unknown keys, and oversized payloads fail in both modes.
+	big := strings.Repeat("r", DefaultLimits().MaxArgsChars+1)
+	badDetails := []string{
+		`"nope"`,
+		`{}`,
+		`5`,
+		`[{"type":"reasoning.other","text":"x","format":"f","index":0}]`,
+		`[{"type":"reasoning.text","text":"x","format":"f","index":0,"extra":1}]`,
+		`[{"type":"reasoning.text","text":"x","format":"f","index":0},{"type":"reasoning.text","text":"y","format":"f","index":0}]`,
+		`[{"type":"reasoning.text","text":"x","format":"f"}]`,
+		`[{"type":"reasoning.text","text":"` + big + `","format":"f","index":0}]`,
+	}
+	for _, bad := range badDetails {
+		for _, policy := range []bool{false, true} {
+			dec := NewChatStreamDecoderWithPolicy(DefaultLimits(), policy)
+			if _, rerr := dec.DecodeFrame(Frame{Data: csReasonChunk(`{"reasoning_details":`+bad+`}`, "")}); rerr == nil || rerr.Status != 502 {
+				t.Fatalf("policy=%v bad reasoning_details %s must 502, got %v", policy, bad[:min(len(bad), 40)], rerr)
+			}
+		}
+	}
+	// Post-finish: empty reasoning_details stays ok; substantive fails in both modes.
+	for _, policy := range []bool{false, true} {
+		dec := NewChatStreamDecoderWithPolicy(DefaultLimits(), policy)
+		for _, d := range []string{csReasonChunk(`{"content":"hi"}`, ""), csReasonChunk(`{}`, "stop")} {
+			if _, rerr := dec.DecodeFrame(Frame{Data: d}); rerr != nil {
+				t.Fatalf("policy=%v prefix: %v", policy, rerr)
+			}
+		}
+		if _, rerr := dec.DecodeFrame(Frame{Data: csReasonChunk(`{"reasoning_details":[]}`, "")}); rerr != nil {
+			t.Fatalf("policy=%v post-finish empty reasoning_details: %v", policy, rerr)
+		}
+		if _, rerr := dec.DecodeFrame(Frame{Data: csReasonChunk(`{"reasoning_details":`+detail+`}`, "")}); rerr == nil || rerr.Status != 502 {
+			t.Fatalf("policy=%v post-finish substantive reasoning_details must 502, got %v", policy, rerr)
+		}
+	}
+}
+
+func TestChatStreamVLLMStopReasonNull(t *testing.T) {
+	finishNull := `{"id":"chatcmpl-7","object":"chat.completion.chunk","created":1700000000,"model":"gpt-4o","choices":[{"index":0,"delta":{"content":""},"logprobs":null,"finish_reason":"stop","stop_reason":null}]}`
+	datas := []string{
+		csReasonChunk(`{"reasoning":"step"}`, ""),
+		csReasonChunk(`{"content":"4"}`, ""),
+		finishNull,
+		csUsageChunk(csUsage(3, 2)),
+		"[DONE]",
+	}
+	dec := NewChatStreamDecoderWithPolicy(DefaultLimits(), true)
+	for _, d := range datas {
+		if _, rerr := dec.DecodeFrame(Frame{Data: d}); rerr != nil {
+			t.Fatalf("lossy DecodeFrame(%q): %v", d, rerr)
+		}
+	}
+	if _, rerr := dec.Close(); rerr != nil {
+		t.Fatalf("lossy Close: %v", rerr)
+	}
+	// Non-null stop_reason stays unrepresentable in both modes.
+	finishNonNull := `{"id":"chatcmpl-9","object":"chat.completion.chunk","created":1,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop","stop_reason":"STOPPROBE"}]}`
+	for _, policy := range []bool{false, true} {
+		dec := NewChatStreamDecoderWithPolicy(DefaultLimits(), policy)
+		if _, rerr := dec.DecodeFrame(Frame{Data: finishNonNull}); rerr == nil || rerr.Status != 502 || !strings.Contains(rerr.Msg, "chunk.choices[0].stop_reason") {
+			t.Fatalf("policy=%v non-null stop_reason must fail 502 with path, got %v", policy, rerr)
+		} else if strings.Contains(rerr.Msg, "STOPPROBE") {
+			t.Fatalf("policy=%v stop_reason error leaked value: %q", policy, rerr.Msg)
+		}
+	}
+}

@@ -87,8 +87,9 @@ import (
 type ChatStreamDecoder struct {
 	lim Limits
 	// allowPrivateDrop drops substantive provider-private
-	// delta.reasoning_content and delta.reasoning (lossy compatibility).
-	// False keeps the strict 502. Absent/null/empty is exact in both modes.
+	// delta.reasoning_content, delta.reasoning, and delta.reasoning_details
+	// (lossy compatibility). False keeps the strict 502. Absent/null/empty
+	// is exact in both modes.
 	allowPrivateDrop bool
 	// stripLlamaSwapLoadingState ignores pre-start llama-swap sendLoadingState
 	// SSE chunks (chunks with no id/model whose sole delta field is
@@ -123,15 +124,16 @@ type ChatStreamDecoder struct {
 }
 
 // NewChatStreamDecoder creates the Chat source stream decoder for one
-// generation (strict: substantive delta.reasoning_content/delta.reasoning
-// is 502).
+// generation (strict: substantive delta.reasoning_content, delta.reasoning,
+// and delta.reasoning_details are 502).
 func NewChatStreamDecoder(lim Limits) *ChatStreamDecoder {
 	return &ChatStreamDecoder{lim: lim, slots: map[int]*chatStreamSlot{}}
 }
 
 // NewChatStreamDecoderWithPolicy creates the Chat source stream decoder
 // with narrow lossy compatibility policy: allowPrivateDrop drops
-// substantive delta.reasoning_content/delta.reasoning and, when true,
+// substantive delta.reasoning_content, delta.reasoning, and
+// delta.reasoning_details and, when true,
 // also drops the known
 // gateway usage extensions (usage.cost, usage.opencode) after bounded
 // validation. False keeps the strict 502 for both.
@@ -270,7 +272,7 @@ func (d *ChatStreamDecoder) handleChunk(data string) ([]ResponseEvent, *RouterEr
 	}
 	for k := range chunk {
 		switch k {
-		case "id", "object", "created", "model", "choices", "usage", "system_fingerprint", "service_tier":
+		case "id", "object", "created", "model", "choices", "usage", "system_fingerprint", "service_tier", "obfuscation":
 		default:
 			return nil, chatStreamUnrep("chunk." + k)
 		}
@@ -383,6 +385,18 @@ func (d *ChatStreamDecoder) observeEnvelope(top map[string]json.RawMessage) *Rou
 			if err := json.Unmarshal(rawV, &s); err != nil {
 				return chatStreamBad()
 			}
+		}
+	}
+	// Non-semantic wire padding emitted by live OpenAI Chat SSE streams
+	// (matches ResponsesStreamDecoder): bounded string or null, discarded
+	// after validation.
+	if rawObf, ok := top["obfuscation"]; ok && !isNull(rawObf) {
+		var pad string
+		if err := json.Unmarshal(rawObf, &pad); err != nil {
+			return chatStreamBad()
+		}
+		if len(pad) > d.lim.MaxArgsChars {
+			return &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream response exceeds the size bound"}
 		}
 	}
 	return nil
@@ -525,7 +539,7 @@ func (d *ChatStreamDecoder) handleChoice(raw json.RawMessage) ([]ResponseEvent, 
 	}
 	for k := range choice {
 		switch k {
-		case "index", "delta", "finish_reason", "logprobs", "native_finish_reason":
+		case "index", "delta", "finish_reason", "logprobs", "native_finish_reason", "stop_reason":
 		default:
 			return nil, chatStreamUnrep("chunk.choices[0]." + k)
 		}
@@ -538,6 +552,11 @@ func (d *ChatStreamDecoder) handleChoice(raw json.RawMessage) ([]ResponseEvent, 
 	}
 	if rawLP, ok := choice["logprobs"]; ok && !isNull(rawLP) {
 		return nil, chatStreamUnrep("chunk.choices[0].logprobs")
+	}
+	// vLLM emits "stop_reason": null on finish chunks; non-null values
+	// carry an unmapped matched stop sequence and remain unrepresentable.
+	if rawSR, ok := choice["stop_reason"]; ok && !isNull(rawSR) {
+		return nil, chatStreamUnrep("chunk.choices[0].stop_reason")
 	}
 	var finish *string
 	if rawF, ok := choice["finish_reason"]; ok && !isNull(rawF) {
@@ -560,7 +579,7 @@ func (d *ChatStreamDecoder) handleChoice(raw json.RawMessage) ([]ResponseEvent, 
 	delta, rerr := chatStreamObject(rawDelta, "chunk.choices[0].delta", map[string]bool{
 		"role": true, "content": true, "tool_calls": true, "refusal": true,
 		"function_call": true, "audio": true, "reasoning_content": true,
-		"reasoning": true,
+		"reasoning": true, "reasoning_details": true,
 	})
 	if rerr != nil {
 		return nil, rerr
@@ -588,9 +607,9 @@ func (d *ChatStreamDecoder) handleChoice(raw json.RawMessage) ([]ResponseEvent, 
 	}
 	// Provider-private reasoning: absent/null/empty is exact and emits
 	// nothing; substantive is strict-502 unless the policy drop applies.
-	// Covers both delta.reasoning_content and the native kimi-class
-	// delta.reasoning variant. Dropped bytes never become TextFragment
-	// and never affect finish.
+	// Covers delta.reasoning_content, the native kimi-class delta.reasoning
+	// variant, and bounded delta.reasoning_details entries. Dropped bytes
+	// never become TextFragment and never affect finish.
 	reasoningNonempty := false
 	for _, key := range []string{"reasoning_content", "reasoning"} {
 		raw, ok := delta[key]
@@ -604,6 +623,16 @@ func (d *ChatStreamDecoder) handleChoice(raw json.RawMessage) ([]ResponseEvent, 
 		}
 		if nonempty && !d.allowPrivateDrop {
 			return nil, chatStreamUnrep(path)
+		}
+		reasoningNonempty = reasoningNonempty || nonempty
+	}
+	if rawRD, ok := delta["reasoning_details"]; ok && !isNull(rawRD) {
+		nonempty, rerr := validateChatReasoningDetails(rawRD, d.lim, "chunk.choices[0].delta.reasoning_details")
+		if rerr != nil {
+			return nil, rerr
+		}
+		if nonempty && !d.allowPrivateDrop {
+			return nil, chatStreamUnrep("chunk.choices[0].delta.reasoning_details")
 		}
 		reasoningNonempty = reasoningNonempty || nonempty
 	}

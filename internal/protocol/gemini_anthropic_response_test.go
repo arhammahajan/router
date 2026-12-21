@@ -150,11 +150,11 @@ func TestAnthropicJSONToGeminiUnrepresentable(t *testing.T) {
 	}
 }
 
-// Non-null unmapped usage/billing members fail; nulls are absent.
+// Non-null unmapped usage/billing members fail; routine metadata strings and nulls pass.
 func TestAnthropicJSONToGeminiUsagePolicy(t *testing.T) {
 	for _, usage := range []string{
 		`"usage":{"input_tokens":1,"output_tokens":1,"server_tool_use":{"web_search_requests":1}}`,
-		`"usage":{"input_tokens":1,"output_tokens":1,"service_tier":"standard"}`,
+		`"usage":{"input_tokens":1,"output_tokens":1,"service_tier":{"tier":"standard"}}`,
 		`"usage":{"input_tokens":1,"output_tokens":1,"output_tokens_details":{"thinking_tokens":1}}`,
 		`"usage":{"input_tokens":1,"output_tokens":1,"cache_creation":{"ephemeral_5m_input_tokens":1}}`,
 	} {
@@ -164,10 +164,10 @@ func TestAnthropicJSONToGeminiUsagePolicy(t *testing.T) {
 			t.Fatalf("unmapped usage must fail closed: %s -> %v", usage, rerr)
 		}
 	}
-	// Null billing members and a missing cache breakdown are absent.
+	// Routine string metadata and null billing members are accepted without leaking.
 	out := a2gemAnthropicJSON(t, `{"id":"m","type":"message","role":"assistant","model":"c",
 		"content":[{"type":"text","text":"t"}],"stop_reason":"end_turn",
-		"usage":{"input_tokens":2,"output_tokens":3,"server_tool_use":null,"service_tier":null}}`)
+		"usage":{"input_tokens":2,"output_tokens":3,"server_tool_use":null,"service_tier":"standard","speed":"standard","inference_geo":"not_available"}}`)
 	top, _ := a2gemGeminiCandidate(t, out)
 	usage := top["usageMetadata"].(map[string]any)
 	if usage["promptTokenCount"] != float64(2) || usage["totalTokenCount"] != float64(5) {

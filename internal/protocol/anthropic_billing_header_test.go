@@ -310,14 +310,13 @@ func TestDecodeAnthropicBillingHeaderNarrowMatchingRules(t *testing.T) {
 		}
 	})
 
-	t.Run("missing_type_field_not_stripped", func(t *testing.T) {
+	t.Run("missing_type_field_rejected", func(t *testing.T) {
 		raw := `{"model":"claude-sonnet-4-5","max_tokens":64,"system":[{"text":"x-anthropic-billing-header: cc_version=2.1;"}],"messages":[{"role":"user","content":"hi"}]}`
-		g, _, rerr := DecodeAnthropicRequest([]byte(raw), DefaultLimits())
-		if rerr != nil {
-			t.Fatalf("unexpected err=%v", rerr)
+		if _, _, rerr := DecodeAnthropicRequest([]byte(raw), DefaultLimits()); rerr == nil || rerr.Status != 400 || rerr.Code != CodeInvalidGeneration {
+			t.Fatalf("system[0] without type=text must fail 400 %s, got %v", CodeInvalidGeneration, rerr)
 		}
-		if len(g.Messages) < 1 || g.Messages[0].Role != RoleSystem || g.Messages[0].Texts[0].Text != "x-anthropic-billing-header: cc_version=2.1;" {
-			t.Fatalf("system[0] without type=text must not be stripped, got %+v", g.Messages)
+		if isClaudeBillingSystemBlock(map[string]json.RawMessage{"text": json.RawMessage(`"x-anthropic-billing-header: cc_version=2.1;"`)}, "x-anthropic-billing-header: cc_version=2.1;") {
+			t.Fatal("isClaudeBillingSystemBlock must return false when type is missing")
 		}
 	})
 
@@ -349,4 +348,27 @@ func TestDecodeAnthropicBillingHeaderNarrowMatchingRules(t *testing.T) {
 			t.Fatalf("expected 400 for malformed billing header block, got %v", rerr)
 		}
 	})
+}
+
+func TestAnthropicSystemBlockTypeRequired(t *testing.T) {
+	bad := []string{
+		`[{"text":"no type"}]`,
+		`[{"type":null,"text":"null type"}]`,
+		`[{"type":123,"text":"int type"}]`,
+		`[{"type":"","text":"empty type"}]`,
+		`[{"type":"image","text":"wrong type"}]`,
+		`[{"type":"text","text":"ok"},{"text":"missing on second"}]`,
+		`[{"type":"text","text":"ok"},{"type":"document","text":"wrong on second"}]`,
+	}
+	for _, sys := range bad {
+		raw := `{"model":"claude-sonnet-4-5","max_tokens":64,"system":` + sys + `,"messages":[{"role":"user","content":"hi"}]}`
+		_, _, rerr := DecodeAnthropicRequest([]byte(raw), DefaultLimits())
+		if rerr == nil || rerr.Status != 400 || rerr.Code != CodeInvalidGeneration {
+			t.Fatalf("system=%s must fail 400 %s, got %v", sys, CodeInvalidGeneration, rerr)
+		}
+	}
+	okRaw := `{"model":"claude-sonnet-4-5","max_tokens":64,"system":[{"type":"text","text":"Be concise."}],"messages":[{"role":"user","content":"hi"}]}`
+	if _, _, rerr := DecodeAnthropicRequest([]byte(okRaw), DefaultLimits()); rerr != nil {
+		t.Fatalf("valid system text block rejected: %v", rerr)
+	}
 }

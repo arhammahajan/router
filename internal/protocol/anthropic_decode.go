@@ -1058,6 +1058,15 @@ func decodeAnthropicTextBlock(what string, b map[string]json.RawMessage, lose fu
 				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", what+"."+k)}
 		}
 	}
+	typ := anthropicBlockType(what, 0, b)
+	if typ == "" {
+		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
+			Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", what+".type")}
+	}
+	if typ != "text" {
+		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
+			Msg: fmt.Sprintf("'%s' block type %q requires a same-protocol route", what, typ)}
+	}
 	rawText, ok := b["text"]
 	if !ok || isNull(rawText) {
 		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
