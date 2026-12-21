@@ -173,7 +173,9 @@ func (s *embeddedService) Run(ctx context.Context) error {
 	go func() {
 		select {
 		case <-ctx.Done():
-			shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			// Exceed net/http's 5s StateNew idle grace window so a spare dialed
+			// connection does not force a spurious deadline error during shutdown.
+			shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			_ = s.shutdownServer(shutCtx)
 		case <-serveDone:

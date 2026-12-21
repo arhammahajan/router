@@ -240,12 +240,7 @@ func clampSessionLimit(limit int) int {
 func (s *Store) QueryCacheMetrics(ctx context.Context, rangeStr string, endMS int64, f QueryFilter, limit int, now time.Time) (CacheMetricsResponse, error) {
 	startMS, resolvedEndMS, prevStartMS, prevEndMS, days, normRange := ParseRange(rangeStr, endMS, now)
 	f.StartMS = startMS
-	if endMS <= 0 {
-		// Include records written in the current millisecond for live windows.
-		f.EndMS = resolvedEndMS + 1
-	} else {
-		f.EndMS = resolvedEndMS
-	}
+	f.EndMS = queryEndMS(endMS, resolvedEndMS)
 	limit = clampSessionLimit(limit)
 
 	recs, err := s.loadWindowRecords(ctx, f)
@@ -444,7 +439,9 @@ func (s *Store) QueryCacheMetrics(ctx context.Context, rangeStr string, endMS in
 			if strings.Contains(r.FallbackChain, ";sticky=1") {
 				stickyUsed = true
 			}
-			if r.FallbackFrom != "" || r.AttemptCount > 1 {
+			// Match by_routing_mode["fallback"]: exclude sticky-pinned turns
+			// even though they still record fallback_from for a non-primary target.
+			if classifyRoutingMode(r) == "fallback" {
 				fallbackReqs++
 			}
 		}

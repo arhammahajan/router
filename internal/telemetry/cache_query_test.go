@@ -453,7 +453,7 @@ func TestHTTPCacheMetricsEndpointsAndAggregation(t *testing.T) {
 	if byKey[hashB].SubsequentTurnsHitCache || byKey[hashB].SubsequentTurns != 1 || byKey[hashB].SubsequentHitTurns != 0 {
 		t.Fatalf("session B should show subsequent miss: %+v", byKey[hashB])
 	}
-	if !byKey[hashC].StickyUsed || byKey[hashC].FallbackRequests != 2 || !byKey[hashC].SubsequentTurnsHitCache {
+	if !byKey[hashC].StickyUsed || byKey[hashC].FallbackRequests != 1 || !byKey[hashC].SubsequentTurnsHitCache {
 		t.Fatalf("session C sticky/fallback metrics wrong: %+v", byKey[hashC])
 	}
 
@@ -513,5 +513,185 @@ func TestHTTPCacheMetricsEndpointsAndAggregation(t *testing.T) {
 		if strings.Contains(string(rawBytes), secret) {
 			t.Fatalf("SQLite file leaked raw session ID %q", secret)
 		}
+	}
+}
+
+func TestCacheSessionFallbackRequestsExcludesStickyPins(t *testing.T) {
+	st, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	sessKey := SessionKey("anthropic", "sticky-three-turn-session")
+	recs := []RequestRecord{
+		{
+			ID: "s-1", TS: now.Add(-2 * time.Minute).UnixMilli(),
+			Model: "claude-backup", Provider: "anthropic", Ingress: "anthropic", Upstream: "anthropic",
+			Status: 200, AttemptCount: 2, FallbackFrom: "claude-primary",
+			FallbackChain: "claude-primary;status=429;class=rate_limit, claude-backup;status=200",
+			SessionKey:    sessKey, SessionSource: SessionSourceHeaderNative,
+			InputTokens: 1000, CacheReadTokens: 0, OutputTokens: 50,
+		},
+		{
+			ID: "s-2", TS: now.Add(-1 * time.Minute).UnixMilli(),
+			Model: "claude-backup", Provider: "anthropic", Ingress: "anthropic", Upstream: "anthropic",
+			Status: 200, AttemptCount: 1, FallbackFrom: "claude-primary",
+			FallbackChain: "claude-backup;status=200;sticky=1",
+			SessionKey:    sessKey, SessionSource: SessionSourceHeaderNative,
+			InputTokens: 1000, CacheReadTokens: 800, OutputTokens: 50,
+		},
+		{
+			ID: "s-3", TS: now.UnixMilli(),
+			Model: "claude-backup", Provider: "anthropic", Ingress: "anthropic", Upstream: "anthropic",
+			Status: 200, AttemptCount: 1, FallbackFrom: "claude-primary",
+			FallbackChain: "claude-backup;status=200;sticky=1",
+			SessionKey:    sessKey, SessionSource: SessionSourceHeaderNative,
+			InputTokens: 1000, CacheReadTokens: 900, OutputTokens: 50,
+		},
+	}
+	if err := st.InsertBatch(context.Background(), recs); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := st.QueryCacheMetrics(context.Background(), "24h", 0, QueryFilter{}, 10, now)
+	if err != nil {
+		t.Fatalf("QueryCacheMetrics: %v", err)
+	}
+	if len(resp.BySession) != 1 {
+		t.Fatalf("BySession len = %d, want 1", len(resp.BySession))
+	}
+	sess := resp.BySession[0]
+	if sess.Requests != 3 || !sess.StickyUsed || sess.FallbackRequests != 1 {
+		t.Fatalf("session metrics wrong: %+v (want requests=3, sticky_used=true, fallback_requests=1)", sess)
+	}
+	modes := map[string]CacheBucketRow{}
+	for _, b := range resp.ByRoutingMode {
+		modes[b.Key] = b
+	}
+	if modes["fallback"].Requests != 1 || modes["sticky_pin"].Requests != 2 {
+		t.Fatalf("by_routing_mode wrong: %+v (want fallback=1, sticky_pin=2)", modes)
+	}
+	if sess.FallbackRequests != modes["fallback"].Requests {
+		t.Fatalf("session fallback_requests (%d) != by_routing_mode[fallback] (%d)", sess.FallbackRequests, modes["fallback"].Requests)
+	}
+}
+
+func TestLiveWindowIncludesCurrentMillisecond(t *testing.T) {
+	st, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	nowMS := now.UnixMilli()
+	recs := []RequestRecord{
+		{
+			ID: "at-prev-ms", TS: nowMS - 1,
+			Model: "gpt-4o", Provider: "openai", Ingress: "openai-chat", Upstream: "openai-chat",
+			Status: 200, InputTokens: 100, OutputTokens: 10,
+		},
+		{
+			ID: "at-now-ms", TS: nowMS,
+			Model: "gpt-4o", Provider: "openai", Ingress: "openai-chat", Upstream: "openai-chat",
+			Status: 200, InputTokens: 200, OutputTokens: 20,
+		},
+		{
+			ID: "at-next-ms", TS: nowMS + 1,
+			Model: "gpt-4o", Provider: "openai", Ingress: "openai-chat", Upstream: "openai-chat",
+			Status: 200, InputTokens: 400, OutputTokens: 40,
+		},
+	}
+	if err := st.InsertBatch(context.Background(), recs); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+
+	// Live window (endMS == 0): includes ts == nowMS, excludes ts == nowMS + 1.
+	ovLive, err := st.QueryOverview(ctx, "24h", 0, "", "", LiveStats{}, nil, now)
+	if err != nil {
+		t.Fatalf("QueryOverview live: %v", err)
+	}
+	if ovLive.Period.EndMS != nowMS {
+		t.Fatalf("QueryOverview live Period.EndMS = %d, want %d", ovLive.Period.EndMS, nowMS)
+	}
+	if ovLive.Summary.Requests != 2 || ovLive.Summary.Tokens != 330 {
+		t.Fatalf("QueryOverview live summary = %+v, want requests=2 tokens=330", ovLive.Summary)
+	}
+
+	reqLive, err := st.QueryRequests(ctx, "24h", 0, QueryFilter{Limit: 10}, now)
+	if err != nil {
+		t.Fatalf("QueryRequests live: %v", err)
+	}
+	if reqLive.Total != 2 || reqLive.Period.EndMS != nowMS {
+		t.Fatalf("QueryRequests live total=%d end=%d, want total=2 end=%d", reqLive.Total, reqLive.Period.EndMS, nowMS)
+	}
+
+	expLive, err := st.QueryExportRecords(ctx, "24h", 0, QueryFilter{}, now)
+	if err != nil {
+		t.Fatalf("QueryExportRecords live: %v", err)
+	}
+	if len(expLive) != 2 {
+		t.Fatalf("QueryExportRecords live len=%d, want 2", len(expLive))
+	}
+
+	anLive, err := st.QueryAnalytics(ctx, "24h", 0, "model", "", "", now)
+	if err != nil {
+		t.Fatalf("QueryAnalytics live: %v", err)
+	}
+	if anLive.Period.EndMS != nowMS || len(anLive.Breakdown) != 1 || anLive.Breakdown[0].Requests != 2 {
+		t.Fatalf("QueryAnalytics live = %+v, want end=%d requests=2", anLive, nowMS)
+	}
+
+	cmLive, err := st.QueryCacheMetrics(ctx, "24h", 0, QueryFilter{}, 10, now)
+	if err != nil {
+		t.Fatalf("QueryCacheMetrics live: %v", err)
+	}
+	if cmLive.Period.EndMS != nowMS || cmLive.Summary.Requests != 2 {
+		t.Fatalf("QueryCacheMetrics live end=%d requests=%d, want end=%d requests=2", cmLive.Period.EndMS, cmLive.Summary.Requests, nowMS)
+	}
+
+	// Explicit caller endMS == nowMS: keeps exact [start, end) bound, excluding ts == nowMS.
+	ovExact, err := st.QueryOverview(ctx, "24h", nowMS, "", "", LiveStats{}, nil, now)
+	if err != nil {
+		t.Fatalf("QueryOverview exact: %v", err)
+	}
+	if ovExact.Summary.Requests != 1 || ovExact.Summary.Tokens != 110 {
+		t.Fatalf("QueryOverview exact summary = %+v, want requests=1 tokens=110", ovExact.Summary)
+	}
+
+	reqExact, err := st.QueryRequests(ctx, "24h", nowMS, QueryFilter{Limit: 10}, now)
+	if err != nil {
+		t.Fatalf("QueryRequests exact: %v", err)
+	}
+	if reqExact.Total != 1 || reqExact.Items[0].ID != "at-prev-ms" {
+		t.Fatalf("QueryRequests exact = %+v, want only at-prev-ms", reqExact)
+	}
+
+	expExact, err := st.QueryExportRecords(ctx, "24h", nowMS, QueryFilter{}, now)
+	if err != nil {
+		t.Fatalf("QueryExportRecords exact: %v", err)
+	}
+	if len(expExact) != 1 || expExact[0].ID != "at-prev-ms" {
+		t.Fatalf("QueryExportRecords exact = %+v, want only at-prev-ms", expExact)
+	}
+
+	anExact, err := st.QueryAnalytics(ctx, "24h", nowMS, "model", "", "", now)
+	if err != nil {
+		t.Fatalf("QueryAnalytics exact: %v", err)
+	}
+	if len(anExact.Breakdown) != 1 || anExact.Breakdown[0].Requests != 1 {
+		t.Fatalf("QueryAnalytics exact breakdown = %+v, want requests=1", anExact.Breakdown)
+	}
+
+	cmExact, err := st.QueryCacheMetrics(ctx, "24h", nowMS, QueryFilter{}, 10, now)
+	if err != nil {
+		t.Fatalf("QueryCacheMetrics exact: %v", err)
+	}
+	if cmExact.Summary.Requests != 1 {
+		t.Fatalf("QueryCacheMetrics exact requests = %d, want 1", cmExact.Summary.Requests)
 	}
 }

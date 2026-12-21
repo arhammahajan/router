@@ -669,7 +669,7 @@ func TestEmbeddedEndToEnd(t *testing.T) {
 		t.Fatalf("Start() = %v", err)
 	}
 	defer func() {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = mgr.Shutdown(shutCtx)
 	}()
@@ -677,7 +677,11 @@ func TestEmbeddedEndToEnd(t *testing.T) {
 		t.Fatal("Running() = false after Start, want true")
 	}
 
-	httpClient := &http.Client{Timeout: 5 * time.Second}
+	httpClient := &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: &http.Transport{},
+	}
+	defer httpClient.CloseIdleConnections()
 
 	// 1. Auth enforcement: missing / wrong key rejected; Bearer, x-api-key, x-goog-api-key accepted.
 	t.Run("auth", func(t *testing.T) {
@@ -965,8 +969,10 @@ func TestEmbeddedEndToEnd(t *testing.T) {
 		}
 	})
 
-	// 8. Clean shutdown
-	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// 8. Clean shutdown. Close idle/spare-dialed keep-alive connections first so
+	// http.Server.Shutdown does not wait for Go's 5s StateNew grace window.
+	httpClient.CloseIdleConnections()
+	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := mgr.Shutdown(shutCtx); err != nil {
 		t.Fatalf("Shutdown() = %v", err)
