@@ -56,6 +56,9 @@ type RequestRecord struct {
 	ErrorDetail        string  `json:"error_detail,omitempty"`
 	Retries            int     `json:"retries,omitempty"`
 	RetriedOn          string  `json:"retried_on,omitempty"`
+	AttemptCount       int     `json:"attempt_count,omitempty"`
+	FallbackFrom       string  `json:"fallback_from,omitempty"`
+	FallbackChain      string  `json:"fallback_chain,omitempty"`
 	APIKeyID           string  `json:"api_key_id,omitempty"`    // 12-hex sha256 fingerprint or "anonymous"
 	APIKeyLabel        string  `json:"api_key_label,omitempty"` // friendly label or masked hint
 	ClientName         string  `json:"client_name,omitempty"`   // sanitized UA product/version

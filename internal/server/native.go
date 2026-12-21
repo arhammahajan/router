@@ -357,6 +357,7 @@ func pCtx(r *http.Request) context.Context { return r.Context() }
 
 // writeIngressError renders RouterError in the ingress dialect envelope.
 func (s *Server) writeIngressError(w http.ResponseWriter, ingress string, rerr protocol.RouterError) {
+	noteAttemptRouterError(w, rerr.Code)
 	switch ingress {
 	case config.DialectAnthropic:
 		if rerr.Code == protocol.CodeContextLengthExceeded {

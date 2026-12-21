@@ -213,6 +213,12 @@ func copyModel(m config.Model) config.Model {
 		out.Metadata = append([]byte(nil), m.Metadata...)
 	}
 	out.RequestParams = m.RequestParams.Clone()
+	if m.Fallbacks != nil {
+		out.Fallbacks = append([]string(nil), m.Fallbacks...)
+	}
+	if m.ContextWindowFallbacks != nil {
+		out.ContextWindowFallbacks = append([]string(nil), m.ContextWindowFallbacks...)
+	}
 	return out
 }
 

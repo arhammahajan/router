@@ -79,6 +79,7 @@ func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *h
 					Msg:    emptyStreamMessage,
 				},
 				retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+				detail:     attemptDetail{emptyStream: true},
 			}
 		}
 		return nil, nil, false, &attemptError{
@@ -106,6 +107,7 @@ func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *h
 				Msg:    emptyStreamMessage,
 			},
 			retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+			detail:     attemptDetail{emptyStream: true},
 		}
 	}
 	if payload != nil {
@@ -127,6 +129,7 @@ func inspectStreamStart(ctx, reqCtx context.Context, retry config.Retry, resp *h
 			}, retryableStatus(retry, embedded.status) && !cls.NonRetryable, &attemptError{
 				RouterError: upErr(embedded.status),
 				retryAfter:  ra,
+				detail:      attemptDetail{httpFailed: true},
 			}
 		}
 	}
