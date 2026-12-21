@@ -202,8 +202,16 @@ func (a *attemptResponseWriter) replayTo(dst http.ResponseWriter, writeTimeout t
 // translation_loss across all ingress error envelopes (including Anthropic's,
 // which does not serialize rerr.Code into JSON).
 func noteAttemptRouterError(w http.ResponseWriter, code string) {
-	if a, ok := w.(*attemptResponseWriter); ok {
-		a.lastRouterErrCode = code
+	for w != nil {
+		if a, ok := w.(*attemptResponseWriter); ok {
+			a.lastRouterErrCode = code
+			return
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = u.Unwrap()
 	}
 }
 

@@ -47,6 +47,9 @@ type Server struct {
 	// snapshots for routes with fallback_strategy = "quota".
 	quotaMu sync.RWMutex
 	quota   telemetry.QuotaSnapshotSource
+	// visionCache is the bounded per-Server LRU cache for opt-in lossy
+	// vision fallback image descriptions; nil when disabled or cache_size == 0.
+	visionCache *visionDescriptionCache
 }
 
 // New builds a Server from validated config. It performs no I/O: it
@@ -68,6 +71,9 @@ func NewWithRegistry(cfg *config.Config, reg *router.Registry) *Server {
 		conns:  make(chan struct{}, cfg.Server.MaxConnections),
 		gens:   make(chan struct{}, cfg.Server.MaxGenerations),
 		sticky: router.NewStickyStore(0, nil),
+	}
+	if cfg.VisionFallback != nil && cfg.VisionFallback.CacheSize > 0 {
+		s.visionCache = newVisionDescriptionCache(cfg.VisionFallback.CacheSize)
 	}
 	// Telemetry is created only when the [telemetry] section is present;
 	// fail-open on store errors so metering can never prevent serving.
@@ -732,6 +738,20 @@ func (s *Server) dispatchChatTarget(w http.ResponseWriter, r *http.Request, mode
 	}
 	sess = applyChatCompatSessionSource(sess, chatCompatToken)
 	s.observeSession(r.Context(), provider.Name, sess)
+	if dest != config.DialectOpenAIChat && dest != config.DialectAnthropic &&
+		dest != config.DialectOpenAIResponses && dest != config.DialectGemini {
+		s.writeChatError(w, protocol.RouterError{Status: 400, Code: "unsupported_route",
+			Msg: fmt.Sprintf("Upstream dialect %q is not implemented in this build; use a same-protocol route", dest)})
+		return 400
+	}
+	effBody, vfApplied, vfErr := s.applyVisionFallback(r.Context(), config.DialectOpenAIChat, snap, model, provider, effBody)
+	if vfErr != nil {
+		s.writeChatError(w, *vfErr)
+		return vfErr.Status
+	}
+	if vfApplied {
+		w = newVisionLossResponseWriter(w)
+	}
 	r2 := r.Clone(r.Context())
 	r2.Header = compatHdr
 	if dest == config.DialectOpenAIChat {
@@ -743,12 +763,7 @@ func (s *Server) dispatchChatTarget(w http.ResponseWriter, r *http.Request, mode
 	if dest == config.DialectOpenAIResponses {
 		return s.serveChatToResponses(w, r2, provider, model, effBody, sess, snap)
 	}
-	if dest == config.DialectGemini {
-		return s.serveChatToGemini(w, r2, provider, model, effBody, sess, snap)
-	}
-	s.writeChatError(w, protocol.RouterError{Status: 400, Code: "unsupported_route",
-		Msg: fmt.Sprintf("Upstream dialect %q is not implemented in this build; use a same-protocol route", dest)})
-	return 400
+	return s.serveChatToGemini(w, r2, provider, model, effBody, sess, snap)
 }
 
 // serveNative forwards a Chat request to an openai-chat upstream, preserving

@@ -154,6 +154,11 @@ type Model struct {
 	// fires before any upstream byte arrives (default false: conservative
 	// anti-double-billing rule).
 	FallbackOnFirstByteTimeout bool `json:",omitempty"`
+	// VisionFallback selects opt-in lossy image-to-text preprocessing:
+	// "" / "off" (default), "auto" (only when modalities.input.image == false),
+	// or "always" (whenever the request contains images). Allowed only on
+	// compatibility = "lossy" providers.
+	VisionFallback string `json:",omitempty"`
 }
 
 // EffectiveDialect returns the actual egress destination: the explicit route
@@ -235,6 +240,9 @@ type Config struct {
 	// Routing is nil when [routing] is absent or empty: no request-property
 	// routing rules and zero overhead on the hot path; see routing.go.
 	Routing *Routing
+	// VisionFallback is nil when [vision_fallback] is absent: opt-in lossy
+	// image-to-text preprocessing is disabled with zero overhead.
+	VisionFallback *VisionFallbackConfig
 	// modelIndex resolves public name or alias -> model entry.
 	modelIndex map[string]*Model
 }
@@ -355,6 +363,7 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 		"server": true, "retry": true, "providers": true, "models": true,
 		"catalog": true, "discovery_cache": true, "capabilities": true,
 		"search": true, "telemetry": true, "aliases": true, "routing": true,
+		"vision_fallback": true,
 	}
 	for k := range doc {
 		if !topKeys[k] {
@@ -539,6 +548,18 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 		}
 		cfg.Telemetry = tc
 	}
+	// vision_fallback (optional; absent means disabled).
+	if raw, ok := doc["vision_fallback"]; ok {
+		tab, ok := asTable(raw)
+		if !ok {
+			return nil, fmt.Errorf("vision_fallback: must be a table")
+		}
+		vf, err := fillVisionFallback(tab)
+		if err != nil {
+			return nil, err
+		}
+		cfg.VisionFallback = vf
+	}
 	cfg.modelIndex = map[string]*Model{}
 	for i := range cfg.Models {
 		m := &cfg.Models[i]
@@ -566,6 +587,9 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 	if err := validateModelFallbacks(cfg); err != nil {
 		return nil, err
 	}
+	if err := validateVisionFallback(cfg); err != nil {
+		return nil, err
+	}
 	// routing (optional; after models, discovery sources, and aliases so
 	// rule targets and allowlisted headers validate statically).
 	routing, err := parseRouting(doc, cfg)
@@ -589,7 +613,7 @@ func migrationHint(table string) string {
 	case "accounting":
 		return "move [accounting] to [telemetry] (db_path replaces path)"
 	default:
-		return "supported: [server], [retry], [providers.<name>], [[models]], [aliases], [routing], [catalog], [telemetry]"
+		return "supported: [server], [retry], [providers.<name>], [[models]], [aliases], [routing], [catalog], [telemetry], [vision_fallback]"
 	}
 }
 
@@ -909,6 +933,7 @@ var modelKeys = map[string]bool{
 	"fallbacks": true, "context_window_fallbacks": true,
 	"fallback_strategy": true, "sticky_session": true,
 	"sticky_session_ttl": true, "fallback_on_first_byte_timeout": true,
+	"vision_fallback": true,
 }
 
 func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model, error) {
@@ -916,7 +941,7 @@ func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model,
 	for k := range m {
 		if !modelKeys[k] {
 			return nil, fmt.Errorf("%s: unsupported key %q in this build "+
-				"(supported: name, provider, model, dialect, enabled, aliases, metadata, prompt_cache_hints, strip_claude_billing_header, defaults, force, fallbacks, context_window_fallbacks, fallback_strategy, sticky_session, sticky_session_ttl, fallback_on_first_byte_timeout)", where, k)
+				"(supported: name, provider, model, dialect, enabled, aliases, metadata, prompt_cache_hints, strip_claude_billing_header, defaults, force, fallbacks, context_window_fallbacks, fallback_strategy, sticky_session, sticky_session_ttl, fallback_on_first_byte_timeout, vision_fallback)", where, k)
 		}
 	}
 	get := func(k string) (string, error) {
@@ -1018,6 +1043,9 @@ func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model,
 	}
 	model.RequestParams = reqParams
 	if err := parseModelFallbacks(where, m, model); err != nil {
+		return nil, err
+	}
+	if err := parseModelVisionFallback(where, m, model, providers[provider]); err != nil {
 		return nil, err
 	}
 	if v, ok := m["metadata"]; ok {
