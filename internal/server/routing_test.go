@@ -451,3 +451,58 @@ func TestRoutingTelemetryMatchedRuleAndMigration(t *testing.T) {
 		t.Fatalf("matched_rule column missing after migration: %v", err)
 	}
 }
+
+// Native Responses and Anthropic ingress must record matched_rule on the
+// single-target path (regression: the fallback merge restructured these
+// handlers and dropped the observation).
+func TestRoutingTelemetryMatchedRuleNativeResponsesAndAnthropic(t *testing.T) {
+	respSrv, _ := newRoutingCaptureServer(t, `{"id":"r1","object":"response","status":"completed","output":[],"usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}}`)
+	anthSrv, _ := newRoutingCaptureServer(t, `{"id":"m1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":1}}`)
+	dbPath := filepath.Join(t.TempDir(), "telemetry.db")
+	routing := &config.Routing{
+		Rules: []config.RoutingRule{
+			{Name: "resp-stream", Models: []string{"resp-model"}, Target: "resp-alt", Match: config.RoutingMatch{Stream: boolPtrRouting(false)}},
+			{Name: "anth-stream", Models: []string{"anth-model"}, Target: "anth-alt", Match: config.RoutingMatch{Stream: boolPtrRouting(false)}},
+		},
+	}
+	cfg := routingServerBaseConfig(respSrv.URL, respSrv.URL, anthSrv.URL, respSrv.URL, routing, &config.TelemetryConfig{DBPath: dbPath})
+	srv := New(cfg)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		srv.CloseTelemetry(ctx)
+	})
+	for _, c := range []struct{ path, body string }{
+		{"/v1/responses", `{"model":"resp-model","input":"hi"}`},
+		{"/v1/messages", `{"model":"anth-model","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, c.path, strings.NewReader(c.body))
+		req.Header.Set("anthropic-version", "2023-06-01")
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != 200 || rec.Header().Get(RouteRuleHeader) == "" {
+			t.Fatalf("%s: status=%d route=%q body=%s", c.path, rec.Code, rec.Header().Get(RouteRuleHeader), rec.Body.String())
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	srv.Telemetry().Flush(ctx)
+	rows, err := srv.Telemetry().Store().DB().Query(`SELECT model, matched_rule FROM requests`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var m, r string
+		if err := rows.Scan(&m, &r); err != nil {
+			t.Fatal(err)
+		}
+		got[m] = r
+	}
+	if got["resp-alt-up"] != "resp-stream" || got["anth-alt-up"] != "anth-stream" {
+		t.Fatalf("matched_rule rows = %+v", got)
+	}
+}
+
+func boolPtrRouting(b bool) *bool { return &b }

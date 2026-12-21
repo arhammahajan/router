@@ -64,6 +64,54 @@ func telemetryModelID(m *config.Model) string {
 	return m.Name
 }
 
+type telemetryOverrideCtxKey struct{}
+
+// telemetryOverride lets the fallback orchestrator update the final recorded
+// target metadata (model, provider, upstream dialect, attempt count, fallback
+// provenance, and final attempt probe) for the single final RequestRecord row
+// written when finishTelemetry runs.
+type telemetryOverride struct {
+	mu            sync.Mutex
+	hasTarget     bool
+	model         string
+	provider      string
+	providerKind  string
+	upstream      string
+	attemptCount  int
+	fallbackFrom  string
+	fallbackChain string
+	finalProbe    *telemetry.RequestProbe
+	extraConnect  int64
+	extraRetries  int
+}
+
+func telemetryOverrideFromContext(ctx context.Context) *telemetryOverride {
+	if ctx == nil {
+		return nil
+	}
+	o, _ := ctx.Value(telemetryOverrideCtxKey{}).(*telemetryOverride)
+	return o
+}
+
+func (o *telemetryOverride) setFinal(model, prov, provKind, upstream string, attemptCount int, fallbackFrom, fallbackChain string, probe *telemetry.RequestProbe, extraConnect int64, extraRetries int) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	o.hasTarget = true
+	o.model = model
+	o.provider = prov
+	o.providerKind = provKind
+	o.upstream = upstream
+	o.attemptCount = attemptCount
+	o.fallbackFrom = fallbackFrom
+	o.fallbackChain = fallbackChain
+	o.finalProbe = probe
+	o.extraConnect = extraConnect
+	o.extraRetries = extraRetries
+	o.mu.Unlock()
+}
+
 // beginTelemetry wraps the downstream writer and attaches a transport probe
 // when [telemetry] is configured. Returns the wrapped writer, updated request
 // (carrying the transport probe context), and finish closure called on exit.
@@ -83,7 +131,10 @@ func (s *Server) beginTelemetry(
 		routingMS = 0
 	}
 	probe := &telemetry.RequestProbe{}
-	r = r.WithContext(telemetry.WithProbe(r.Context(), probe))
+	override := &telemetryOverride{}
+	ctx := telemetry.WithProbe(r.Context(), probe)
+	ctx = context.WithValue(ctx, telemetryOverrideCtxKey{}, override)
+	r = r.WithContext(ctx)
 
 	rawKey := firstClientKey(r)
 	keyID := config.KeyFingerprint(rawKey)
@@ -100,6 +151,7 @@ func (s *Server) beginTelemetry(
 		provName = prov.Name
 		provKind = prov.Kind
 	}
+	origRequestedModel := requestedModel
 	if requestedModel == model {
 		requestedModel = ""
 	}
@@ -115,7 +167,43 @@ func (s *Server) beginTelemetry(
 			durMS = 0
 		}
 		usage := capture.usageFor(ingress)
-		connectMS, retries, rl := probe.Snapshot()
+		activeProbe := probe
+		finalModel := model
+		finalRequested := requestedModel
+		finalProv := provName
+		finalProvKind := provKind
+		finalUpstream := upstream
+		attemptCount := 1
+		fallbackFrom := ""
+		fallbackChain := ""
+		var extraConnect int64
+		var extraRetries int
+		override.mu.Lock()
+		if override.hasTarget {
+			finalModel = override.model
+			finalProv = override.provider
+			finalProvKind = override.providerKind
+			finalUpstream = override.upstream
+			if override.attemptCount > 0 {
+				attemptCount = override.attemptCount
+			}
+			fallbackFrom = override.fallbackFrom
+			fallbackChain = override.fallbackChain
+			if override.finalProbe != nil {
+				activeProbe = override.finalProbe
+			}
+			extraConnect = override.extraConnect
+			extraRetries = override.extraRetries
+			if origRequestedModel != "" && origRequestedModel != finalModel {
+				finalRequested = origRequestedModel
+			} else {
+				finalRequested = ""
+			}
+		}
+		override.mu.Unlock()
+		connectMS, retries, rl := activeProbe.Snapshot()
+		connectMS += extraConnect
+		retries += extraRetries
 		if rl != nil {
 			s.tel.ObserveRateLimit(*rl)
 		}
@@ -123,8 +211,8 @@ func (s *Server) beginTelemetry(
 		if status == 0 && clientCanceled {
 			status = 499
 		}
-		errClass, errDetail := telemetry.ClassifyErrorWithUpstream(status, clientCanceled && status >= 400, probe.UpstreamErrorClass())
-		if probe.IsStreamStalled() {
+		errClass, errDetail := telemetry.ClassifyErrorWithUpstream(status, clientCanceled && status >= 400, activeProbe.UpstreamErrorClass())
+		if activeProbe.IsStreamStalled() {
 			errClass = telemetry.ErrClassStreamStalled
 			errDetail = "Upstream stream stalled"
 		}
@@ -135,7 +223,7 @@ func (s *Server) beginTelemetry(
 		if connectMS > durMS {
 			connectMS = durMS
 		}
-		paramsApplied, effectiveEffort := probe.ParamsMeta()
+		paramsApplied, effectiveEffort := activeProbe.ParamsMeta()
 		recordedEffort := strings.TrimSpace(effort)
 		if effectiveEffort != "" {
 			recordedEffort = effectiveEffort
@@ -143,13 +231,13 @@ func (s *Server) beginTelemetry(
 		s.tel.Record(telemetry.RequestRecord{
 			ID:                 telemetry.NewRequestID(start),
 			TS:                 time.Now().UTC().UnixMilli(),
-			Model:              model,
-			RequestedModel:     requestedModel,
-			Provider:           provName,
-			ProviderKind:       provKind,
-			AccountID:          provName,
+			Model:              finalModel,
+			RequestedModel:     finalRequested,
+			Provider:           finalProv,
+			ProviderKind:       finalProvKind,
+			AccountID:          finalProv,
 			Ingress:            ingress,
-			Upstream:           upstream,
+			Upstream:           finalUpstream,
 			Endpoint:           endpointPath,
 			Transport:          "http",
 			Stream:             wantStream,
@@ -157,6 +245,9 @@ func (s *Server) beginTelemetry(
 			ErrorClass:         errClass,
 			ErrorDetail:        errDetail,
 			Retries:            retries,
+			AttemptCount:       attemptCount,
+			FallbackFrom:       fallbackFrom,
+			FallbackChain:      fallbackChain,
 			APIKeyID:           keyID,
 			APIKeyLabel:        keyLabel,
 			ClientName:         clientName,

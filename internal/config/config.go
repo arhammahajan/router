@@ -129,6 +129,25 @@ type Model struct {
 	// parameters ([models.defaults] and [models.force]), overriding any
 	// provider-level settings for the same parameter.
 	RequestParams requestparams.Config
+	// Fallbacks lists ordered fallback route names tried (non-transitively)
+	// when the primary target fails pre-commit with an eligible failure class.
+	Fallbacks []string `json:",omitempty"`
+	// ContextWindowFallbacks lists ordered fallback route names tried ONLY
+	// when an attempt fails pre-commit with upstreamerr.ClassContextOverflow.
+	ContextWindowFallbacks []string `json:",omitempty"`
+	// FallbackStrategy selects target ordering: "" / "ordered" (default) or
+	// "quota" (headroom / hours-until-reset from cached telemetry snapshots).
+	FallbackStrategy string `json:",omitempty"`
+	// StickySession pins a (session, route) pair to the last succeeding target
+	// in a bounded in-memory store for StickySessionTTL seconds.
+	StickySession bool `json:",omitempty"`
+	// StickySessionTTL bounds sticky pin lifetime in seconds (defaults to
+	// DefaultStickySessionTTL when StickySession is true).
+	StickySessionTTL float64 `json:",omitempty"`
+	// FallbackOnFirstByteTimeout opts into falling back when first_byte_timeout
+	// fires before any upstream byte arrives (default false: conservative
+	// anti-double-billing rule).
+	FallbackOnFirstByteTimeout bool `json:",omitempty"`
 }
 
 // EffectiveDialect returns the actual egress destination: the explicit route
@@ -524,6 +543,9 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 		return nil, err
 	}
 	cfg.Aliases = aliases
+	if err := validateModelFallbacks(cfg); err != nil {
+		return nil, err
+	}
 	// routing (optional; after models, discovery sources, and aliases so
 	// rule targets and allowlisted headers validate statically).
 	routing, err := parseRouting(doc, cfg)
@@ -855,6 +877,9 @@ var modelKeys = map[string]bool{
 	"name": true, "provider": true, "model": true, "dialect": true,
 	"metadata": true, "enabled": true, "aliases": true,
 	"prompt_cache_hints": true, "defaults": true, "force": true,
+	"fallbacks": true, "context_window_fallbacks": true,
+	"fallback_strategy": true, "sticky_session": true,
+	"sticky_session_ttl": true, "fallback_on_first_byte_timeout": true,
 }
 
 func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model, error) {
@@ -862,7 +887,7 @@ func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model,
 	for k := range m {
 		if !modelKeys[k] {
 			return nil, fmt.Errorf("%s: unsupported key %q in this build "+
-				"(supported: name, provider, model, dialect, enabled, aliases, metadata, prompt_cache_hints, defaults, force)", where, k)
+				"(supported: name, provider, model, dialect, enabled, aliases, metadata, prompt_cache_hints, defaults, force, fallbacks, context_window_fallbacks, fallback_strategy, sticky_session, sticky_session_ttl, fallback_on_first_byte_timeout)", where, k)
 		}
 	}
 	get := func(k string) (string, error) {
@@ -956,6 +981,9 @@ func fillModel(i int, m map[string]any, providers map[string]*Provider) (*Model,
 		return nil, err
 	}
 	model.RequestParams = reqParams
+	if err := parseModelFallbacks(where, m, model); err != nil {
+		return nil, err
+	}
 	if v, ok := m["metadata"]; ok {
 		if v == nil {
 			return model, nil

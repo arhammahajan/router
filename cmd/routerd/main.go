@@ -367,6 +367,7 @@ func run(args []string) int {
 	var telHTTP *http.Server
 	if cfg.Telemetry != nil && srv.Telemetry() != nil {
 		targetMgr = telemetry.NewTargetManager(srv.Telemetry().Store(), srv.Telemetry(), cfg.Telemetry, providerLister(cfg, srv))
+		srv.SetQuotaSource(targetMgr)
 		if clipMgr.Mode() == cliproxy.Embedded {
 			targetMgr.RegisterAdapter(telemetry.NewCLIProxyQuotaAdapter(config.CLIProxyAPIProviderName, clipMgr))
 			rec := srv.Telemetry()

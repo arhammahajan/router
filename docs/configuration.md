@@ -338,12 +338,52 @@ Configure explicit model routes with `[[models]]` tables.
 | `prompt_cache_hints` | Optional boolean overriding the provider's `prompt_cache_hints` setting for this route (omitted inherits from the provider). |
 | `defaults` | Optional nested table (`[models.defaults]`) applied only when the client omitted the parameter (or sent explicit `null`). Overrides provider-level `defaults`/`force` for the configured keys. |
 | `force` | Optional nested table (`[models.force]`) always applied, replacing any client-supplied value. Overrides provider-level `defaults`/`force` for the configured keys. |
+| `fallbacks` | Optional ordered list of fallback route names (resolved via `router.Snapshot.Resolve`) tried only on eligible pre-commit failures. Targets may live on different providers and different upstream dialects. Non-transitive (a fallback's own `fallbacks` are not followed). |
+| `context_window_fallbacks` | Optional ordered list of fallback route names used **only** when a pre-commit failure classifies as `context_overflow`. |
+| `fallback_strategy` | Optional target ordering strategy for the route's pool (`[primary, fallbacks...]`): `"ordered"` (default) or `"quota"` (orders targets at request time from already-collected telemetry quota snapshots and `[telemetry.budgets]`). |
+| `sticky_session` | Optional boolean (default `false`). When `true` and a session identity is available, remembers the last succeeding target for `(session, route)` in a bounded in-memory map (max 10,000 entries, evicting soonest-expiring first) for `sticky_session_ttl` seconds and starts there. |
+| `sticky_session_ttl` | Optional positive finite number of seconds bounding sticky pin lifetime (default `1800` when `sticky_session = true`). Rejected at startup unless `sticky_session = true`. |
+| `fallback_on_first_byte_timeout` | Optional boolean (default `false`). Opts into falling back when `providers.*.first_byte_timeout` fires before any upstream byte arrives. Disabled by default to prevent double-billing slow-thinking upstreams; `stream_idle_timeout` never triggers fallback. |
 
 Setting `enabled = false` reserves the model `name` and all `aliases` and returns HTTP 404 for requests to them, even when dynamic routing is enabled. The router omits disabled entries from the model list and from the readiness count.
 
 Route `dialect` selects the actual upstream protocol for the route. Omitting `dialect` or setting it equal to the provider dialect inherits the provider default. Aliases share the route destination. Catalog, llama.cpp, and dynamic routes inherit their provider's default dialect.
 
 The effective route destination controls dispatch, URL construction, codecs, native forwarding, translated headers, and session-body consumption. Credentials remain provider-owned. When `auth_header` is omitted, the auth header follows the destination dialect when the provider natively supports it (for example `x-api-key` for Anthropic on a multi-dialect provider) and otherwise follows the provider's default dialect (for example a single-dialect Chat provider still sends its Bearer credential on an Anthropic route override); setting `auth_header` always pins the header explicitly. A route dialect override does not grant token-count support: both the route destination (`anthropic`, `openai-responses`, or `gemini`) and the provider's `count_tokens` policy must allow token counting, and first-party Anthropic host auto-detection applies only when both provider default and route destination are `anthropic`. Diagnostics continue to report the configured provider default dialect.
+
+### Cross-provider fallbacks, sticky sessions, and quota selection
+
+Any `[[models]]` route can declare cross-provider, cross-dialect pre-commit fallbacks:
+
+```toml
+[[models]]
+name = "smart"
+provider = "openai"
+model = "gpt-5"
+fallbacks = ["smart-anthropic", "smart-gemini"]
+context_window_fallbacks = ["smart-long-context"]
+fallback_strategy = "quota"
+sticky_session = true
+sticky_session_ttl = 1800
+```
+
+Startup validation rules:
+
+- Self-references (naming the route itself or any of its `[[models]].aliases`), duplicates within a list, disabled explicit targets (`enabled = false`), and `[aliases]` names are rejected at startup.
+- Static cycles across `fallbacks` and `context_window_fallbacks` are rejected at startup. At runtime, fallback chains are strictly one-hop (non-transitive): a fallback target's own `fallbacks` are not followed.
+- When no discovery sources (`[catalog]`, `[providers.cliproxyapi]`, `[providers.bifrost]`, `[providers.llama_cpp]`, `[providers.strata]`, `[providers.basalt]`) are configured, target names must exist as explicit `[[models]]` routes (or as valid `provider/model-id` dynamic routes when `server.allow_dynamic_routes = true`).
+- `fallback_strategy` accepts only `"ordered"` (default) or `"quota"`. `sticky_session_ttl` requires `sticky_session = true` and must be a finite positive number of seconds.
+
+Runtime behavior and precedence:
+
+- **Single-target routes:** Routes without `fallbacks`, `context_window_fallbacks`, or `fallback_strategy = "quota"` bypass the fallback loop completely and do not emit `X-Model-Router-Attempts`.
+- **Per-target planning:** Each target is planned and encoded independently from the original unmutated ingress request body, applying its own destination dialect, capability contract, `strict`/`lossy` policy (`X-Model-Router-Loss`), `[models.defaults]`/`[models.force]` parameters, `anthropic_beta` filter, and provider session affinity policy. A `strict` target that would refuse pre-I/O with `translation_loss` is skipped without making an upstream call.
+- **Sticky sessions:** When `sticky_session = true` and a valid session identity is present (via the primary provider's `session_header` / `session_source_headers` / `prompt_cache_key`, the reviewed native session headers, or Gemini bearer compat), the router pins `(session, route) -> target` for `sticky_session_ttl` seconds (default 1800s) in a bounded 10,000-entry in-memory map on success within the normal pool (`primary` + `fallbacks`). Sticky pins are **not** updated for `context_window_fallbacks` targets.
+- **Quota target selector (`fallback_strategy = "quota"`):** Orders targets at request time using already-collected in-memory telemetry `TargetSnapshot`s (from `QuotaAdapter`s such as CLIProxyAPI, Bifrost, and local fleets), live passive rate-limit headers, and `[telemetry.budgets]` — never making an upstream HTTP call or SQLite query on the request path. Each active (unexpired) resetting window is scored as `headroom / max(hours_until_reset, 1/60)` (taking the tightest window when multiple exist, ignoring expired windows); non-resetting capacities such as local `/slots` rank after resetting quotas by `headroom`; unknown targets rank last in configured order. Targets that are over budget, report `<= 0%` headroom until reset, or have terminal unhealthy status (`disabled`, `unavailable`, `auth_required`, or unreachable) are skipped unless **all** targets are skipped, in which case the router falls back to configured order.
+- **Sticky vs. quota precedence:** Sticky sessions win over quota ordering **only while the pinned target is healthy** (reachable, not over budget, not at zero headroom, and not unhealthy). If the pinned target becomes exhausted or unhealthy, quota ordering selects a healthy target and re-pins the session upon success.
+- **Visibility & telemetry:** Multi-target/quota responses emit a sanitized, metadata-only `X-Model-Router-Attempts` header (for example `route-a;status=429;class=quota_exhausted, route-b;status=200` or `route-c;skipped=zero_headroom, route-b;status=200;score=0.600`). When `[telemetry]` is enabled, the router records **one final row per client request** in `requests` attributed to the winning (or final) target's `model`, `provider`, and `upstream` dialect, plus `attempt_count`, `fallback_from`, and metadata-only `fallback_chain`.
+
+See [Transport, security, and scope](transport-and-security.md#cross-provider-fallbacks) for the exact pre-commit failure-class table.
 
 ### Default and forced request parameters
 

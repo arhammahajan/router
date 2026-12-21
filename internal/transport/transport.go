@@ -643,6 +643,10 @@ func (c *Client) Do(ctx context.Context, p *config.Provider, retry config.Retry,
 		deadline = cap
 	}
 	probe := telemetry.ProbeFromContext(ctx)
+	outcome := outcomeFromContext(ctx)
+	outcome.record(func(o *AttemptOutcome) {
+		o.RanTransport = true
+	})
 	attempt := 0
 	for {
 		attempt++
@@ -654,9 +658,31 @@ func (c *Client) Do(ctx context.Context, p *config.Provider, retry config.Retry,
 			if probe != nil {
 				probe.SetUpstreamClass("")
 			}
+			outcome.record(func(o *AttemptOutcome) {
+				o.SucceededOnce = true
+				o.Attempts += attempt
+				if res != nil {
+					o.Status = res.Status
+				}
+			})
 			return res, nil
 		}
 		if !retryable || attempt >= retry.MaxAttempts {
+			outcome.record(func(o *AttemptOutcome) {
+				o.Attempts += attempt
+				o.PreSend = rerr.detail.preSend
+				o.FirstByteStall = rerr.detail.firstByteStall
+				o.StreamIdleStall = rerr.detail.streamIdleStall
+				o.EmptyStream = rerr.detail.emptyStream
+				o.HTTPFailed = rerr.detail.httpFailed
+				o.DeadlineExceeded = rerr.detail.deadlineExceeded
+				if res != nil {
+					o.Status = res.Status
+					o.Classification = res.Classification
+				} else if rerr.RouterError != nil {
+					o.Status = rerr.RouterError.Status
+				}
+			})
 			// Non-retried HTTP error statuses still carry their bounded
 			// body so the server can preserve the upstream status.
 			if res != nil {
@@ -672,11 +698,29 @@ func (c *Client) Do(ctx context.Context, p *config.Provider, retry config.Retry,
 			wait = ra
 		}
 		if time.Now().Add(wait).After(deadline) {
+			outcome.record(func(o *AttemptOutcome) {
+				o.Attempts += attempt
+				o.PreSend = rerr.detail.preSend
+				o.HTTPFailed = rerr.detail.httpFailed
+				o.RetryAfterExceeded = true
+				o.DeadlineExceeded = true
+				if res != nil {
+					o.Status = res.Status
+					o.Classification = res.Classification
+				} else if rerr.RouterError != nil {
+					o.Status = rerr.RouterError.Status
+				}
+			})
 			return nil, &protocol.RouterError{Status: 504, Code: "request_deadline_exceeded",
 				Msg: "Overall upstream request deadline exceeded; generation may have been accepted and billed."}
 		}
 		select {
 		case <-ctx.Done():
+			outcome.record(func(o *AttemptOutcome) {
+				o.Attempts += attempt
+				o.DeadlineExceeded = ctx.Err() == context.DeadlineExceeded
+				o.Status = ctxErr(ctx).Status
+			})
 			return nil, ctxErr(ctx)
 		case <-time.After(wait):
 		}
@@ -686,6 +730,7 @@ func (c *Client) Do(ctx context.Context, p *config.Provider, retry config.Retry,
 type attemptError struct {
 	*protocol.RouterError
 	retryAfter time.Duration
+	detail     attemptDetail
 }
 
 func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.Retry,
@@ -694,9 +739,12 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 ) (*Result, bool, *attemptError) {
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
-		return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 504,
-			Code: "request_deadline_exceeded",
-			Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."}}
+		return nil, false, &attemptError{
+			RouterError: &protocol.RouterError{Status: 504,
+				Code: "request_deadline_exceeded",
+				Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."},
+			detail: attemptDetail{deadlineExceeded: true},
+		}
 	}
 	perAttempt := remaining
 	if p.Timeout > 0 {
@@ -775,21 +823,28 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 		}
 		if ctx.Err() == nil && fb.Stalled() {
 			stalled := StreamStalledError()
-			return nil, false, &attemptError{RouterError: &stalled}
+			return nil, false, &attemptError{RouterError: &stalled, detail: attemptDetail{firstByteStall: true}}
 		}
 		// Context deadlines (provider timeout or absolute deadline) are 504
 		// precommit failures, never retried as ambiguous.
 		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) ||
 			errors.Is(err, context.Canceled) || isTimeout(err) {
-			return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 504,
-				Code: "request_deadline_exceeded",
-				Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."}}
+			return nil, false, &attemptError{
+				RouterError: &protocol.RouterError{Status: 504,
+					Code: "request_deadline_exceeded",
+					Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."},
+				detail: attemptDetail{deadlineExceeded: true},
+			}
 		}
 		// Only failures where nothing was sent are eligible for retry, and
 		// only when connect_errors is enabled; anything after the request
 		// left is ambiguous and never replayed.
-		return nil, retry.ConnectErrors && isPreSend(err), &attemptError{RouterError: &protocol.RouterError{Status: 502,
-			Code: protocol.CodeUpstreamBad, Msg: "Upstream request failed"}}
+		preSend := isPreSend(err)
+		return nil, retry.ConnectErrors && preSend, &attemptError{
+			RouterError: &protocol.RouterError{Status: 502,
+				Code: protocol.CodeUpstreamBad, Msg: "Upstream request failed"},
+			detail: attemptDetail{preSend: preSend},
+		}
 	}
 	if probe := telemetry.ProbeFromContext(ctx); probe != nil {
 		probe.ObserveHeaders(p.Name, resp.Header, time.Now())
@@ -802,12 +857,15 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 				cancel()
 			}
 			if ctx.Err() != nil {
-				return nil, false, &attemptError{RouterError: &protocol.RouterError{Status: 504,
-					Code: "request_deadline_exceeded",
-					Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."}}
+				return nil, false, &attemptError{
+					RouterError: &protocol.RouterError{Status: 504,
+						Code: "request_deadline_exceeded",
+						Msg:  "Overall upstream request deadline exceeded; generation may have been accepted and billed."},
+					detail: attemptDetail{deadlineExceeded: true},
+				}
 			}
 			stalled := StreamStalledError()
-			return nil, false, &attemptError{RouterError: &stalled}
+			return nil, false, &attemptError{RouterError: &stalled, detail: attemptDetail{firstByteStall: true}}
 		}
 	}
 	if isRedirect(resp.StatusCode) {
@@ -856,7 +914,7 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 		// retries discard it by looping.
 		return &Result{Status: resp.StatusCode, Header: resp.Header,
 				Body: b, Failed: true, Classification: cls}, canRetry,
-			&attemptError{RouterError: upErr(resp.StatusCode), retryAfter: ra}
+			&attemptError{RouterError: upErr(resp.StatusCode), retryAfter: ra, detail: attemptDetail{httpFailed: true}}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, rerr := readBounded(resp.Body, 64*1024, resp.Header.Get("Content-Encoding"))
@@ -874,7 +932,7 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 		cls := upstreamerr.Classify(resp.StatusCode, resp.Header, b)
 		return &Result{Status: resp.StatusCode, Header: resp.Header,
 				Body: b, Failed: true, Classification: cls}, false,
-			&attemptError{RouterError: upErr(resp.StatusCode)}
+			&attemptError{RouterError: upErr(resp.StatusCode), detail: attemptDetail{httpFailed: true}}
 	}
 	if stream {
 		if enc := resp.Header.Get("Content-Encoding"); enc != "" &&
@@ -892,7 +950,7 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 			resp.Body.Close()
 			cancel()
 			stalled := StreamStalledError()
-			return nil, false, &attemptError{RouterError: &stalled}
+			return nil, false, &attemptError{RouterError: &stalled, detail: attemptDetail{firstByteStall: true}}
 		}
 		// The stall wrapper sits beneath stream-start inspection so
 		// first_byte_timeout and stream_idle_timeout also bound the
@@ -906,9 +964,13 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 			if aerr != nil {
 				body.Close()
 				cancel()
-				if streamStalled(body, fb) {
+				if fb.Stalled() {
 					stalled := StreamStalledError()
-					return nil, false, &attemptError{RouterError: &stalled}
+					return nil, false, &attemptError{RouterError: &stalled, detail: attemptDetail{firstByteStall: true}}
+				}
+				if streamStalled(body, nil) {
+					stalled := StreamStalledError()
+					return nil, false, &attemptError{RouterError: &stalled, detail: attemptDetail{streamIdleStall: true}}
 				}
 				return errRes, retryable, aerr
 			}

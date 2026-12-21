@@ -38,24 +38,41 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(p.ctx)
 
 	dest := p.provider.ResolveDialect(config.DialectOpenAIResponses, p.model.Dialect)
-	mode, rerr := dispatchNativeOrTranslated(config.DialectOpenAIResponses, dest)
-	if rerr != nil {
-		status = rerr.Status
-		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
+	if !p.model.HasFallbackConfig() {
+		mode, rerr := dispatchNativeOrTranslated(config.DialectOpenAIResponses, dest)
+		if rerr != nil {
+			status = rerr.Status
+			s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
+			return
+		}
+		sess, effBody, serr := prepareSession(p.provider, r.Header, p.body, mode != "native", router.NoCompatFallback())
+		if serr != nil {
+			status = serr.Status
+			s.writeIngressError(w, config.DialectOpenAIResponses, *serr)
+			return
+		}
+		// Usage accounting hook, mirroring handleChat: one wrap per ingress,
+		// finished after the dispatch returns with the downstream bytes
+		// Responses-shaped on every exit of this ingress.
+		if s.tel != nil {
+			var probe map[string]json.RawMessage
+			_ = json.Unmarshal(effBody, &probe)
+			var wantStream bool
+			_ = json.Unmarshal(probe["stream"], &wantStream)
+			var reqModel string
+			_ = json.Unmarshal(probe["model"], &reqModel)
+			effort, tier := extractRequestHints(probe, r.Header)
+			var finishTelemetry func(int)
+			w, r, finishTelemetry = s.beginTelemetry(w, r, config.DialectOpenAIResponses, dest, telemetryModelID(p.model), reqModel, p.provider, wantStream, effort, tier, start)
+			observeMatchedRule(r.Context(), p.matchedRule)
+			defer func() { finishTelemetry(status) }()
+		}
+		status = s.dispatchResponsesPrepared(w, r, p.model, p.provider, dest, mode, effBody, sess, p.snap)
 		return
 	}
-	sess, effBody, serr := prepareSession(p.provider, r.Header, p.body, mode != "native", router.NoCompatFallback())
-	if serr != nil {
-		status = serr.Status
-		s.writeIngressError(w, config.DialectOpenAIResponses, *serr)
-		return
-	}
-	// Usage accounting hook, mirroring handleChat: one wrap per ingress,
-	// finished after the dispatch returns with the downstream bytes
-	// Responses-shaped on every exit of this ingress.
 	if s.tel != nil {
 		var probe map[string]json.RawMessage
-		_ = json.Unmarshal(effBody, &probe)
+		_ = json.Unmarshal(p.body, &probe)
 		var wantStream bool
 		_ = json.Unmarshal(probe["stream"], &wantStream)
 		var reqModel string
@@ -66,59 +83,71 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		observeMatchedRule(r.Context(), p.matchedRule)
 		defer func() { finishTelemetry(status) }()
 	}
+	sessID := router.StickySessionID(p.provider, r.Header, p.body, router.NoCompatFallback())
+	status = s.runWithFallback(w, r, config.DialectOpenAIResponses, p.snap, p.model, p.provider, sessID,
+		func(aw http.ResponseWriter, req *http.Request, m *config.Model, prov *config.Provider) int {
+			tdest := prov.ResolveDialect(config.DialectOpenAIResponses, m.Dialect)
+			mode, rerr := dispatchNativeOrTranslated(config.DialectOpenAIResponses, tdest)
+			if rerr != nil {
+				s.writeIngressError(aw, config.DialectOpenAIResponses, *rerr)
+				return rerr.Status
+			}
+			sess, effBody, serr := prepareSession(prov, req.Header, p.body, mode != "native", router.NoCompatFallback())
+			if serr != nil {
+				s.writeIngressError(aw, config.DialectOpenAIResponses, *serr)
+				return serr.Status
+			}
+			return s.dispatchResponsesPrepared(aw, req, m, prov, tdest, mode, effBody, sess, p.snap)
+		})
+}
+
+func (s *Server) dispatchResponsesPrepared(w http.ResponseWriter, r *http.Request, model *config.Model, prov *config.Provider, dest, mode string, effBody []byte, sess router.Session, snap *router.Snapshot) int {
 	if mode == "responses_to_chat" {
-		status = s.serveResponsesTranslated(w, r, p.provider, p.model, effBody, sess, p.snap)
-		return
+		return s.serveResponsesTranslated(w, r, prov, model, effBody, sess, snap)
 	}
 	if mode == "responses_to_anthropic" {
-		status = s.serveResponsesToAnthropic(w, r, p.provider, p.model, effBody, sess, p.snap)
-		return
+		return s.serveResponsesToAnthropic(w, r, prov, model, effBody, sess, snap)
 	}
 	if mode == "responses_to_gemini" {
-		status = s.serveResponsesToGemini(w, r, p.provider, p.model, effBody, sess, p.snap)
-		return
+		return s.serveResponsesToGemini(w, r, prov, model, effBody, sess, snap)
 	}
 	if mode != "native" {
-		status = 400
 		s.writeIngressError(w, config.DialectOpenAIResponses, protocol.RouterError{Status: 400,
 			Code: "unsupported_route",
 			Msg:  fmt.Sprintf("Upstream dialect %q is not implemented for this ingress; use a same-protocol route", dest)})
-		return
+		return 400
 	}
-	upstreamBody, rerr := rewriteModelAlias(effBody, p.model.Upstream)
+	upstreamBody, rerr := rewriteModelAlias(effBody, model.Upstream)
 	if rerr != nil {
-		status = rerr.Status
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
-		return
+		return rerr.Status
 	}
 	var lossHeader string
-	if effParams := effectiveRequestParams(p.provider, p.model); !effParams.IsZero() {
-		contract := p.snap.RequestCapability(p.model, p.provider)
-		scope := provider.ForKind(p.provider.Kind).EffortScope(dest)
+	if effParams := effectiveRequestParams(prov, model); !effParams.IsZero() {
+		contract := snap.RequestCapability(model, prov)
+		scope := provider.ForKind(prov.Kind).EffortScope(dest)
 		var kept []protocol.Loss
 		var report requestparams.ApplyReport
 		var perr *protocol.RouterError
-		upstreamBody, kept, report, perr = requestparams.ApplyNative(dest, upstreamBody, effParams, contract, scope, p.provider.IsLossy())
+		upstreamBody, kept, report, perr = requestparams.ApplyNative(dest, upstreamBody, effParams, contract, scope, prov.IsLossy())
 		if perr != nil {
-			status = perr.Status
 			s.writeIngressError(w, config.DialectOpenAIResponses, *perr)
-			return
+			return perr.Status
 		}
 		observeRequestParams(r.Context(), report)
 		lossHeader = protocol.EncodeLosses(kept)
 	}
-	upstreamBody, _ = provider.ForKind(p.provider.Kind).PrepareNativeBody(dest, upstreamBody)
+	upstreamBody, _ = provider.ForKind(prov.Kind).PrepareNativeBody(dest, upstreamBody)
 	var probe map[string]json.RawMessage
 	_ = json.Unmarshal(effBody, &probe)
 	var wantStream bool
 	_ = json.Unmarshal(probe["stream"], &wantStream)
-	url, rerr := transport.GenerationEndpoint(p.provider, dest)
+	url, rerr := transport.GenerationEndpoint(prov, dest)
 	if rerr != nil {
-		status = rerr.Status
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
-		return
+		return rerr.Status
 	}
-	status = s.serveNativeForward(w, r, p.provider, upstreamBody, wantStream, true, url, config.DialectOpenAIResponses, dest, sess, lossHeader)
+	return s.serveNativeForward(w, r, prov, upstreamBody, wantStream, true, url, config.DialectOpenAIResponses, dest, sess, lossHeader)
 }
 
 // handleResponsesSubresource answers any verb under /v1/responses/* with an

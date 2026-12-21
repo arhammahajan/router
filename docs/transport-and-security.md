@@ -43,6 +43,47 @@ Before committing an HTTP 200 streaming response, the transport inspects the sta
 
 Before committing a response, the router decodes upstream `Content-Encoding: gzip` within bounded limits and refuses `br` and other encodings. The router never forwards compressed bytes with the `Content-Encoding` header stripped.
 
+## Cross-provider fallbacks
+
+Routes that declare `[[models]].fallbacks`, `[[models]].context_window_fallbacks`, or `[[models]].fallback_strategy = "quota"` run a pre-commit fallback loop across all four generation ingress endpoints (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, and Gemini `:generateContent` / `:streamGenerateContent`). Token counting (`/v1/messages/count_tokens`) remains single-target because token counts are tokenizer-specific.
+
+Core safety invariants:
+
+- **Pre-commit only:** A fallback is a replay to another target and is **never** attempted once any HTTP response status, header, or body byte has been committed to the client, nor once an upstream has returned HTTP 200 and started generating (including streaming truncations, bad translated 200 bodies, or round-2 search failures).
+- **Same-target retries first:** Configured `[retry]` same-target retries run first on each target. The single overall `[retry] deadline` covers all targets, preparation, retries, and streaming. If a target's `Retry-After` wait cannot fit in the remaining deadline while the overall deadline has not yet expired and another fallback target remains, the router advances immediately to the next target instead of returning HTTP 504 early.
+- **Exact error preservation:** If all targets fail (or a non-fallback failure occurs), the router returns the last non-skipped attempt's error response in the exact single-target format (preserving upstream status and raw body on native paths, and stable sanitized messages — never raw upstream text — on translated paths).
+
+### Failure-class fallback table
+
+| Failure category | Signal | Falls back? | Target pool / rationale |
+| --- | --- | --- | --- |
+| Pre-send connection failure | `ECONNREFUSED`, DNS failure (`isPreSend`) | **Yes** | `fallbacks`. Nothing left the router; safe to replay. |
+| HTTP 429 `rate_limit` | Status `429` or `ClassRateLimit` (incl. in-band first-event SSE error) | **Yes** | `fallbacks`, after same-target `[retry]` attempts. |
+| `quota_exhausted` | `ClassQuotaExhausted` (`402`, `429 insufficient_quota`, Anthropic low credits, Bedrock `ServiceQuotaExceededException`, or in-band SSE error) | **Yes** | `fallbacks` immediately (non-retryable on same target). Primary motivating case for cross-provider fallback. |
+| `overloaded` | `503` / `529` / `ClassOverloaded` (incl. in-band first-event SSE error) | **Yes** | `fallbacks`, after same-target retries. |
+| Unambiguous HTTP `5xx` | Complete bounded HTTP `500`/`502`/`503`/`529` (any `5xx` except `504`) | **Yes** | `fallbacks`, after same-target retries. |
+| Upstream provider `auth` | Upstream `401`/`403` or `ClassAuth` (`invalid_api_key`, `API_KEY_INVALID`, `permission_error`) | **Yes** | `fallbacks`. Client ingress auth already succeeded before routing; upstream `auth` indicates a broken/revoked credential or missing entitlement on that provider, and the upstream did not execute or bill the request. |
+| Pre-I/O strict `translation_loss` | Strict target refuses a diagnosed translation loss before upstream I/O | **Yes (skip)** | `fallbacks`. Zero upstream I/O occurred; recorded as `skipped=strict`. |
+| `context_overflow` | `ClassContextOverflow` (any HTTP status, incl. proxy-rewritten `5xx` or in-band SSE error) | **`context_window_fallbacks` only** | Never tries regular `fallbacks`; only `context_window_fallbacks` (larger-context models). When empty, returns the ingress-native overflow error immediately so coding agents can compact. |
+| `content_filter` | `ClassContentFilter` | **No** | Deterministic policy rejection; never replayed. |
+| Client invalid request `4xx` | `400`, `404`, `405`, `413`, `422` (`ClassOther`), or pre-I/O invalid JSON / stateful refusal / session validation error | **No** | Malformed or invalid client request. |
+| Client ingress auth `401` | Failed `server.api_keys` check | **No** | Rejected before route resolution. |
+| Upstream HTTP `504` | Upstream gateway returned HTTP `504` | **No** | Ambiguous: the upstream gateway timed out after forwarding the request. |
+| Post-send timeout / deadline / truncation / empty 200 stream | Provider `timeout`, overall `[retry] deadline`, mid-response reset, truncated body, empty 200 stream, or failed translation of upstream `200` | **No** | Ambiguous: the upstream may have executed and billed the generation. |
+| `first_byte_timeout` stall (before any upstream byte) | `firstByteWatch` expired with 0 bytes received | **No by default; Yes when `fallback_on_first_byte_timeout = true`** | Conservative default prevents double-billing slow-thinking models that already received the request body. Operators who configure `first_byte_timeout` specifically for failover may opt in per route. |
+| `stream_idle_timeout` stall | Silence after at least one upstream byte (including SSE keepalives) | **No** | Upstream already began responding; never replayed even when `fallback_on_first_byte_timeout = true`. |
+| Any post-commit failure | Error or truncation after first downstream byte/header committed | **No** | Preserves existing post-commit stream termination without synthetic success markers. |
+
+### Attempts header and telemetry visibility
+
+Multi-target and quota-ordered responses include `X-Model-Router-Attempts` listing each skipped or attempted target in order using strictly sanitized metadata (route names, integer HTTP status codes, closed error classes, skip reasons, optional numeric quota scores, and `sticky=1`), never upstream error text or credentials. Example:
+
+```text
+X-Model-Router-Attempts: route-a;status=429;class=quota_exhausted, route-b;status=200
+```
+
+When `[telemetry]` is enabled, each client request writes one final row to `requests` attributed to the target that served (or terminated) the request, recording `attempt_count`, `fallback_from` (empty when the primary target served the request), and the sanitized `fallback_chain`.
+
 ## Admission control and server bounds
 
 The router enforces `max_connections` at two distinct layers with separate semaphores:

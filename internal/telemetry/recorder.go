@@ -58,6 +58,9 @@ type Recorder struct {
 
 	rlMu       sync.RWMutex
 	rateLimits map[string]RateLimitObservation
+
+	deltaMu      sync.RWMutex
+	budgetDeltas map[string]ProviderUsageDelta
 }
 
 // NewRecorder starts the background batch writer on store. Call Close(ctx) on
@@ -70,15 +73,16 @@ func NewRecorder(store *Store, pricer *Pricer) *Recorder {
 		pricer = NewPricer(nil)
 	}
 	r := &Recorder{
-		store:      store,
-		pricer:     pricer,
-		attributor: NewAccountAttributor(15*time.Second, 256),
-		ch:         make(chan RequestRecord, recorderQueueSize),
-		attrCh:     make(chan attrUpdate, recorderQueueSize),
-		flushCh:    make(chan chan struct{}, 16),
-		done:       make(chan struct{}),
-		subs:       map[chan RequestRecord]struct{}{},
-		rateLimits: map[string]RateLimitObservation{},
+		store:        store,
+		pricer:       pricer,
+		attributor:   NewAccountAttributor(15*time.Second, 256),
+		ch:           make(chan RequestRecord, recorderQueueSize),
+		attrCh:       make(chan attrUpdate, recorderQueueSize),
+		flushCh:      make(chan chan struct{}, 16),
+		done:         make(chan struct{}),
+		subs:         map[chan RequestRecord]struct{}{},
+		rateLimits:   map[string]RateLimitObservation{},
+		budgetDeltas: map[string]ProviderUsageDelta{},
 	}
 	go r.loop()
 	return r
@@ -123,6 +127,15 @@ func (r *Recorder) Record(rec RequestRecord) {
 	}
 	if rec.CostUSD == 0 && r.pricer != nil {
 		rec.CostUSD = r.pricer.ComputeCost(rec)
+	}
+	if rec.Provider != "" {
+		r.deltaMu.Lock()
+		d := r.budgetDeltas[rec.Provider]
+		d.Requests++
+		d.Tokens += rec.TotalTokens()
+		d.CostUSD += rec.CostUSD
+		r.budgetDeltas[rec.Provider] = d
+		r.deltaMu.Unlock()
 	}
 	r.recordLive(rec)
 	r.publish(rec)
@@ -188,6 +201,32 @@ func (r *Recorder) RateLimits() map[string]RateLimitObservation {
 	}
 	r.rlMu.RUnlock()
 	return out
+}
+
+// BudgetDeltas returns a copy of in-memory per-provider usage accumulated
+// since the last ResetBudgetDeltas call.
+func (r *Recorder) BudgetDeltas() map[string]ProviderUsageDelta {
+	out := map[string]ProviderUsageDelta{}
+	if r == nil {
+		return out
+	}
+	r.deltaMu.RLock()
+	for k, v := range r.budgetDeltas {
+		out[k] = v
+	}
+	r.deltaMu.RUnlock()
+	return out
+}
+
+// ResetBudgetDeltas clears in-memory per-provider budget deltas after a
+// SQLite-backed TargetManager snapshot incorporates persisted usage.
+func (r *Recorder) ResetBudgetDeltas() {
+	if r == nil {
+		return
+	}
+	r.deltaMu.Lock()
+	clear(r.budgetDeltas)
+	r.deltaMu.Unlock()
 }
 
 // Live returns rolling 60-second RPM and TPM metrics.

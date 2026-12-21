@@ -223,6 +223,12 @@ func copyModel(m config.Model) config.Model {
 		out.PromptCacheHints = &b
 	}
 	out.RequestParams = m.RequestParams.Clone()
+	if m.Fallbacks != nil {
+		out.Fallbacks = append([]string(nil), m.Fallbacks...)
+	}
+	if m.ContextWindowFallbacks != nil {
+		out.ContextWindowFallbacks = append([]string(nil), m.ContextWindowFallbacks...)
+	}
 	return out
 }
 

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/arhammahajan/router/internal/capability"
@@ -39,6 +40,13 @@ type Server struct {
 	// [telemetry] is configured; nil otherwise (every call site is
 	// nil-safe and the hot path is untouched).
 	tel *telemetry.Recorder
+	// sticky holds bounded in-memory (route, session) -> target pins for
+	// routes configured with sticky_session = true.
+	sticky *router.StickyStore
+	// quota provides already-collected in-memory telemetry quota/budget
+	// snapshots for routes with fallback_strategy = "quota".
+	quotaMu sync.RWMutex
+	quota   telemetry.QuotaSnapshotSource
 }
 
 // New builds a Server from validated config. It performs no I/O: it
@@ -53,12 +61,13 @@ func New(cfg *config.Config) *Server {
 // subsequent requests; each request still pins one snapshot.
 func NewWithRegistry(cfg *config.Config, reg *router.Registry) *Server {
 	s := &Server{
-		cfg:   cfg,
-		reg:   reg,
-		up:    transport.NewClient(),
-		mux:   http.NewServeMux(),
-		conns: make(chan struct{}, cfg.Server.MaxConnections),
-		gens:  make(chan struct{}, cfg.Server.MaxGenerations),
+		cfg:    cfg,
+		reg:    reg,
+		up:     transport.NewClient(),
+		mux:    http.NewServeMux(),
+		conns:  make(chan struct{}, cfg.Server.MaxConnections),
+		gens:   make(chan struct{}, cfg.Server.MaxGenerations),
+		sticky: router.NewStickyStore(0, nil),
 	}
 	// Telemetry is created only when the [telemetry] section is present;
 	// fail-open on store errors so metering can never prevent serving.
@@ -188,6 +197,7 @@ func clientKeys(h http.Header) []string {
 }
 
 func (s *Server) writeChatError(w http.ResponseWriter, rerr protocol.RouterError) {
+	noteAttemptRouterError(w, rerr.Code)
 	writeChatErrorWithTimeout(w, rerr, time.Duration(s.cfg.Server.WriteTimeout*float64(time.Second)))
 }
 
@@ -650,7 +660,6 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	applyRouteHeader(w, ruleDec)
 	dest := provider.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
-	translated := dest != config.DialectOpenAIChat
 	// Usage accounting hook: wraps the downstream writer only when the
 	// [accounting] section is present, so the disabled path is untouched.
 	// The deferred finish is the single response-completion seam shared
@@ -682,39 +691,42 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		body = newBody
 		compatHdr = newHdr
 	}
+	if !model.HasFallbackConfig() {
+		status = s.dispatchChatTarget(w, r.WithContext(ctx), model, provider, body, compatHdr, snap)
+		return
+	}
+	sessID := router.StickySessionID(provider, compatHdr, body, router.NoCompatFallback())
+	status = s.runWithFallback(w, r.WithContext(ctx), config.DialectOpenAIChat, snap, model, provider, sessID,
+		func(aw http.ResponseWriter, req *http.Request, m *config.Model, p *config.Provider) int {
+			return s.dispatchChatTarget(aw, req, m, p, body, compatHdr, snap)
+		})
+}
+
+func (s *Server) dispatchChatTarget(w http.ResponseWriter, r *http.Request, model *config.Model, provider *config.Provider, body []byte, compatHdr http.Header, snap *router.Snapshot) int {
+	dest := provider.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
+	translated := dest != config.DialectOpenAIChat
 	sess, effBody, serr := prepareSession(provider, compatHdr, body, translated, router.NoCompatFallback())
 	if serr != nil {
-		status = serr.Status
 		s.writeChatError(w, *serr)
-		return
+		return serr.Status
 	}
+	r2 := r.Clone(r.Context())
+	r2.Header = compatHdr
 	if dest == config.DialectOpenAIChat {
-		r2 := r.WithContext(ctx)
-		r2.Header = compatHdr
-		status = s.serveNative(w, r2, provider, model, effBody, sess, snap)
-		return
+		return s.serveNative(w, r2, provider, model, effBody, sess, snap)
 	}
 	if dest == config.DialectAnthropic {
-		r2 := r.WithContext(ctx)
-		r2.Header = compatHdr
-		status = s.serveTranslated(w, r2, provider, model, effBody, sess, snap)
-		return
+		return s.serveTranslated(w, r2, provider, model, effBody, sess, snap)
 	}
 	if dest == config.DialectOpenAIResponses {
-		r2 := r.WithContext(ctx)
-		r2.Header = compatHdr
-		status = s.serveChatToResponses(w, r2, provider, model, effBody, sess, snap)
-		return
+		return s.serveChatToResponses(w, r2, provider, model, effBody, sess, snap)
 	}
 	if dest == config.DialectGemini {
-		r2 := r.WithContext(ctx)
-		r2.Header = compatHdr
-		status = s.serveChatToGemini(w, r2, provider, model, effBody, sess, snap)
-		return
+		return s.serveChatToGemini(w, r2, provider, model, effBody, sess, snap)
 	}
-	status = 400
 	s.writeChatError(w, protocol.RouterError{Status: 400, Code: "unsupported_route",
 		Msg: fmt.Sprintf("Upstream dialect %q is not implemented in this build; use a same-protocol route", dest)})
+	return 400
 }
 
 // serveNative forwards a Chat request to an openai-chat upstream, preserving

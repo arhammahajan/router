@@ -238,10 +238,11 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	}
 	applyRouteHeader(w, ruleDec)
 	dest := provider.ResolveDialect(config.DialectGemini, model.Dialect)
-	mode, derr := dispatchNativeOrTranslated(config.DialectGemini, dest)
-	if derr != nil {
-		fail(derr.Status, *derr)
-		return
+	if !model.HasFallbackConfig() {
+		if _, derr := dispatchNativeOrTranslated(config.DialectGemini, dest); derr != nil {
+			fail(derr.Status, *derr)
+			return
+		}
 	}
 	// Usage accounting hook, mirroring handleChat: one wrap per ingress,
 	// finished after the dispatch returns with the downstream bytes
@@ -256,6 +257,33 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		observeMatchedRule(ctx, ruleDec.RuleName)
 		defer func() { finishTelemetry(status) }()
 	}
+	if !model.HasFallbackConfig() {
+		status = s.dispatchGeminiTarget(w, r.WithContext(ctx), model, provider, body, call, alt, snap)
+		return
+	}
+	var stickyFB router.CompatFallback
+	if s.cfg.Server.BearerSessionCompat {
+		hdrNoEffort := r.Header.Clone()
+		hdrNoEffort.Del("X-Model-Router-Reasoning-Effort")
+		_, stickyFB, _, _ = router.PrepareGeminiCompat(hdrNoEffort, r.URL.Query()["key"], body, capability.OptionalStringList{}, "")
+	}
+	sessID := router.StickySessionID(provider, r.Header, body, stickyFB)
+	status = s.runWithFallback(w, r.WithContext(ctx), config.DialectGemini, snap, model, provider, sessID,
+		func(aw http.ResponseWriter, req *http.Request, m *config.Model, prov *config.Provider) int {
+			return s.dispatchGeminiTarget(aw, req, m, prov, body, call, alt, snap)
+		})
+}
+
+func (s *Server) dispatchGeminiTarget(w http.ResponseWriter, r *http.Request, model *config.Model, provider *config.Provider, body []byte, call geminiCall, alt string, snap *router.Snapshot) int {
+	fail := func(code int, rerr protocol.RouterError) int {
+		s.writeIngressError(w, config.DialectGemini, rerr)
+		return code
+	}
+	dest := provider.ResolveDialect(config.DialectGemini, model.Dialect)
+	mode, derr := dispatchNativeOrTranslated(config.DialectGemini, dest)
+	if derr != nil {
+		return fail(derr.Status, *derr)
+	}
 	// Opt-in compat pre-step (Gemini generation POST only): collect
 	// carrier tokens, consume sessionId and validate/mutate the effort
 	// carrier against the SAME pinned snapshot used for planning below.
@@ -267,8 +295,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		published := capability.ReasoningFor(contract).EffortValues
 		newBody, newFb, newEffort, cerr := router.PrepareGeminiCompat(r.Header, r.URL.Query()["key"], body, published, dest)
 		if cerr != nil {
-			fail(cerr.Status, *cerr)
-			return
+			return fail(cerr.Status, *cerr)
 		}
 		body = newBody
 		fb = newFb
@@ -278,8 +305,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	// select the identity and consume prompt_cache_key on translated routes.
 	sess, effBody, serr := prepareSession(provider, r.Header, body, mode != "native", fb)
 	if serr != nil {
-		fail(serr.Status, *serr)
-		return
+		return fail(serr.Status, *serr)
 	}
 	body = effBody
 	if mode == "gemini_to_chat" {
@@ -287,28 +313,21 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		// selects the public name and the streaming mode; the body carries
 		// neither. The auth, query allowlist, deadline, generation slot
 		// and body handling above are shared with the native path.
-		r = r.WithContext(ctx)
-		status = s.serveGeminiToChat(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
-		return
+		return s.serveGeminiToChat(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
 	}
 	if mode == "gemini_to_responses" {
 		// Same shared preamble as the Chat bridge: URL-owned model/method,
 		// auth, query allowlist, deadline, generation slot and body.
-		r = r.WithContext(ctx)
-		status = s.serveGeminiToResponses(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
-		return
+		return s.serveGeminiToResponses(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
 	}
 	if mode == "gemini_to_anthropic" {
 		// Same shared preamble: URL-owned model/method, auth, query
 		// allowlist, deadline, generation slot and body.
-		r = r.WithContext(ctx)
-		status = s.serveGeminiToAnthropic(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
-		return
+		return s.serveGeminiToAnthropic(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
 	}
 	if mode != "native" {
-		fail(400, protocol.RouterError{Status: 400, Code: "unsupported_route",
+		return fail(400, protocol.RouterError{Status: 400, Code: "unsupported_route",
 			Msg: "Upstream dialect is not implemented for this ingress; use a same-protocol route"})
-		return
 	}
 	// Dynamic provider/model routes resolve the public name; the upstream
 	// path always uses the configured upstream model ID, escaped.
@@ -319,8 +338,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	}
 	u, rerr := transport.GeminiURL(provider.BaseURL, upstreamName, call.method, forwardAlt)
 	if rerr != nil {
-		fail(rerr.Status, *rerr)
-		return
+		return fail(rerr.Status, *rerr)
 	}
 	wantStream := call.method == "streamGenerateContent"
 	var lossHeader string
@@ -332,17 +350,15 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		var perr *protocol.RouterError
 		body, kept, report, perr = requestparams.ApplyNative(dest, body, effParams, contract, scope, provider.IsLossy())
 		if perr != nil {
-			fail(perr.Status, *perr)
-			return
+			return fail(perr.Status, *perr)
 		}
-		observeRequestParams(ctx, report)
+		observeRequestParams(r.Context(), report)
 		lossHeader = protocol.EncodeLosses(kept)
 	}
 	// Gemini streams (SSE or JSON array) preserve the upstream content
 	// type: never force text/event-stream.
 	body, _ = prov.ForKind(provider.Kind).PrepareNativeBody(dest, body)
-	r = r.WithContext(ctx)
-	status = s.serveNativeForward(w, r, provider, body, wantStream, false, u, config.DialectGemini, dest, sess, lossHeader)
+	return s.serveNativeForward(w, r, provider, body, wantStream, false, u, config.DialectGemini, dest, sess, lossHeader)
 }
 
 // providerUpstreamName selects the upstream model resource segment: the

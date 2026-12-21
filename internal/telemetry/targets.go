@@ -142,9 +142,104 @@ type TargetManager struct {
 	adapters        []QuotaAdapter
 	latestByAdapter map[string][]TargetSnapshot // adapter name -> latest snapshots
 	latest          map[string]TargetSnapshot   // flattened target_id -> latest snapshot
+	cachedSnapshots []TargetSnapshot            // last synthesized TargetSnapshots for lock-free quota routing
 
 	stopCh chan struct{}
 	once   sync.Once
+}
+
+var _ QuotaSnapshotSource = (*TargetManager)(nil)
+
+// QuotaSnapshots returns already-collected, in-memory TargetSnapshots (with
+// any in-memory post-snapshot budget deltas applied) without making any
+// upstream network calls or SQLite queries. Safe for concurrent use.
+func (tm *TargetManager) QuotaSnapshots() []TargetSnapshot {
+	if tm == nil {
+		return nil
+	}
+	tm.mu.RLock()
+	var base []TargetSnapshot
+	if len(tm.cachedSnapshots) > 0 {
+		base = make([]TargetSnapshot, len(tm.cachedSnapshots))
+		copy(base, tm.cachedSnapshots)
+	} else if len(tm.latest) > 0 {
+		base = make([]TargetSnapshot, 0, len(tm.latest))
+		for _, s := range tm.latest {
+			base = append(base, s)
+		}
+	}
+	tm.mu.RUnlock()
+
+	if tm.recorder == nil {
+		return base
+	}
+	deltas := tm.recorder.BudgetDeltas()
+	if len(deltas) == 0 {
+		return base
+	}
+	seenProv := make(map[string]bool, len(base))
+	for i := range base {
+		if base[i].TargetID != "" && base[i].TargetID != base[i].Provider {
+			continue
+		}
+		d, ok := deltas[base[i].Provider]
+		if !ok {
+			continue
+		}
+		seenProv[base[i].Provider] = true
+		var meta snapMeta
+		if base[i].MetaJSON != "" {
+			_ = json.Unmarshal([]byte(base[i].MetaJSON), &meta)
+		}
+		meta.CycleRequests += d.Requests
+		meta.CycleTokens += d.Tokens
+		meta.CycleValue += d.CostUSD
+		base[i].UsedValue += d.CostUSD
+		if base[i].LimitValue > 0 && base[i].RemainingPct != nil {
+			rem := (1.0 - base[i].UsedValue/base[i].LimitValue) * 100.0
+			if rem < 0 {
+				rem = 0
+			}
+			base[i].RemainingPct = &rem
+		}
+		if b, err := json.Marshal(meta); err == nil {
+			base[i].MetaJSON = string(b)
+		}
+	}
+	// Synthesize in-memory budget snapshots for configured budget providers
+	// that accumulated live deltas before the first SnapshotOnce completed.
+	if tm.cfg != nil {
+		now := time.Now().UTC()
+		for prov, d := range deltas {
+			if seenProv[prov] {
+				continue
+			}
+			cb, ok := tm.cfg.Budgets[prov]
+			if !ok {
+				continue
+			}
+			_, cycleEnd := currentCycleBounds(now, cb.Window)
+			resetMS := cycleEnd.UnixMilli()
+			meta, _ := json.Marshal(snapMeta{
+				CycleRequests: d.Requests,
+				CycleTokens:   d.Tokens,
+				CycleValue:    d.CostUSD,
+			})
+			snap := TargetSnapshot{
+				TS:         now.UnixMilli(),
+				TargetID:   prov,
+				Provider:   prov,
+				Status:     "healthy",
+				WindowKind: cb.Window,
+				ResetAt:    &resetMS,
+				UsedValue:  d.CostUSD,
+				LimitValue: cb.LimitUSD,
+				MetaJSON:   string(meta),
+			}
+			base = append(base, snap)
+		}
+	}
+	return base
 }
 
 // NewTargetManager constructs a TargetManager. lister supplies current router
@@ -253,6 +348,11 @@ func (tm *TargetManager) SnapshotOnce(ctx context.Context, now time.Time) error 
 		tm.mu.Unlock()
 	}
 
+	if tm.recorder != nil {
+		_ = tm.recorder.Flush(ctx)
+		tm.recorder.ResetBudgetDeltas()
+	}
+
 	targets, err := tm.ListTargets(ctx, now)
 	if err != nil {
 		return err
@@ -263,6 +363,7 @@ func (tm *TargetManager) SnapshotOnce(ctx context.Context, now time.Time) error 
 			"enabled_routes": t.EnabledRoutes,
 			"priority":       t.Priority,
 			"cycle_requests": t.CycleRequests,
+			"cycle_tokens":   t.CycleTokens,
 			"cycle_value":    t.CycleValueUSD,
 		})
 		snaps = append(snaps, TargetSnapshot{
@@ -285,6 +386,9 @@ func (tm *TargetManager) SnapshotOnce(ctx context.Context, now time.Time) error 
 			MetaJSON:         string(meta),
 		})
 	}
+	tm.mu.Lock()
+	tm.cachedSnapshots = append([]TargetSnapshot(nil), snaps...)
+	tm.mu.Unlock()
 	return tm.store.InsertTargetSnapshots(ctx, snaps)
 }
 
