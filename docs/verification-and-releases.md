@@ -41,6 +41,14 @@ The suite also verifies these translation and state rules:
 
 Tool-result regression tests pin exact content preservation, which covers empty strings and Unicode strings. The tests reject duplicated tool-result content.
 
+### External translation corpus (`agentgateway`)
+
+`internal/protocol/agentgateway_corpus_test.go` runs a selected, unmodified subset of Apache-2.0 fixtures and cross-dialect snapshots vendored from `agentgateway` (`internal/protocol/testdata/agentgateway/`) across all four router dialects (OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini) plus Anthropic `count_tokens`. Every request, buffered response, and SSE stream fixture is exercised under both strict and lossy policies (541 translation pairs total) and semantically compared against upstream snapshots where applicable, checked against `internal/protocol/testdata/agentgateway/expectations.json`. Regenerate expectations after intentional behavior changes with:
+
+```bash
+go test ./internal/protocol -run TestAgentgatewayCorpus -update
+```
+
 ## Toolchain notes
 
 The router root module and CLIProxyAPI v8 SDK dependency require Go 1.27.4 or later. Building the `opencode-go-cliproxyapi` shared library and loading dynamic plugins in embedded mode require CGO (`CGO_ENABLED=1`). Native release archives built with `go run ./cmd/release build` default to `CGO_ENABLED=1` for the host target so embedded CLIProxyAPI plugins work out of the box; pass `--no-cgo` if you need static cross-compilation without a C cross-compiler.

@@ -53,10 +53,6 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 - Symptom: `telemetry_test.go:118: overview wrong: {Requests:0 ... Tokens:0 ... LiveRPM:1 LiveTPM:480}`. The live counters saw the request but `/api/overview?range=24h` read the store before the row was flushed or aggregated.
 - Suggested fix: flush the telemetry writer (or poll with a deadline) before asserting on the overview.
 
-### KB-10: `docs/features.md` references a `conformance/` directory that does not exist
-
-- Severity: low. Origin: docs. The repository also has no `LICENSE` file (see shortlist item 16).
-
 ### KB-11: Native `count_tokens` builds its URL with `CountTokensURL(BaseURL)` instead of the provider plugin
 
 - Severity: low (latent). Origin: router (`internal/server/native_count.go:95`).
@@ -110,6 +106,70 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 - Found: item 10 review, 2026-12-21.
 - Symptom: `claude_code_subagent` matches a `<CCR-SUBAGENT-MODEL>` marker, an `X-Claude-Code-Subagent` header, or `cc_is_subagent=true` in Claude Code's billing header block. The last field has not been confirmed against real Claude Code traffic. Verify with a captured subagent request before relying on it.
 
+### KB-20: Responses request decoder rejects assistant history content parts with `type: "output_text"`
+
+- Severity: high (breaks multi-turn translated OpenAI Responses requests that replay prior assistant messages, including Codex CLI history). Origin: router (`internal/protocol/responses_decode.go:1060`).
+- Found: item 16 agentgateway corpus, 2026-12-21.
+- Symptom: `DecodeResponsesRequest`, `DecodeResponsesForAnthropic`, and `DecodeResponsesForGemini` only accept `type: "input_text"` in message content arrays, even for `role: "assistant"`. Standard OpenAI Responses assistant history items carry `{"type": "output_text", "text": "..."}` (optionally with `annotations: []`), which router refuses with HTTP 400 `invalid_generation_parameter` (`Unsupported or invalid request field for translation: "'input[N]'.content[0].type"`).
+- Repro: `internal/protocol/testdata/agentgateway/requests/responses/{codex-assistant-history,assistant-history,assistant-text-then-call,history-edge-cases-stateless}.json` across all 3 destinations.
+- Suggested fix: Accept `output_text` parts (with optional empty `annotations`) on `role: "assistant"` message items in `internal/protocol/responses_decode.go`.
+
+### KB-21: Chat stream decoder rejects `chunk.obfuscation` emitted by live OpenAI Chat SSE streams
+
+- Severity: high (pre-commit 502 on translated streaming requests against live OpenAI Chat Completions upstreams). Origin: router (`internal/protocol/response_chat_stream_decode.go`).
+- Found: item 16 agentgateway corpus, 2026-12-21.
+- Symptom: Live OpenAI Chat SSE chunks carry a top-level `"obfuscation"` padding string (already accepted by `ResponsesStreamDecoder`), but `ChatStreamDecoder` omits `"obfuscation"` from its allowed chunk keys and fails closed with HTTP 502 `Upstream response feature "chunk.obfuscation" has no representation` in both strict and lossy modes.
+- Repro: `internal/protocol/testdata/agentgateway/response/completions/{stream,stream-length,stream-parallel_tool_calls,stream-truncated_tool_call}.json` across all 3 destinations.
+- Suggested fix: Accept string/null `obfuscation` as non-semantic wire padding on Chat SSE chunks, matching `ResponsesStreamDecoder`.
+
+### KB-22: Anthropic response and stream decoders reject routine live Anthropic API metadata fields
+
+- Severity: high (502 on live Anthropic Messages responses and SSE streams translated to Chat, Responses, or Gemini). Origin: router (`internal/protocol/response_anthropic_decode.go`, `internal/protocol/response_anthropic_stream_decode.go`).
+- Found: item 16 agentgateway corpus, 2026-12-21.
+- Symptom: Live Anthropic API responses and `message_start` stream events routinely include `usage.service_tier` (e.g. `"standard"`), `usage.cache_creation` (`{"ephemeral_5m_input_tokens": N, "ephemeral_1h_input_tokens": M}` when `cache_creation_input_tokens > 0`), `usage.speed` (`"standard"`), `usage.inference_geo` (`"not_available"`), and nullable top-level `message.container: null` / `message.stop_details: null`. Router currently only allows `service_tier`/`speed`/`inference_geo` when `null`, only allows `cache_creation` when zero, and rejects `container`/`stop_details` even when `null`, returning HTTP 502 `upstream_response_invalid` in both strict and lossy modes.
+- Repro: `internal/protocol/testdata/agentgateway/response/anthropic/{basic,max_tokens,thinking,multiple_text_blocks,tool,stream_basic,stream_thinking,stream_thinking_parallel_tools,stream_truncated_tool}.json`.
+- Suggested fix: Validate and accept routine non-semantic Anthropic metadata (`service_tier`, `speed`, `inference_geo`, nullable `container`/`stop_details`, and `cache_creation` TTL breakdowns consistent with `cache_creation_input_tokens`).
+
+### KB-23: Responses response and stream decoders reject routine live OpenAI envelope fields
+
+- Severity: high (502 on live OpenAI Responses API responses and SSE streams translated to Chat, Anthropic, or Gemini). Origin: router (`internal/protocol/response_responses_decode.go:245`, `internal/protocol/response_responses_stream_decode.go`).
+- Found: item 16 agentgateway corpus, 2026-12-21.
+- Symptom: Live OpenAI Responses objects include standard top-level echo/metadata fields (`frequency_penalty: 0.0`, `presence_penalty: 0.0`, `billing: {"payer": "developer"}`, `image: {"context_compression": "disabled"}`, `input_transformations: []`) absent from `responsesSourceEnvelope`'s closed allowlist. Router rejects them with HTTP 502 `upstream_response_invalid` in both strict and lossy modes.
+- Repro: `internal/protocol/testdata/agentgateway/response/responses/{basic,reasoning,stream-image,stream-reasoning-tools,stream-truncated_tool_call}.json`.
+- Suggested fix: Add validated handling for standard OpenAI Responses echo/metadata envelope fields in `responsesSourceEnvelope`.
+
+### KB-24: Gemini stream decoder rejects non-terminal SSE chunks whose `usageMetadata` omits `candidatesTokenCount`
+
+- Severity: medium (pre-commit 502 on Gemini SSE streams that emit prompt-only `usageMetadata` before the terminal chunk). Origin: router (`internal/protocol/response_gemini_stream_decode.go:270`, `internal/protocol/response_gemini_decode_usage.go:77`).
+- Found: item 16 agentgateway corpus, 2026-12-21.
+- Symptom: `GeminiStreamDecoder.handleObject` validates every chunk's `usageMetadata` with `geminiParseUsageWithPolicy`, requiring `candidatesTokenCount` even on non-terminal chunks. Real Gemini SSE streams emit `{"promptTokenCount": N, "totalTokenCount": N}` on early chunks and report `candidatesTokenCount` on the terminal chunk; router rejects the first chunk with HTTP 502 `upstream_response_invalid`.
+- Repro: `internal/protocol/testdata/agentgateway/response/vertex-gemini/{stream_max_tokens,stream_safety}.json` across all 3 destinations.
+- Suggested fix: Allow omitted `candidatesTokenCount` (defaulting to 0 when `promptTokenCount == totalTokenCount`) on non-terminal Gemini SSE chunks while keeping strict terminal usage validation.
+
+### KB-25: Gemini request decoder rejects lowercase `thinkingLevel` values
+
+- Severity: low (400 `invalid_request` for clients sending lowercase Gemini `thinkingLevel`, which Vertex/proto3 JSON accepts). Origin: router (`internal/protocol/gemini_decode_generation.go:324`).
+- Found: item 16 agentgateway corpus, 2026-12-21.
+- Symptom: `gemini_decode_generation.go` matches `thinkingLevel` case-sensitively against uppercase `"MINIMAL"`, `"LOW"`, `"MEDIUM"`, `"HIGH"` only, rejecting lowercase `"high"` with HTTP 400 `'generationConfig.thinkingConfig.thinkingLevel' is not a thinking level`.
+- Repro: `internal/protocol/testdata/agentgateway/requests/gemini/thinking.json`.
+- Suggested fix: Case-fold `thinkingLevel` before matching known levels while keeping `XHIGH` rejected.
+
+### KB-26: Chat-to-Anthropic refusal translation emits `stop_reason: "end_turn"` instead of `"refusal"`
+
+- Severity: low (misleading Anthropic `stop_reason` when translating an OpenAI Chat refusal response). Origin: router (`internal/protocol/response_chat_decode.go`, `internal/protocol/response_encode_anthropic.go:168`).
+- Found: item 16 agentgateway corpus, 2026-12-21.
+- Symptom: When an OpenAI Chat response returns `choices[0].message.refusal` with `finish_reason: "stop"`, `DecodeChatResponse` preserves `RefusalItem` with `FinishStop` and `EncodeAnthropicResponse` emits `stop_reason: "end_turn"` instead of Anthropic's native `"refusal"` stop reason.
+- Repro: `internal/protocol/testdata/agentgateway/response/completions/refusal.json` translated to Anthropic.
+- Suggested fix: Map refusal-only Chat messages to `FinishRefusal` (or `stop_reason: "refusal"` on Anthropic targets).
+
+### KB-27: Chat stream decoder rejects `delta.reasoning`
+
+- Severity: medium (post-commit 502 on translated streams from vLLM and other OpenAI-compatible Chat upstreams that emit `delta.reasoning`). Origin: router (`internal/protocol/response_chat_stream_decode.go`). Companion to KB-17.
+- Found: item 16 agentgateway corpus, 2026-12-21.
+- Symptom: `DecodeChatResponse` (`response_chat_decode.go:266`) already handles `message.reasoning` under the private-reasoning policy, but `ChatStreamDecoder` rejects `chunk.choices[0].delta.reasoning` with HTTP 502 `Upstream response feature "chunk.choices[0].delta.reasoning" has no representation` in both strict and lossy modes.
+- Repro: `internal/protocol/testdata/agentgateway/response/completions/stream-vllm_reasoning.json` across all 3 destinations.
+- Suggested fix: Accept `delta.reasoning` in `ChatStreamDecoder` under the same bounded validation and strict/lossy private-reasoning policy as `delta.reasoning_content` and `message.reasoning`.
+
 ## Upstream limitations (not router bugs)
 
 Tracked here because they block live verification of router features.
@@ -135,3 +195,4 @@ Tracked here because they block live verification of router features.
 | KB-F6 | (was KB-3) Responses ingress with `reasoning.effort` was refused before I/O on Anthropic routes. Live pass 2: all 6 Responses → Anthropic cases pass. | `1cf50c5` (item 7) |
 | KB-F7 | (was KB-4) Chat and Gemini effort controls were dropped on Anthropic routes. Live pass 2: the upstream body carries `thinking: {type: "disabled"}` for `none`/`thinkingBudget: 0`, and `low` becomes `{type: "enabled", budget_tokens: 1024}`. | `1cf50c5` (item 7) |
 | KB-F8 | (was KB-18) `llama_swap` probes of `/upstream/<model>/props` and `/slots` reset llama-swap's `lastUse`, so loaded models never unloaded while the router ran. Now probed once per observed load, and telemetry reads `/running` only unless `telemetry_slots = true`. Live: a `ttl: 20` model unloaded after 21 s with the router running. | `ed216dc` (item 13 follow-up) |
+| KB-F9 | (was KB-10) `docs/features.md` referenced a nonexistent `conformance/` directory and the repository lacked a `LICENSE` file. Updated `docs/features.md` to point to `internal/protocol/*_test.go` (including the vendored agentgateway corpus) and `internal/server/*_test.go`, and added top-level GPL-3.0-or-later `LICENSE`. | (fixed on this branch) |

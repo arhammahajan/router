@@ -13,7 +13,7 @@ Tracks shipped and planned work for `router`. Check the code for current behavio
 
 | Area | Path or section |
 | --- | --- |
-| Router and engine behavior | Code and `conformance/`, which replace the retired M4 through M6 contracts |
+| Router and engine behavior | Code, `internal/protocol/*_test.go` (including the vendored agentgateway translation corpus in `internal/protocol/agentgateway_corpus_test.go` and `internal/protocol/testdata/agentgateway/`), and `internal/server/*_test.go` |
 | Standalone `router` CLI | `cmd/router`, `internal/routercli/routerctl` |
 | Proposed router diagnostics | §1 |
 | Proposed harness plugins | §2 |
