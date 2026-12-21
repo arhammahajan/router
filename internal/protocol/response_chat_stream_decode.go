@@ -90,6 +90,10 @@ type ChatStreamDecoder struct {
 	// delta.reasoning_content and delta.reasoning (lossy compatibility).
 	// False keeps the strict 502. Absent/null/empty is exact in both modes.
 	allowPrivateDrop bool
+	// stripLlamaSwapLoadingState ignores pre-start llama-swap sendLoadingState
+	// SSE chunks (chunks with no id/model whose sole delta field is
+	// reasoning_content) before the real upstream stream begins.
+	stripLlamaSwapLoadingState bool
 
 	started bool
 	respID  string
@@ -133,6 +137,14 @@ func NewChatStreamDecoder(lim Limits) *ChatStreamDecoder {
 // validation. False keeps the strict 502 for both.
 func NewChatStreamDecoderWithPolicy(lim Limits, allowPrivateDrop bool) *ChatStreamDecoder {
 	return &ChatStreamDecoder{lim: lim, allowPrivateDrop: allowPrivateDrop, slots: map[int]*chatStreamSlot{}}
+}
+
+// SetStripLlamaSwapLoadingState enables ignoring pre-start llama-swap
+// sendLoadingState chunks (object="chat.completion.chunk", no id/model,
+// single choice with delta containing only reasoning_content) before the
+// real upstream stream starts.
+func (d *ChatStreamDecoder) SetStripLlamaSwapLoadingState(strip bool) {
+	d.stripLlamaSwapLoadingState = strip
 }
 
 // DecodeFrame decodes one typed SSE frame into semantic events in wire
@@ -263,6 +275,13 @@ func (d *ChatStreamDecoder) handleChunk(data string) ([]ResponseEvent, *RouterEr
 			return nil, chatStreamUnrep("chunk." + k)
 		}
 	}
+	// llama-swap's sendLoadingState injects pre-start progress chunks with no
+	// id/model and only delta.reasoning_content before handing the stream to
+	// the real backend. Ignore them pre-commit on translated llama_swap routes
+	// so they never leak as model output or trip missing-id validation.
+	if d.stripLlamaSwapLoadingState && !d.started && isLlamaSwapLoadingChunk(chunk) {
+		return nil, nil
+	}
 	var evs []ResponseEvent
 	if rerr := d.observeEnvelope(chunk); rerr != nil {
 		return nil, rerr
@@ -367,6 +386,85 @@ func (d *ChatStreamDecoder) observeEnvelope(top map[string]json.RawMessage) *Rou
 		}
 	}
 	return nil
+}
+
+// isLlamaSwapLoadingChunk matches the exact pre-start SSE frame emitted by
+// llama-swap's loadingWriter.sendData (internal/router/loading.go):
+//
+//	{"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":"..."},"finish_reason":null}]}
+//
+// It requires absent/empty id and model, no created/usage/fingerprint/tier,
+// object=="chat.completion.chunk", a single choice at index 0 with null/absent
+// finish_reason, and a delta containing exclusively a string reasoning_content.
+func isLlamaSwapLoadingChunk(chunk map[string]json.RawMessage) bool {
+	for k, raw := range chunk {
+		switch k {
+		case "object", "choices":
+		case "id", "model":
+			if !isNull(raw) {
+				var s string
+				if err := json.Unmarshal(raw, &s); err != nil || s != "" {
+					return false
+				}
+			}
+		default:
+			if !isNull(raw) {
+				return false
+			}
+		}
+	}
+	rawObj, ok := chunk["object"]
+	if !ok || isNull(rawObj) {
+		return false
+	}
+	var obj string
+	if err := json.Unmarshal(rawObj, &obj); err != nil || obj != "chat.completion.chunk" {
+		return false
+	}
+	rawChoices, ok := chunk["choices"]
+	if !ok || isNull(rawChoices) {
+		return false
+	}
+	var choices []json.RawMessage
+	if err := json.Unmarshal(rawChoices, &choices); err != nil || len(choices) != 1 {
+		return false
+	}
+	var choice map[string]json.RawMessage
+	if err := json.Unmarshal(choices[0], &choice); err != nil || choice == nil {
+		return false
+	}
+	for k, raw := range choice {
+		switch k {
+		case "index":
+			if !isNull(raw) {
+				idx, rerr := responseInt(raw)
+				if rerr != nil || idx != 0 {
+					return false
+				}
+			}
+		case "finish_reason":
+			if !isNull(raw) {
+				return false
+			}
+		case "delta":
+		default:
+			return false
+		}
+	}
+	rawDelta, ok := choice["delta"]
+	if !ok || isNull(rawDelta) {
+		return false
+	}
+	var delta map[string]json.RawMessage
+	if err := json.Unmarshal(rawDelta, &delta); err != nil || len(delta) != 1 {
+		return false
+	}
+	rawRC, ok := delta["reasoning_content"]
+	if !ok || isNull(rawRC) {
+		return false
+	}
+	var s string
+	return json.Unmarshal(rawRC, &s) == nil
 }
 
 // handleUsage validates terminal accounting after the finish marker. Some

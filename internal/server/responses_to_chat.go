@@ -120,7 +120,7 @@ func (s *Server) serveResponsesTranslated(w http.ResponseWriter, r *http.Request
 		s.writeJSON(w, 200, enriched)
 		return 200
 	}
-	return s.copyResponsesTranslatedStream(w, r, res, model.Name, lossHeader, gen, p.IsLossy())
+	return s.copyResponsesTranslatedStream(w, r, res, model.Name, lossHeader, gen, p.IsLossy(), p.Kind == provider.KindLlamaSwap)
 }
 
 // responsesStreamCommitter is a minimal explicit lazy writer/commit wrapper
@@ -426,8 +426,8 @@ func enrichResponsesFrame(frame []byte, toolsRaw, choiceRaw json.RawMessage, max
 // copyResponsesTranslatedStream translates an upstream Chat SSE stream into
 // Responses SSE with commitment awareness and bounded downstream writes. It
 // never buffers the whole generation and never repairs/retries.
-func (s *Server) copyResponsesTranslatedStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel, lossHeader string, gen *protocol.Generation, allowPrivateDrop bool) int {
-	tr := &protocol.ChatToResponsesSSETranslator{PublicModel: publicModel, Limits: protocol.DefaultLimits(), Plan: gen.ToolPlan, AllowPrivateReasoningDrop: allowPrivateDrop}
+func (s *Server) copyResponsesTranslatedStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel, lossHeader string, gen *protocol.Generation, allowPrivateDrop, stripLlamaSwapLoading bool) int {
+	tr := &protocol.ChatToResponsesSSETranslator{PublicModel: publicModel, Limits: protocol.DefaultLimits(), Plan: gen.ToolPlan, AllowPrivateReasoningDrop: allowPrivateDrop, StripLlamaSwapLoadingState: stripLlamaSwapLoading}
 	toolsRaw, choiceRaw := responsesRequestEcho(gen)
 	return s.copyResponsesStream(w, r, res, publicModel, lossHeader, toolsRaw, choiceRaw, tr.Translate)
 }

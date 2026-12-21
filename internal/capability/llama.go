@@ -22,45 +22,57 @@ var llamaIntRe = regexp.MustCompile(`^-?[0-9]+$`)
 // private; discovery and router carry the same value without accessing
 // them. Nil means no observed evidence (cache restore). Use Clone to copy.
 type LlamaModelObs struct {
-	mode           string
-	propsAvailable bool
-	propsBuild     *string
-	archInPresent  bool
-	archIn         []string
-	archOutPresent bool
-	archOut        []string
-	vision         *bool
-	audio          *bool
-	video          *bool
-	legacyMulti    bool
-	toolsSup       *bool
-	toolsPar       *bool
-	effortSup      *bool
-	streamPresent  bool
-	samplingLoc    string
-	sampling       map[string]Value
-	rowMaxModelLen *int64
-	metaNCtx       *int64
-	metaNCtxTrain  *int64
-	metaMaxIn      *int64
-	metaMaxOut     *int64
-	rowMaxIn       *int64
-	rowMaxOut      *int64
-	rowCtxLen      *int64
-	metadataMaxIn  *int64
-	metadataMaxOut *int64
-	propsNCtx      *int64
-	propsNCtxTrain *int64
-	propsMaxIn     *int64
-	propsMaxOut    *int64
-	defaultsNCtx   *int64
-	defaultsNPr    *int64
-	defaultsMaxT   *int64
-	paramsNPr      *int64
-	paramsMaxT     *int64
-	argCtx         *int64
-	argPredict     *int64
-	argFit         *int64
+	mode             string
+	isLlamaSwap      bool
+	propsEndpoint    string
+	propsAvailable   bool
+	propsBuild       *string
+	archInPresent    bool
+	archIn           []string
+	archOutPresent   bool
+	archOut          []string
+	vision           *bool
+	audio            *bool
+	video            *bool
+	legacyMulti      bool
+	toolsSup         *bool
+	toolsPar         *bool
+	effortSup        *bool
+	streamPresent    bool
+	samplingLoc      string
+	sampling         map[string]Value
+	rowMaxModelLen   *int64
+	metaNCtx         *int64
+	metaNCtxTrain    *int64
+	metaMaxIn        *int64
+	metaMaxOut       *int64
+	rowMaxIn         *int64
+	rowMaxOut        *int64
+	rowCtxLen        *int64
+	rowCtxWin        *int64
+	swapMaxIn        *int64
+	swapMaxOut       *int64
+	slotsNCtx        *int64
+	swapVision       *bool
+	swapTools        *bool
+	swapToolsKind    string
+	swapReasoningSup *bool
+	swapEffortValues []string
+	swapToggleSup    *bool
+	metadataMaxIn    *int64
+	metadataMaxOut   *int64
+	propsNCtx        *int64
+	propsNCtxTrain   *int64
+	propsMaxIn       *int64
+	propsMaxOut      *int64
+	defaultsNCtx     *int64
+	defaultsNPr      *int64
+	defaultsMaxT     *int64
+	paramsNPr        *int64
+	paramsMaxT       *int64
+	argCtx           *int64
+	argPredict       *int64
+	argFit           *int64
 }
 
 // Clone deep-copies the observation (nil stays nil).
@@ -117,6 +129,17 @@ func (o *LlamaModelObs) Clone() *LlamaModelObs {
 	cp.rowMaxIn = copyIntPtr(o.rowMaxIn)
 	cp.rowMaxOut = copyIntPtr(o.rowMaxOut)
 	cp.rowCtxLen = copyIntPtr(o.rowCtxLen)
+	cp.rowCtxWin = copyIntPtr(o.rowCtxWin)
+	cp.swapMaxIn = copyIntPtr(o.swapMaxIn)
+	cp.swapMaxOut = copyIntPtr(o.swapMaxOut)
+	cp.slotsNCtx = copyIntPtr(o.slotsNCtx)
+	cp.swapVision = copyBoolPtr(o.swapVision)
+	cp.swapTools = copyBoolPtr(o.swapTools)
+	cp.swapReasoningSup = copyBoolPtr(o.swapReasoningSup)
+	if o.swapEffortValues != nil {
+		cp.swapEffortValues = append([]string(nil), o.swapEffortValues...)
+	}
+	cp.swapToggleSup = copyBoolPtr(o.swapToggleSup)
 	cp.metadataMaxIn = copyIntPtr(o.metadataMaxIn)
 	cp.metadataMaxOut = copyIntPtr(o.metadataMaxOut)
 	cp.propsNCtx = copyIntPtr(o.propsNCtx)
@@ -342,8 +365,191 @@ func samplingNumber(v any) (Value, bool) {
 // use json.Number exactness; invalid values become unknown (nil), never
 // zero/false. Router/swap modes ignore global props (no fan-out).
 func ExtractLlamaObs(row map[string]any, props map[string]any, mode string) *LlamaModelObs {
-	obs := &LlamaModelObs{mode: mode, sampling: map[string]Value{}}
 	usable := mode == "single" || mode == "legacy"
+	return extractLlamaObsCore(row, props, mode, usable)
+}
+
+// ExtractLlamaSwapObs extracts one llama-swap model's closed observation from
+// its /v1/models row plus optional per-model /upstream/<model>/props and
+// /upstream/<model>/slots n_ctx (populated ONLY when the model is already
+// loaded). Unloaded models pass nil modelProps and nil slotNCtx and rely
+// strictly on /v1/models metadata.
+func ExtractLlamaSwapObs(row map[string]any, modelProps map[string]any, propsEndpoint string, slotNCtx *int64) *LlamaModelObs {
+	obs := extractLlamaObsCore(row, modelProps, "llama-swap", len(modelProps) > 0)
+	obs.isLlamaSwap = true
+	if len(modelProps) > 0 && propsEndpoint != "" {
+		obs.propsEndpoint = propsEndpoint
+	}
+	if slotNCtx != nil && *slotNCtx > 0 {
+		obs.slotsNCtx = copyIntPtr(slotNCtx)
+	}
+	if row == nil {
+		return obs
+	}
+	obs.rowCtxWin = limitPtr(row["context_window"])
+	if meta, ok := row["meta"].(map[string]any); ok {
+		if ls, ok := meta["llamaswap"].(map[string]any); ok {
+			obs.swapMaxIn = limitPtr(ls["max_input_tokens"])
+			obs.swapMaxOut = limitPtr(ls["max_output_tokens"])
+			if obs.rowCtxWin == nil {
+				obs.rowCtxWin = limitPtr(ls["context_window"])
+			}
+			if obs.rowCtxLen == nil {
+				obs.rowCtxLen = limitPtr(ls["context_length"])
+			}
+		}
+	}
+
+	// Capabilities object rendered by llama-swap handleListModels.
+	var effortCandidates []string
+	reasoningSupported := false
+	toggleDisabled := false
+
+	if caps, ok := row["capabilities"].(map[string]any); ok {
+		if b, ok := exactBool(caps["vision"]); ok && b {
+			obs.swapVision = copyBoolPtr(&b)
+		}
+		if b, ok := exactBool(caps["function_calling"]); ok && b {
+			obs.swapTools = copyBoolPtr(&b)
+			obs.swapToolsKind = KindReported
+		}
+		if thinking, ok := caps["thinking"].(map[string]any); ok {
+			if b, ok := exactBool(thinking["supported"]); ok && b {
+				reasoningSupported = true
+			}
+			if types, ok := thinking["types"].(map[string]any); ok {
+				if dis, ok := types["disabled"].(map[string]any); ok {
+					if b, ok := exactBool(dis["supported"]); ok && !b {
+						toggleDisabled = true
+					}
+				}
+			}
+		}
+		if effort, ok := caps["effort"].(map[string]any); ok {
+			if b, ok := exactBool(effort["supported"]); ok && b {
+				reasoningSupported = true
+			}
+		}
+	}
+
+	if params, ok := row["supported_parameters"].([]any); ok {
+		for _, item := range params {
+			s, ok := item.(string)
+			if !ok {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(s)) {
+			case "tools":
+				if obs.swapTools == nil {
+					t := true
+					obs.swapTools = &t
+					obs.swapToolsKind = KindInferred
+				}
+			case "reasoning", "reasoning_effort":
+				reasoningSupported = true
+			}
+		}
+	}
+
+	// Priority order for reasoning efforts from llama-swap /v1/models:
+	// 1. row.reasoning.supported_efforts (OpenRouter block)
+	// 2. row.meta.llamaswap.reasoning.efforts (llama-swap native block)
+	// 3. row.reasoning_options[type=effort].values (Vercel block)
+	// 4. row.meta.llamaswap.reasoning_efforts (custom metadata fallback)
+	// 5. row.capabilities.effort.<level>.supported == true (Anthropic block)
+	if r, ok := row["reasoning"].(map[string]any); ok {
+		reasoningSupported = true
+		if b, ok := exactBool(r["mandatory"]); ok && b {
+			toggleDisabled = true
+		}
+		effortCandidates = append(effortCandidates, normalizedEffortList(r["supported_efforts"])...)
+	}
+	if meta, ok := row["meta"].(map[string]any); ok {
+		if ls, ok := meta["llamaswap"].(map[string]any); ok {
+			if rm, ok := ls["reasoning"].(map[string]any); ok {
+				if b, ok := exactBool(rm["supported"]); ok && b {
+					reasoningSupported = true
+				}
+				if len(effortCandidates) == 0 {
+					effortCandidates = append(effortCandidates, normalizedEffortList(rm["efforts"])...)
+				}
+			}
+			if len(effortCandidates) == 0 {
+				effortCandidates = append(effortCandidates, normalizedEffortList(ls["reasoning_efforts"])...)
+			}
+		}
+	}
+	if len(effortCandidates) == 0 {
+		if opts, ok := row["reasoning_options"].([]any); ok {
+			for _, item := range opts {
+				om, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if typ, _ := om["type"].(string); strings.EqualFold(strings.TrimSpace(typ), "effort") {
+					reasoningSupported = true
+					effortCandidates = append(effortCandidates, normalizedEffortList(om["values"])...)
+				}
+			}
+		}
+	}
+	if len(effortCandidates) == 0 {
+		if caps, ok := row["capabilities"].(map[string]any); ok {
+			if effort, ok := caps["effort"].(map[string]any); ok {
+				for _, level := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"} {
+					if lm, ok := effort[level].(map[string]any); ok {
+						if b, ok := exactBool(lm["supported"]); ok && b {
+							reasoningSupported = true
+							effortCandidates = append(effortCandidates, level)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if len(effortCandidates) > 0 {
+		reasoningSupported = true
+		obs.swapEffortValues = effortCandidates
+	}
+	if reasoningSupported {
+		t := true
+		obs.swapReasoningSup = &t
+		if toggleDisabled {
+			f := false
+			obs.swapToggleSup = &f
+		}
+	}
+	return obs
+}
+
+func normalizedEffortList(raw any) []string {
+	list, ok := raw.([]any)
+	if !ok || len(list) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(list))
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		s, ok := item.(string)
+		if !ok {
+			continue
+		}
+		norm := strings.ToLower(strings.TrimSpace(s))
+		if norm == "" || seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		out = append(out, norm)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func extractLlamaObsCore(row map[string]any, props map[string]any, mode string, usable bool) *LlamaModelObs {
+	obs := &LlamaModelObs{mode: mode, sampling: map[string]Value{}}
 	var pe map[string]any
 	if usable && props != nil {
 		pe = props

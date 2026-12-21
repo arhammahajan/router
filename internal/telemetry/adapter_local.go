@@ -37,8 +37,8 @@ var localAuthScrubbed = map[string]bool{
 }
 
 // LocalFleetQuotaAdapter implements QuotaAdapter for local llama.cpp, Strata,
-// and Basalt servers configured under [providers.llama_cpp], [providers.strata],
-// and [providers.basalt].
+// Basalt, and llama-swap servers configured under [providers.llama_cpp],
+// [providers.strata], [providers.basalt], and [providers.llama_swap].
 type LocalFleetQuotaAdapter struct {
 	cfg    *config.LlamaConfig
 	client *http.Client
@@ -85,7 +85,7 @@ func (a *LocalFleetQuotaAdapter) Collect(ctx context.Context, now time.Time) ([]
 
 	servers := a.cfg.Servers
 	n := len(servers)
-	out := make([]TargetSnapshot, n)
+	perServer := make([][]TargetSnapshot, n)
 
 	workers := maxLocalProbeConcurrency
 	if n < workers {
@@ -103,12 +103,21 @@ func (a *LocalFleetQuotaAdapter) Collect(ctx context.Context, now time.Time) ([]
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
-				out[idx] = a.probeServer(ctx, servers[idx], tsMS)
+				srv := servers[idx]
+				if strings.TrimSpace(srv.Kind) == provider.KindLlamaSwap {
+					perServer[idx] = a.probeLlamaSwapServer(ctx, srv, tsMS)
+				} else {
+					perServer[idx] = []TargetSnapshot{a.probeServer(ctx, srv, tsMS)}
+				}
 			}
 		}()
 	}
 	wg.Wait()
 
+	var out []TargetSnapshot
+	for _, batch := range perServer {
+		out = append(out, batch...)
+	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].TargetID < out[j].TargetID
 	})
@@ -278,6 +287,8 @@ func localRuntimeTier(kind string) string {
 		return "STRATA"
 	case provider.KindBasalt:
 		return "BASALT"
+	case provider.KindLlamaSwap:
+		return "LLAMA-SWAP"
 	default:
 		return strings.ToUpper(strings.TrimSpace(kind))
 	}

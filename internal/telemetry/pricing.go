@@ -579,7 +579,7 @@ func stripModelNamespace(m string) string {
 
 func isLocalKind(kind string) bool {
 	switch kind {
-	case "llama_cpp", "strata", "basalt":
+	case "llama_cpp", "strata", "basalt", "llama_swap":
 		return true
 	default:
 		return false

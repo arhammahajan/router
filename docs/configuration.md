@@ -211,10 +211,10 @@ All upstream integrations use the unified `[providers.<name>]` table schema:
 
 - `[providers.cliproxyapi]` — built-in CLIProxyAPI proxy provider (see [CLIProxyAPI upstream](#cliproxyapi-upstream-default)).
 - `[providers.bifrost]` — built-in Bifrost gateway provider (see [Bifrost upstream](#bifrost-upstream)).
-- `[providers.llama_cpp]`, `[providers.strata]`, and `[providers.basalt]` — built-in local discovery fleets (see [Local llama.cpp, Strata, and Basalt discovery](#local-llamacpp-strata-and-basalt-discovery)).
+- `[providers.llama_cpp]`, `[providers.strata]`, `[providers.basalt]`, and `[providers.llama_swap]` — built-in local discovery fleets (see [Local llama.cpp, Strata, and Basalt discovery](#local-llamacpp-strata-and-basalt-discovery) and [llama-swap discovery](#llama-swap-discovery)).
 - `[providers.<name>]` — custom direct providers for non-proxy upstreams and local fixtures.
 
-Top-level `[cliproxyapi]`, `[bifrost]`, and `[llama_cpp]` tables are rejected at startup with
+Top-level `[cliproxyapi]`, `[bifrost]`, `[llama_cpp]`, and `[llama_swap]` tables are rejected at startup with
 a migration hint to move them under `[providers.*]`.
 
 ### Shared common fields
@@ -223,12 +223,12 @@ Every `[providers.<name>]` table (built-in or custom) accepts these common field
 
 | Key | Description |
 | --- | --- |
-| `base_url` | Upstream base URL. Required for custom providers; optional for `[providers.cliproxyapi]` (defaults to `http://127.0.0.1:8317/v1`), `[providers.bifrost]` (defaults to `http://127.0.0.1:8080/v1`), `[providers.llama_cpp]`, `[providers.strata]`, and `[providers.basalt]` (cannot be combined with `servers` or `ports`). |
+| `base_url` | Upstream base URL. Required for custom providers; optional for `[providers.cliproxyapi]` (defaults to `http://127.0.0.1:8317/v1`), `[providers.bifrost]` (defaults to `http://127.0.0.1:8080/v1`), `[providers.llama_cpp]`, `[providers.strata]`, `[providers.basalt]`, and `[providers.llama_swap]` (cannot be combined with `servers` or `ports`). |
 | `api_key`, `api_key_env`, `api_key_file` | Upstream credential supplied inline, from an environment variable, or from a file. At most one form may be set per provider. |
 | `auth_header` | Optional override for the upstream authentication header name (for example `bearer`, `x-api-key`, `api-key`, `x-goog-api-key`, or a custom header token). When omitted, the default auth header follows the effective egress dialect (`x-api-key` for `anthropic`, `x-goog-api-key` for `gemini`, and `Authorization: Bearer` for OpenAI dialects). |
 | `headers` | Trusted static headers sent to the upstream provider. |
 | `compatibility` | Translation compatibility mode, either `strict` (default) or `lossy`. Custom providers also accept the legacy `drop_params = true` alias for `lossy`. |
-| `timeout` | Upstream generation request timeout in seconds. Defaults to `600` (`600s`). For discovery-backed providers (`cliproxyapi`, `bifrost`, `llama_cpp`, `strata`, `basalt`), `timeout` bounds generation requests while `probe_timeout` separately bounds discovery probes. |
+| `timeout` | Upstream generation request timeout in seconds. Defaults to `600` (`600s`). For discovery-backed providers (`cliproxyapi`, `bifrost`, `llama_cpp`, `strata`, `basalt`, `llama_swap`), `timeout` bounds generation requests while `probe_timeout` separately bounds discovery probes. |
 | `stream_idle_timeout` | Optional per-read idle timeout in seconds for streaming responses once the upstream body has produced its first byte. Defaults to `0` (disabled). When set, must be a positive finite number not larger than `timeout`. The timer runs only while blocked waiting on an upstream read, so slow downstream consumers and long pre-first-byte reasoning pauses never trip it. |
 | `first_byte_timeout` | Optional timeout in seconds from dispatch until the first byte of a streaming response body (including response headers), clamped to the remaining absolute `[retry] deadline`. Defaults to `0` (disabled). When set, must be a positive finite number not larger than `timeout`. |
 | `anthropic_beta` | Optional policy for filtering inbound `anthropic-beta` request headers. Supported values are `passthrough` (default, leaves existing behavior unchanged), `drop` (removes inbound `anthropic-beta`), and `allowlist` (keeps only tokens listed in `anthropic_beta_allow`, filtering the comma-separated header value token-by-token, trimming whitespace, deduplicating in first-seen order, and omitting the header when nothing remains). Applies on native Anthropic passthrough, translated requests targeting Anthropic, route-level `dialect = "anthropic"` overrides, and `count_tokens`. Static provider `headers` still override inbound headers. |
@@ -664,6 +664,87 @@ given.
 - Catalog and llama.cpp discovery publish complete snapshots without overwriting each other's layer.
 - Shutdown cancels and joins both discovery workers.
 
+## llama-swap discovery
+
+Configure [llama-swap](https://github.com/mostlygeek/llama-swap) proxy discovery in
+`[providers.llama_swap]`. It can coexist with `[providers.llama_cpp]`,
+`[providers.strata]`, `[providers.basalt]`, and custom `[providers.<name>]`
+tables. When `base_url`, `servers`, and `ports` are all omitted,
+`[providers.llama_swap]` falls back to `LLAMA_SWAP_URL` and then
+`http://127.0.0.1:8080`.
+
+```toml
+[providers.llama_swap]
+base_url = "http://127.0.0.1:8080"
+prefix = "swap/"
+aliases = true
+compatibility = "strict"
+timeout = 600
+load_timeout = 180
+probe_timeout = 2.0
+refresh_seconds = 30.0
+probe_loaded_props = true
+# api_key_env = "LLAMA_SWAP_API_KEY"
+```
+
+`[providers.llama_swap]` accepts all shared local-fleet keys (`base_url`,
+`servers`, `ports`, `api_key`, `api_key_env`, `api_key_file`, `auth_header`,
+`headers`, `prefix`, `aliases`, `compatibility`, `timeout`,
+`stream_idle_timeout`, `first_byte_timeout`, `probe_timeout`,
+`refresh_seconds`, `anthropic_beta`, `anthropic_beta_allow`, `defaults`,
+`force`, `context_fallback`, and `[providers.llama_swap.limit_overrides.<id>]`),
+plus these llama-swap-specific keys (also overridable per entry in `servers`):
+
+| Key | Description |
+| --- | --- |
+| `load_timeout` | Cold-start dispatch-to-first-byte timeout in seconds for streaming requests (finite non-negative, must not exceed `timeout`). Defaults to `180` seconds (clamped to `timeout` when `timeout < 180`). Setting `0` disables the first-byte timeout. Cannot be combined with `first_byte_timeout` on the same table or server entry. |
+| `probe_loaded_props` | Boolean controlling whether discovery enriches **already-loaded** local models via `GET /upstream/<model>/props` (and `GET /upstream/<model>/slots` when `/props` omits `n_ctx`). Defaults to `true`. Unloaded, starting, stopping, and non-local models are never probed regardless of this setting. |
+
+### Load-aware discovery, dialects, and loading-state handling
+
+- **Probes without triggering loads:** Discovery calls `GET /health`,
+  `GET /v1/models`, and optional `GET /running`, and never hits global `/props`.
+  Because llama-swap's `/upstream/<model>/...` passthrough triggers a model
+  swap for unloaded models, the router probes `/upstream/<model>/props` (and
+  `/upstream/<model>/slots` when `/props` has no `n_ctx`) **only** when
+  `probe_loaded_props = true` and the model is a local model confirmed `ready`
+  in `/running` (falling back to `status.value == "loaded"` from `/v1/models`
+  only when `/running` is unavailable). Models in `unloaded`, `starting`, or
+  `stopping` states — and `peer`, `selector`, `profile`, or `alias` rows — are
+  never probed.
+- **Metadata & capability mapping:** Unloaded models stay routable using
+  `/v1/models` metadata (`meta.n_ctx`, `context_window`, `context_length`,
+  `meta.llamaswap.max_input_tokens` / `max_output_tokens`, `architecture`,
+  `capabilities.vision`, `capabilities.function_calling`, `reasoning`,
+  `reasoning_options`, `meta.llamaswap.reasoning`). Explicit effort values
+  reported by llama-swap are preserved; models without reported effort values
+  inherit the llama.cpp runtime effort mapper (`none`, `minimal`, `low`,
+  `medium`, `high`, `xhigh`). Loaded models layer per-model
+  `/upstream/<model>/props` evidence on top, and `context_fallback`,
+  `limit_overrides`, and `[capabilities.overrides]` apply afterward.
+- **Aliases:** Both `meta.llamaswap.aliases` and standalone alias rows emitted
+  when llama-swap runs with `includeAliasesInList: true`
+  (`meta.llamaswap.type == "alias"` with `meta.llamaswap.modelID`) attach as
+  aliases to their canonical model without duplicating listing rows when
+  `aliases = true`.
+- **Dialects:** Because llama-swap routes `POST /v1/chat/completions` and
+  `POST /v1/messages` directly to its managed backend processes, generated
+  `llama_swap` providers support OpenAI Chat (default) and Anthropic Messages
+  natively, and translate OpenAI Responses and Gemini ingress through OpenAI
+  Chat. Native Chat requests apply the llama.cpp `reasoning_effort` mapper when
+  `reasoning_effort` is present and stay byte-identical otherwise.
+- **`sendLoadingState` streams:** When llama-swap has `sendLoadingState: true`,
+  it emits pre-start `chat.completion.chunk` frames carrying only
+  `delta.reasoning_content` (with no `id` or `model`) while a model loads.
+  Native Chat passthrough forwards these bytes untouched; translated routes
+  (Responses, Gemini, and Anthropic-to-Chat overrides) ignore those pre-start
+  loading chunks before response commit so loading banners never appear as
+  model output, and any in-band loading error fails cleanly pre-commit.
+- **Telemetry:** When `[telemetry]` is enabled, the local fleet quota adapter
+  reports per-model loaded/unloaded/starting/stopping state for `llama_swap`
+  servers and queries `/upstream/<model>/slots` only for confirmed loaded
+  models. Local `llama_swap` inference defaults to `$0` list cost.
+
 ## Discovery cache
 
 Configure optional route caching in `[discovery_cache]`.
@@ -704,7 +785,7 @@ Configure unified SQLite usage telemetry and the optional embedded dot-matrix mo
 
 Telemetry is strictly metadata-only across all four ingress dialects (OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini) and every configured provider. Records capture route/provider metadata, timings (`routing_ms`, `connect_ms`, `ttft_ms`, `duration_ms`), normalized 5-part token mix (`input`, `cache_read`, `cache_write`, `output`, `reasoning`), normalized error class, API list cost, and non-reversible key fingerprints — never prompts, completions, bodies, or raw credentials.
 
-Built-in provider-invariant `QuotaAdapter`s enrich the Targets view automatically when enabled: embedded CLIProxyAPI surfaces per-account health, cooldowns, passive Codex/Claude/Devin quota windows, and per-account request attribution; local fleets (`llama_cpp`, `strata`, `basalt`) report `/slots` utilization and `/props`/`/health` status; embedded Bifrost surfaces per-upstream key-pool status. When router client API keys are configured alongside `admin_key`, clients can also sign into the monitor with their own API key for a scoped read-only view filtered to their hashed key fingerprint.
+Built-in provider-invariant `QuotaAdapter`s enrich the Targets view automatically when enabled: embedded CLIProxyAPI surfaces per-account health, cooldowns, passive Codex/Claude/Devin quota windows, and per-account request attribution; local fleets (`llama_cpp`, `strata`, `basalt`, `llama_swap`) report `/slots` utilization and `/props`/`/health` status (with `llama_swap` reporting per-model loaded/unloaded state and `/upstream/<model>/slots` for loaded models only); embedded Bifrost surfaces per-upstream key-pool status. When router client API keys are configured alongside `admin_key`, clients can also sign into the monitor with their own API key for a scoped read-only view filtered to their hashed key fingerprint.
 
 Recording is async and fail-open: write errors or queue saturation never fail or stall a generation. `router usage` reads `telemetry.db` directly (and remains compatible with legacy `.jsonl` files) with `--by day|model|provider` and `--import-jsonl FILE`.
 

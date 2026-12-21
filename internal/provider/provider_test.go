@@ -97,7 +97,7 @@ func TestDefaultAuthHeaders(t *testing.T) {
 }
 
 func TestForKindAndForConfigName(t *testing.T) {
-	wantBuiltins := []string{provider.KindCLIProxyAPI, provider.KindBifrost, provider.KindLlamaCpp, provider.KindStrata, provider.KindBasalt}
+	wantBuiltins := []string{provider.KindCLIProxyAPI, provider.KindBifrost, provider.KindLlamaCpp, provider.KindStrata, provider.KindBasalt, provider.KindLlamaSwap}
 	if got := provider.BuiltinProviders(); !reflect.DeepEqual(got, wantBuiltins) {
 		t.Fatalf("BuiltinProviders() = %v, want %v", got, wantBuiltins)
 	}
@@ -122,6 +122,12 @@ func TestForKindAndForConfigName(t *testing.T) {
 	if got := provider.ForKind(provider.KindBasalt).Kind(); got != provider.KindBasalt {
 		t.Fatalf("ForKind(basalt) = %q", got)
 	}
+	if got := provider.ForConfigName("llama_swap").Kind(); got != provider.KindLlamaSwap {
+		t.Fatalf("ForConfigName(llama_swap) = %q", got)
+	}
+	if got := provider.ForKind(provider.KindLlamaSwap).Kind(); got != provider.KindLlamaSwap {
+		t.Fatalf("ForKind(llama_swap) = %q", got)
+	}
 	if got := provider.ForConfigName("openai").Kind(); got != provider.KindGeneric {
 		t.Fatalf("ForConfigName(openai) = %q", got)
 	}
@@ -136,6 +142,9 @@ func TestForKindAndForConfigName(t *testing.T) {
 	}
 	if provider.ForKind(provider.KindBasalt).RefusesUnobservedReasoning() {
 		t.Fatal("basalt must not refuse unobserved reasoning")
+	}
+	if provider.ForKind(provider.KindLlamaSwap).RefusesUnobservedReasoning() {
+		t.Fatal("llama_swap must not refuse unobserved reasoning")
 	}
 	if provider.ForKind(provider.KindBifrost).RefusesUnobservedReasoning() {
 		t.Fatal("bifrost must not refuse unobserved reasoning")

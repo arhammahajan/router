@@ -19,6 +19,9 @@ func ObservedLlama(obs *LlamaModelObs, wall float64) Contract {
 	modelsVer := "upstream report"
 	propsVer := "upstream report"
 	endpoint := "/props?autoload=false"
+	if obs.propsEndpoint != "" {
+		endpoint = obs.propsEndpoint
+	}
 	avail := obs.propsAvailable
 	base.sources["llama.models"] = &Source{retrievedAt: &w, verification: &modelsVer}
 	var retrieved *float64
@@ -57,6 +60,36 @@ func ObservedLlama(obs *LlamaModelObs, wall float64) Contract {
 		for _, m := range modalities {
 			src := "llama.models.architecture.output_modalities"
 			putFact("modalities.output."+m, BoolValue(set[m]), src, KindReported)
+		}
+	}
+	// llama-swap /v1/models metadata facts apply before live /upstream/<m>/props
+	// facts so per-model props enrichment wins when the model is loaded, while
+	// unloaded models retain full metadata capabilities.
+	if obs.isLlamaSwap {
+		if obs.swapVision != nil && !obs.archInPresent {
+			putFact("modalities.input.image", BoolValue(*obs.swapVision), "llama_swap.models.capabilities.vision", KindReported)
+		}
+		if obs.swapTools != nil {
+			kind := obs.swapToolsKind
+			if kind == "" {
+				kind = KindReported
+			}
+			putFact("tools.supported", BoolValue(*obs.swapTools), "llama_swap.models.capabilities.function_calling", kind)
+		}
+		if obs.swapReasoningSup != nil && *obs.swapReasoningSup {
+			putFact("reasoning.supported", BoolValue(true), "llama_swap.models.reasoning", KindReported)
+		}
+		if len(obs.swapEffortValues) > 0 {
+			putFact("reasoning.effort.supported", BoolValue(true), "llama_swap.models.reasoning.efforts", KindReported)
+			if v, ok := StringListValue(obs.swapEffortValues); ok {
+				putFact("reasoning.effort.values", v, "llama_swap.models.reasoning.efforts", KindReported)
+			}
+			if np, ok := NewNativeParam("openai-chat", "reasoning_effort", nil); ok {
+				putFact("reasoning.effort.native_parameter", NativeValue(np), "llama_swap.models.reasoning.efforts", KindInferred)
+			}
+		}
+		if obs.swapToggleSup != nil {
+			putFact("reasoning.toggle.supported", BoolValue(*obs.swapToggleSup), "llama_swap.models.reasoning", KindReported)
 		}
 	}
 	if obs.vision != nil {
@@ -125,6 +158,19 @@ func ObservedLlama(obs *LlamaModelObs, wall float64) Contract {
 		} else if obs.argCtx != nil && *obs.argCtx > 0 {
 			base.limits["context_window"] = Fact{value: IntValue(*obs.argCtx), source: strPtr("/v1/models.status.args.ctx-size"), kind: KindInferred}
 		}
+	} else if obs.isLlamaSwap {
+		if v, src, ok := firstValid(1,
+			limCand{obs.metaNCtx, "/v1/models.meta.n_ctx"},
+			limCand{obs.rowCtxWin, "/v1/models.context_window"},
+			limCand{obs.rowCtxLen, "/v1/models.context_length"},
+			limCand{obs.defaultsNCtx, "/props.default_generation_settings.n_ctx"},
+			limCand{obs.propsNCtx, "/props.n_ctx"},
+			limCand{obs.slotsNCtx, "/slots.n_ctx"},
+		); ok {
+			setRep("context_window", *v, src)
+		} else if obs.argCtx != nil && *obs.argCtx > 0 {
+			base.limits["context_window"] = Fact{value: IntValue(*obs.argCtx), source: strPtr("/v1/models.status.args.ctx-size"), kind: KindInferred}
+		}
 	} else if v, src, ok := firstValid(1, limCand{obs.metaNCtx, "/v1/models.meta.n_ctx"}, limCand{obs.defaultsNCtx, "/props.default_generation_settings.n_ctx"}, limCand{obs.propsNCtx, "/props.n_ctx"}); ok {
 		setRep("context_window", *v, src)
 	} else if obs.argCtx != nil && *obs.argCtx > 0 {
@@ -137,10 +183,10 @@ func ObservedLlama(obs *LlamaModelObs, wall float64) Contract {
 	} else if v, src, ok := firstValid(1, limCand{obs.metaNCtxTrain, "/v1/models.meta.n_ctx_train"}, limCand{obs.propsNCtxTrain, "/props.n_ctx_train"}); ok {
 		setRep("trained_context_window", *v, src)
 	}
-	if v, src, ok := firstValid(1, limCand{obs.metaMaxIn, "/v1/models.meta.max_input_tokens"}, limCand{obs.rowMaxIn, "/v1/models.max_input_tokens"}, limCand{obs.metadataMaxIn, "/v1/models.metadata.max_input_tokens"}, limCand{obs.propsMaxIn, "/props.max_input_tokens"}); ok {
+	if v, src, ok := firstValid(1, limCand{obs.metaMaxIn, "/v1/models.meta.max_input_tokens"}, limCand{obs.rowMaxIn, "/v1/models.max_input_tokens"}, limCand{obs.metadataMaxIn, "/v1/models.metadata.max_input_tokens"}, limCand{obs.propsMaxIn, "/props.max_input_tokens"}, limCand{obs.swapMaxIn, "/v1/models.meta.llamaswap.max_input_tokens"}); ok {
 		setRep("max_input_tokens", *v, src)
 	}
-	if v, src, ok := firstValid(1, limCand{obs.metaMaxOut, "/v1/models.meta.max_output_tokens"}, limCand{obs.rowMaxOut, "/v1/models.max_output_tokens"}, limCand{obs.metadataMaxOut, "/v1/models.metadata.max_output_tokens"}, limCand{obs.propsMaxOut, "/props.max_output_tokens"}); ok {
+	if v, src, ok := firstValid(1, limCand{obs.metaMaxOut, "/v1/models.meta.max_output_tokens"}, limCand{obs.rowMaxOut, "/v1/models.max_output_tokens"}, limCand{obs.metadataMaxOut, "/v1/models.metadata.max_output_tokens"}, limCand{obs.propsMaxOut, "/props.max_output_tokens"}, limCand{obs.swapMaxOut, "/v1/models.meta.llamaswap.max_output_tokens"}); ok {
 		setRep("max_output_tokens", *v, src)
 	}
 	for _, c := range []limCand{

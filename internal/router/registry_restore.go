@@ -146,6 +146,8 @@ func (r *Registry) restoreLocked(inv DiscoveryInventory, load string, expired *i
 				rt = capability.RuntimeStrata
 			case provider.KindBasalt:
 				rt = capability.RuntimeBasalt
+			case provider.KindLlamaSwap:
+				rt = capability.RuntimeLlamaCpp
 			}
 			staged.Servers[name] = LlamaServerSnapshot{State: LlamaUnreachableStale,
 				Runtime: rt, Entries: cp}

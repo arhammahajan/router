@@ -542,6 +542,8 @@ func migrationHint(table string) string {
 		return "move [bifrost] to [providers.bifrost]"
 	case "llama_cpp":
 		return "move [llama_cpp] to [providers.llama_cpp]"
+	case "llama_swap":
+		return "move [llama_swap] to [providers.llama_swap]"
 	case "accounting":
 		return "move [accounting] to [telemetry] (db_path replaces path)"
 	default:
