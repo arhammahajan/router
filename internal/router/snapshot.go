@@ -108,6 +108,11 @@ type Snapshot struct {
 	// snapshot rebuilt from the static seed. Aliases add no routes: they
 	// never count toward readiness and never appear in listings.
 	aliases *config.Aliases
+	// routing is the validated [routing] section (nil when absent),
+	// deep-copied from config at New and shared read-only by every
+	// snapshot rebuilt from the static seed. Rules run before route
+	// resolution and never add routes or affect readiness.
+	routing *config.Routing
 	// litellm is the immutable bundled LiteLLM fallback catalog snapshot
 	// pinned on this Snapshot for lowest-priority metadata and deprecation
 	// checks without global state on read paths.
@@ -139,6 +144,7 @@ func New(cfg *config.Config) *Snapshot {
 		llamaRuntime:        map[string]capability.LocalRuntime{},
 		llamaPolicies:       map[string]*capability.LlamaLimitPolicy{},
 		aliases:             cfg.Aliases.Clone(),
+		routing:             cfg.Routing.Clone(),
 		litellm:             litellm.Embedded(),
 	}
 	if cfg.Llama != nil {

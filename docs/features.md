@@ -22,7 +22,7 @@ Tracks shipped and planned work for `router`. Check the code for current behavio
 
 | ID | Area | Item | Status | Section |
 | --- | --- | --- | --- | --- |
-| RTR-1 | router | Explain model routing and effective capabilities | Proposed | §1 |
+| RTR-1 | router | Explain model routing and effective capabilities | Shipped | §1 |
 | RTR-2 | integrations | Rich coding agent harness plugins | Proposed | §2 |
 
 ## 0. Shipped baseline
@@ -38,18 +38,23 @@ Tracks shipped and planned work for `router`. Check the code for current behavio
 
 ## 1. Explain model routing and effective capabilities (RTR-1)
 
-**Proposed.**
+**Shipped.**
 
-Add `router models explain <model> --ingress responses`. Show the requested name,
-the canonical name if an alias matched, the selected provider and upstream dialect,
-and whether the route is native or translated. Show the effective capability values
-and the source of each override. If resolution fails, show the reason.
+`router models explain <model> [--ingress responses] [--body FILE|-] [--header K=V] [--user-agent UA] [--stream] [--json]`
+calls the authenticated `GET`/`POST /diagnostics/explain` endpoint against one
+pinned router snapshot and clock sample, using the exact same routing rule
+evaluation (`[[routing.rules]]`), `[aliases]`, `Snapshot.Resolve`, dialect
+dispatch, and capability contract functions as request handling.
 
-Read the explanation from the pinned router snapshot and use the same resolution
-and capability functions as request handling. Expose it through the authenticated
-diagnostics interface. Return route metadata without credentials or request data.
+It reports the requested name, any matched or skipped routing rules and which
+conditions held, any matched alias and scope, the canonical route, upstream
+model ID, selected provider, upstream dialect, native vs. translated mode,
+effective capabilities with every fact's provenance source and kind, operator
+overrides, and explicit failure reasons when resolution fails — with no
+credentials, prompt text, or header values in the output.
 [TUIOS config origin](https://github.com/Gaurav-Gosain/tuios/blob/main/docs/CONFIGURATION.md#find-where-a-key-comes-from) ·
 [route resolution](../internal/router/snapshot.go) ·
+[routing rules & explain](../internal/router/explain.go) ·
 [effective capabilities](../internal/router/reasoning.go) ·
 [router diagnostics](configuration.md#diagnostics-endpoint)
 

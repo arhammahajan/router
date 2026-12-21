@@ -154,12 +154,13 @@ func (s *Server) authedQuery(r *http.Request, allowQueryKey bool) bool {
 // snapshot is pinned once here so route, provider and capability facts stay
 // on the same state; handlers must use p.snap and never repin.
 type preamble struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	body     []byte
-	model    *config.Model
-	provider *config.Provider
-	snap     *router.Snapshot
+	ctx         context.Context
+	cancel      context.CancelFunc
+	body        []byte
+	model       *config.Model
+	provider    *config.Provider
+	snap        *router.Snapshot
+	matchedRule string
 }
 
 // startPreamble enforces method, auth and admission, reads the bounded body
@@ -208,7 +209,13 @@ func (s *Server) startPreamble(w http.ResponseWriter, r *http.Request, ingress s
 	var modelName string
 	_ = json.Unmarshal(probe["model"], &modelName)
 	snap := s.reg.Current()
-	model, provider, merr := resolveSnapshotModel(snap, ingress, modelName)
+	model, provider, ruleDec, merr := resolveRequestRoute(snap, router.RouteRequest{
+		Ingress:     ingress,
+		Model:       modelName,
+		Headers:     r.Header,
+		Body:        body,
+		AllowRefuse: true,
+	})
 	if merr != nil {
 		releaseGen()
 		// Resolve errors use the ingress shape; model_not_found maps to the
@@ -221,7 +228,8 @@ func (s *Server) startPreamble(w http.ResponseWriter, r *http.Request, ingress s
 		}
 		return fail(merr.Status, *merr)
 	}
-	p := &preamble{ctx: ctx, body: body, model: model, provider: provider, snap: snap}
+	applyRouteHeader(w, ruleDec)
+	p := &preamble{ctx: ctx, body: body, model: model, provider: provider, snap: snap, matchedRule: ruleDec.RuleName}
 	// Wrap cancel so the generation slot is always released.
 	origCancel := cancel
 	p.cancel = func() { releaseGen(); origCancel() }

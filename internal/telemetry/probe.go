@@ -26,6 +26,7 @@ type RequestProbe struct {
 	StreamStalled   bool
 	ParamsApplied   string
 	EffectiveEffort string
+	MatchedRule     string
 }
 
 // WithProbe attaches a RequestProbe to ctx.
@@ -150,6 +151,27 @@ func (p *RequestProbe) ParamsMeta() (summary, effectiveEffort string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.ParamsApplied, p.EffectiveEffort
+}
+
+// SetMatchedRule records the matched routing rule name (metadata-only; never
+// header values or prompt text).
+func (p *RequestProbe) SetMatchedRule(ruleName string) {
+	if p == nil || ruleName == "" {
+		return
+	}
+	p.mu.Lock()
+	p.MatchedRule = ruleName
+	p.mu.Unlock()
+}
+
+// MatchedRuleName returns the recorded matched routing rule name, if any.
+func (p *RequestProbe) MatchedRuleName() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.MatchedRule
 }
 
 // Snapshot returns a thread-safe copy of the collected transport metrics.

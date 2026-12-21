@@ -214,16 +214,29 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	// preamble keeps the path-owned model/method (never startPreamble,
 	// which reads a body "model").
 	snap := s.reg.Current()
-	model, provider, merr := resolveSnapshotModel(snap, config.DialectGemini, call.name)
+	isStream := call.method == "streamGenerateContent"
+	model, provider, ruleDec, merr := resolveRequestRoute(snap, router.RouteRequest{
+		Ingress:     config.DialectGemini,
+		Model:       call.name,
+		Headers:     r.Header,
+		Body:        body,
+		Stream:      &isStream,
+		AllowRefuse: true,
+	})
 	if merr != nil {
 		if merr.Code != "model_not_found" {
 			fail(merr.Status, *merr)
+			return
+		}
+		if ruleDec.Matched {
+			fail(404, *merr)
 			return
 		}
 		fail(404, protocol.RouterError{Status: 404, Code: "model_not_found",
 			Msg: "models/" + call.name + " is not found for API version v1beta. Call ListModels to see the list of available models."})
 		return
 	}
+	applyRouteHeader(w, ruleDec)
 	dest := provider.ResolveDialect(config.DialectGemini, model.Dialect)
 	mode, derr := dispatchNativeOrTranslated(config.DialectGemini, dest)
 	if derr != nil {
@@ -240,6 +253,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		w, r, finishTelemetry = s.beginTelemetry(w, r.WithContext(ctx), config.DialectGemini, dest, telemetryModelID(model), call.name, provider,
 			call.method == "streamGenerateContent", effort, tier, start)
 		ctx = r.Context()
+		observeMatchedRule(ctx, ruleDec.RuleName)
 		defer func() { finishTelemetry(status) }()
 	}
 	// Opt-in compat pre-step (Gemini generation POST only): collect

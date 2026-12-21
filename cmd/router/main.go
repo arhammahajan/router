@@ -51,6 +51,7 @@ var (
 	routerRestart         = routerctl.Restart
 	routerFetchStatus     = routerctl.FetchStatus
 	routerListModels      = routerctl.ListModels
+	routerExplainModel    = routerctl.ExplainModel
 	routerValidateConfig  = routerctl.ValidateConfig
 	routerLogs            = routerctl.Logs
 	routerExecForeground  = execForeground
@@ -67,6 +68,7 @@ Commands:
   restart [--wait DURATION]                                restart the router daemon
   status [--json]                                          show daemon and endpoint status
   models [--json] [--pick]                                 list or interactively pick models
+  models explain <model> [--ingress DIALECT] [--body FILE] [--json]   explain routing and effective capabilities
   providers [--config PATH] [--json]                       list providers with status, host:port, dialects, and compat
   validate [--config PATH]                                 validate router configuration offline
   logs [--follow] [-n LINES]                               show router logs
@@ -140,6 +142,7 @@ func topicHelp(topic string) int {
 		fmt.Println("router status [--json]")
 	case "models":
 		fmt.Println("router models [--json] [--pick]")
+		fmt.Println("router models explain <model> [--ingress openai-chat|openai-responses|anthropic|gemini] [--body FILE|-] [--header K=V] [--user-agent UA] [--stream] [--json]")
 	case "providers":
 		fmt.Println("router providers [--config PATH] [--json]")
 	case "validate":
@@ -270,6 +273,9 @@ func runStatus(args []string) int {
 }
 
 func runModels(args []string) int {
+	if len(args) > 0 && args[0] == "explain" {
+		return runModelsExplain(args[1:])
+	}
 	jsonOut := false
 	pick := false
 	for _, a := range args {

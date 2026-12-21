@@ -409,6 +409,7 @@ func buildSnapshot(static *Snapshot, trusted map[string]*config.Provider, order 
 		llamaPolicy:         static.llamaPolicy.Clone(),
 		llamaPolicies:       cloneLlamaPolicies(static.llamaPolicies),
 		aliases:             static.aliases, // immutable after New; shared read-only
+		routing:             static.routing, // immutable after New; shared read-only
 		litellm:             litellmSnap,
 	}
 	for k, v := range static.index {

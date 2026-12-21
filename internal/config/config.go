@@ -177,6 +177,9 @@ type Config struct {
 	// Aliases point public names at other public route names, optionally
 	// scoped to one ingress dialect; see aliases.go.
 	Aliases *Aliases
+	// Routing is nil when [routing] is absent or empty: no request-property
+	// routing rules and zero overhead on the hot path; see routing.go.
+	Routing *Routing
 	// modelIndex resolves public name or alias -> model entry.
 	modelIndex map[string]*Model
 }
@@ -296,7 +299,7 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 	topKeys := map[string]bool{
 		"server": true, "retry": true, "providers": true, "models": true,
 		"catalog": true, "discovery_cache": true, "capabilities": true,
-		"search": true, "telemetry": true, "aliases": true,
+		"search": true, "telemetry": true, "aliases": true, "routing": true,
 	}
 	for k := range doc {
 		if !topKeys[k] {
@@ -505,6 +508,13 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 		return nil, err
 	}
 	cfg.Aliases = aliases
+	// routing (optional; after models, discovery sources, and aliases so
+	// rule targets and allowlisted headers validate statically).
+	routing, err := parseRouting(doc, cfg)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Routing = routing
 	return cfg, nil
 }
 
@@ -519,7 +529,7 @@ func migrationHint(table string) string {
 	case "accounting":
 		return "move [accounting] to [telemetry] (db_path replaces path)"
 	default:
-		return "supported: [server], [retry], [providers.<name>], [[models]], [aliases], [catalog], [telemetry]"
+		return "supported: [server], [retry], [providers.<name>], [[models]], [aliases], [routing], [catalog], [telemetry]"
 	}
 }
 

@@ -62,6 +62,7 @@ type RequestRecord struct {
 	Effort             string  `json:"effort,omitempty"`
 	ServiceTier        string  `json:"service_tier,omitempty"`
 	ParamsApplied      string  `json:"params_applied,omitempty"`
+	MatchedRule        string  `json:"matched_rule,omitempty"`
 	RoutingMS          int64   `json:"routing_ms"`
 	ConnectMS          int64   `json:"connect_ms"`
 	TTFTMS             int64   `json:"ttft_ms"`

@@ -61,6 +61,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		effort, tier := extractRequestHints(probe, r.Header)
 		var finishTelemetry func(int)
 		w, r, finishTelemetry = s.beginTelemetry(w, r, config.DialectAnthropic, dest, telemetryModelID(p.model), reqModel, p.provider, wantStream, effort, tier, start)
+		observeMatchedRule(r.Context(), p.matchedRule)
 		defer func() { finishTelemetry(status) }()
 	}
 	if mode == "anthropic_to_chat" {

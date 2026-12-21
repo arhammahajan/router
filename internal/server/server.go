@@ -92,6 +92,7 @@ func NewWithRegistry(cfg *config.Config, reg *router.Registry) *Server {
 	s.mux.HandleFunc("/healthz", s.handleLive)
 	s.mux.HandleFunc("/readyz", s.handleReady)
 	s.mux.HandleFunc("/diagnostics", s.handleDiagnostics)
+	s.mux.HandleFunc("/diagnostics/explain", s.handleDiagnosticsExplain)
 	s.mux.HandleFunc("/", s.handleNotFound)
 	s.registerNativeRoutes()
 	return s
@@ -465,6 +466,11 @@ func (s *Server) DiagnosticsPayload() []byte {
 	if aliases := snap.AliasReport(); aliases != nil {
 		body["aliases"] = aliases
 	}
+	// The routing_rules count appears only when [[routing.rules]] is
+	// configured, preserving the existing diagnostics contract otherwise.
+	if n := snap.RoutingRuleCount(); n > 0 {
+		body["routing_rules"] = n
+	}
 	// Deprecation warnings appear only when a configured or discovered route
 	// maps to a deprecated or soon-to-be-deprecated LiteLLM model, keeping the
 	// diagnostics contract unchanged otherwise.
@@ -630,12 +636,19 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	// One pinned snapshot supplies route, provider and canonical
 	// capability facts for the whole request; never repin afterwards.
 	snap := s.reg.Current()
-	model, provider, resolveErr := resolveSnapshotModel(snap, config.DialectOpenAIChat, modelName)
+	model, provider, ruleDec, resolveErr := resolveRequestRoute(snap, router.RouteRequest{
+		Ingress:     config.DialectOpenAIChat,
+		Model:       modelName,
+		Headers:     r.Header,
+		Body:        body,
+		AllowRefuse: true,
+	})
 	if resolveErr != nil {
 		status = resolveErr.Status
 		s.writeChatError(w, *resolveErr)
 		return
 	}
+	applyRouteHeader(w, ruleDec)
 	dest := provider.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
 	translated := dest != config.DialectOpenAIChat
 	// Usage accounting hook: wraps the downstream writer only when the
@@ -651,6 +664,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		var finishTelemetry func(int)
 		w, r, finishTelemetry = s.beginTelemetry(w, r.WithContext(ctx), config.DialectOpenAIChat, dest, telemetryModelID(model), modelName, provider, wantStream, effort, tier, start)
 		ctx = r.Context()
+		observeMatchedRule(ctx, ruleDec.RuleName)
 		defer func() { finishTelemetry(status) }()
 	}
 	// Opt-in compat pre-step (Chat generation POST only, after the body
@@ -814,6 +828,7 @@ func filteredResponseHeaders(h http.Header) map[string]string {
 		"x-claude-code-session-id": true, "session-id": true, "session_id": true,
 		"thread-id": true, "conversation_id": true, "x-session-id": true,
 		"x-mavis-session-id": true, "x-opencode-session": true,
+		"x-model-router-route": true,
 	}
 	nominated := map[string]bool{}
 	for name, values := range h {

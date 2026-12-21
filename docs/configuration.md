@@ -430,6 +430,94 @@ When `[aliases]` is configured, `GET /diagnostics` adds an `aliases` array with 
 
 `[[models]].aliases` remains supported. It adds extra names for one explicit route and follows that route's rules, including reservation when `enabled = false`.
 
+## Routing rules
+
+Configure ordered, request-property routing rules under `[routing]` and `[[routing.rules]]`. Rules run **before** route resolution and only choose which target route name to resolve (via `Snapshot.Resolve`) plus an explanation; they never mutate request bodies beyond the normal model-alias rewrite when a route is selected. When no enabled rules are configured, the request path performs zero extra parsing and emits no routing header.
+
+```toml
+[routing]
+# Default pre-call context-window check inherited by rules:
+# "off" (default), "skip" (skip rule if estimated input > target context_window),
+# or "refuse" (reject generation pre-I/O with HTTP 400 context_length_exceeded).
+context_window_check = "skip"
+# Request headers rules are allowed to inspect (case-insensitive; sensitive
+# auth/cookie headers are rejected at startup).
+allowed_headers = ["x-routing-tier"]
+
+[[routing.rules]]
+name = "claude-subagent"
+models = ["claude-sonnet-4-5", "claude-*"]
+target = "opencode-go/claude-haiku-4-5"
+
+[routing.rules.match]
+ingress = ["anthropic"]
+claude_code_subagent = true
+
+[[routing.rules]]
+name = "long-context"
+models = ["claude-sonnet-4-5"]
+target = "opencode-go/gemini-2.5-pro"
+
+[routing.rules.match]
+min_estimated_tokens = 100000
+has_tools = true
+
+[[routing.rules]]
+name = "tier-fast"
+models = ["claude-sonnet-4-5"]
+target = "opencode-go/gpt-5-mini"
+context_window_check = "refuse"
+
+[routing.rules.match]
+client = ["claude-cli", "codex-*"]
+header = { "x-routing-tier" = "fast" }
+```
+
+### `[routing]` keys
+
+| Key | Description |
+| --- | --- |
+| `context_window_check` | Default pre-call check mode for rules: `"off"` (default), `"skip"`, or `"refuse"`. |
+| `allowed_headers` | Optional list of request header names rules may inspect via `header_present` or `header`. Matched case-insensitively. Sensitive headers (`authorization`, `proxy-authorization`, `x-api-key`, `api-key`, `x-goog-api-key`, `cookie`, `set-cookie`) fail startup. |
+| `[[routing.rules]]` | Ordered list of routing rules. First matching enabled rule wins. |
+
+### `[[routing.rules]]` keys
+
+| Key | Description |
+| --- | --- |
+| `name` | Required unique rule identifier matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Reported in `X-Model-Router-Route`, telemetry `matched_rule`, and `/diagnostics/explain`. |
+| `models` | Required non-empty array of requested model names or glob patterns (`*` and `?`, including `/` matches). Every pattern must include at least one literal non-wildcard character (bare `*` is rejected) so rules never silently hijack unrelated model names. |
+| `target` | Required target route name resolved through normal `Snapshot.Resolve` at request time. Validated statically at startup: disabled explicit `[[models]]` entries and `[aliases]` names are rejected; when discovery is disabled, targets must resolve to an enabled explicit `[[models]]` entry or (when `allow_dynamic_routes = true`) a configured `provider/model` route. |
+| `enabled` | Optional boolean (default `true`). Disabled rules are still validated at startup and skipped at request time. |
+| `context_window_check` | Optional per-rule override of `[routing].context_window_check` (`"off"`, `"skip"`, or `"refuse"`). |
+| `[routing.rules.match]` | Optional condition table. Every specified condition must hold (logical AND). When omitted, only `models` scope applies. |
+
+### `[routing.rules.match]` conditions
+
+| Key | Type | Matching semantics |
+| --- | --- | --- |
+| `ingress` | String or array of dialects | Request ingress dialect (`openai-chat`, `openai-responses`, `anthropic`, `gemini`). |
+| `client` | String or array of globs | Case-insensitive glob against the sanitized User-Agent product token (e.g. `claude-cli`) or full sanitized client string (`claude-cli 2.1.0`), using the same sanitizer as telemetry `client_name`. |
+| `min_estimated_tokens`, `max_estimated_tokens` | Positive integers (`min <= max`) | Inclusive bounds on a cheap, deterministic **routing-only heuristic**: `ceil(text_runes / 4)` summed across system prompts, conversation/input text, tool calls/results, and tool definitions in the already-read request body (skipping base64 media payloads). Never returned as a `count_tokens` response. |
+| `min_body_bytes`, `max_body_bytes` | Positive integers (`min <= max`) | Inclusive bounds on the decoded request body length in bytes. |
+| `has_tools` | Boolean | Whether the request defines at least one tool (`tools` non-empty array). |
+| `has_images` | Boolean | Whether the request includes image input parts (`image_url`/`input_image`/`image` blocks or Gemini `image/*` inline/file data). |
+| `has_thinking` | Boolean | Whether the request asks for reasoning/thinking (`reasoning_effort` != `none`, `reasoning.effort` != `none`, Anthropic `thinking.type` in `enabled`/`adaptive` or `output_config.effort` != `none`, Gemini `thinkingBudget > 0` / non-unspecified `thinkingLevel` / `includeThoughts = true`). |
+| `stream` | Boolean | Whether streaming is requested (body `stream` on Chat/Responses/Anthropic; `:streamGenerateContent` on Gemini; always `false` on `count_tokens`). |
+| `claude_code_subagent` | Boolean | Matches Claude Code subagent requests detected via any of: `<CCR-SUBAGENT-MODEL>` in system prompt or first two user messages, Anthropic first system block `x-anthropic-billing-header:` containing `cc_is_subagent=true` (semicolon `k=v` or JSON), or header `X-Claude-Code-Subagent: true`/`1`. Request bodies are never modified or stripped. |
+| `system_contains` | Non-empty string | Literal substring match against extracted system prompt text across any ingress dialect. |
+| `header_present` | String or array of header names | Every listed header (must appear in `routing.allowed_headers`) is present with a non-empty trimmed value. |
+| `header` | Table `{ name = "exact_value" }` | Every listed header (must appear in `routing.allowed_headers`) equals the exact string value. Header values are never logged, stored in telemetry, or returned by explain. |
+
+### Evaluation, pre-call context-window check, headers, and telemetry
+
+- **Precedence:** Routing rules run before `[aliases]` and normal route resolution across all four generation ingresses (OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini) and `POST /v1/messages/count_tokens`. The first enabled matching rule wins and selects its `target` route name (resolved via `Snapshot.Resolve`). When no rule matches, normal `[aliases]` + `Snapshot.Resolve` runs unchanged.
+- **Context-window pre-call check:** When a matched rule's effective `context_window_check` is `"skip"` or `"refuse"`, the router looks up `limits.context_window` for the target route from the pinned snapshot's capability contract. Unknown limits are neutral. When `estimated_input_tokens > limits.context_window`:
+  - `"skip"` skips the rule (recorded in `/diagnostics/explain`) and continues evaluating subsequent rules (or falls back to normal resolution). Applies identically on generation and `count_tokens`.
+  - `"refuse"` rejects generation requests pre-I/O with HTTP 400 in the ingress's native context-overflow envelope (never embedding the heuristic estimate as a token count). On `count_tokens`, `"refuse"` does not heuristically block counting so the upstream can report an exact count.
+- **Response header:** When a routing rule matches, the router sets `X-Model-Router-Route: <rule-name>` on the response (and strips any upstream-supplied `X-Model-Router-Route`). The header is omitted when no rule matched or no rules are configured, matching `X-Model-Router-Loss`.
+- **Telemetry:** When `[telemetry]` is enabled, the matched rule's `name` is stored in the metadata-only `matched_rule` column of `requests` (empty when no rule matched). Matched header values and prompt text are never recorded.
+
 ## Capability overrides
 
 Configure sparse validated capability assertions under `[capabilities.overrides.<canonical-public-name>]`.
@@ -645,7 +733,17 @@ The translated path behaves according to these rules:
 - Reports redact configured secrets and credential-shaped text. They contain no model metadata, request bodies, headers, or session IDs.
 - Diagnostic `models` counts public canonical models.
 - When `[aliases]` is configured, the report adds an `aliases` array with each alias's target and current resolution status. See [Model aliases](#model-aliases). The key is absent otherwise.
+- When `[[routing.rules]]` is configured, the report adds a `routing_rules` integer count. The key is absent otherwise.
 - When any configured or discovered route maps to a LiteLLM snapshot entry with a `deprecation_date` in the past or within 30 days, the report adds a metadata-only `deprecations` array. The key is absent otherwise. `catalog.litellm_snapshot` reports the bundled snapshot's provenance.
+
+#### Route explanation endpoint (`GET` / `POST /diagnostics/explain`)
+
+`/diagnostics/explain` shares the exact authentication and redaction rules as `GET /diagnostics` (HTTP 403 `diagnostics_disabled` without router keys, headers-only HTTP 401 otherwise, no `?key=`, no network or filesystem I/O). Against one pinned snapshot and one clock sample, it runs the exact same rule evaluation, `[aliases]`, route resolution, dialect dispatch, and capability rendering functions as request handling:
+
+- `GET /diagnostics/explain?model=<name>&ingress=<dialect>[&user_agent=<ua>][&stream=true|false]` explains static/alias/header-free routing for `<name>`.
+- `POST /diagnostics/explain` accepts a JSON object with `model` (optional when `body.model` is present), `ingress` (`openai-chat`, `openai-responses`, `anthropic`, `gemini`, plus `chat`/`responses` shorthands; default `openai-chat`), and optional `body` (sample request JSON object), `headers` (header map; sensitive auth/cookie headers are ignored), `user_agent`, and `stream`. Unknown top-level keys return HTTP 400.
+- Returns JSON reporting `requested_model`, `ingress`, `resolved` (and `error_code`/`error_reason` on failure), `canonical_model`, `upstream_model`, `route_source`, `provider`, `provider_dialect`, `upstream_dialect`, `mode` (`native` or `translated`), `alias`, `routing` (matched rule, matched conditions, skipped rules, per-rule outcomes, and metadata-only `request_properties`), `capabilities` (effective capability contract with every fact's `source` and `kind`), and `capability_overrides`. No credentials, prompt text, or header values appear in the output.
+- The standalone CLI exposes this endpoint as `router models explain <model> [--ingress DIALECT] [--body FILE|-] [--header K=V] [--user-agent UA] [--stream] [--json]`.
 
 ### Readiness endpoint and refresh deadlines
 

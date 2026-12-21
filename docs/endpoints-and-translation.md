@@ -25,12 +25,13 @@ Gemini JSON-array stream completion waits for the closing bracket. SSE streams r
 | `GET /` | Returns the public Go executable name, build version, and endpoint index. |
 | `GET /livez`, `GET /health`, `GET /healthz` | Returns `{"status":"ok"}` with no network calls. |
 | `GET /readyz` | Returns HTTP 200 when at least one enabled named route exists, and HTTP 503 otherwise. Dynamic-only routes do not satisfy readiness. |
-| `GET /diagnostics` | Reports readiness, providers, discovery refresh state, cache outcomes, and (when configured) `[aliases]` resolution status from a pinned snapshot. Requires header authentication when router keys are configured. See [Configuration and CLI](configuration.md#diagnostics-endpoint). |
+| `GET /diagnostics` | Reports readiness, providers, discovery refresh state, cache outcomes, and (when configured) `[aliases]` resolution status and `routing_rules` count from a pinned snapshot. Requires header authentication when router keys are configured. See [Configuration and CLI](configuration.md#diagnostics-endpoint). |
+| `GET /diagnostics/explain`, `POST /diagnostics/explain` | Authenticated read-only route and capability explanation (`RTR-1`): evaluates configured `[[routing.rules]]`, `[aliases]`, route resolution, native vs. translated mode, and effective capabilities with provenance sources against one pinned snapshot without credentials or request data in the output. |
 | Any other path | Returns HTTP 404 in the closest ingress error shape. Gemini-like paths use the `google.rpc.Status` shape. |
 
 ## Ingress dispatch
 
-Route resolution first applies the router-level [`[aliases]`](configuration.md#model-aliases) table for the request's ingress endpoint, then the `global` alias table, then normal route resolution. An alias resolves to its target route, so the selected dialect, passthrough, and capability facts are the target's.
+When `[[routing.rules]]` are configured, route resolution evaluates enabled rules in config order first against the requested model scope and request properties (across all four generation ingresses and `count_tokens`). The first matching rule selects its target route name (resolved via `Snapshot.Resolve`) and emits `X-Model-Router-Route: <rule-name>` on the response without mutating request bodies beyond the normal model-alias rewrite. When no rule matches (or no rules are configured), route resolution applies the router-level [`[aliases]`](configuration.md#model-aliases) table for the request's ingress endpoint, then the `global` alias table, then normal route resolution. An alias or rule target resolves to its target route, so the selected dialect, passthrough, and capability facts are the target's.
 
 After resolving the route, the router selects native passthrough, cross-dialect translation, or rejection.
 

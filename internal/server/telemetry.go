@@ -163,6 +163,7 @@ func (s *Server) beginTelemetry(
 			Effort:             recordedEffort,
 			ServiceTier:        strings.TrimSpace(serviceTier),
 			ParamsApplied:      paramsApplied,
+			MatchedRule:        probe.MatchedRuleName(),
 			RoutingMS:          routingMS,
 			ConnectMS:          connectMS,
 			TTFTMS:             ttftMS,

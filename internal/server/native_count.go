@@ -66,12 +66,21 @@ func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 	var modelName string
 	_ = json.Unmarshal(probe["model"], &modelName)
 	snap := s.reg.Current()
-	model, prov, merr := resolveSnapshotModel(snap, config.DialectAnthropic, modelName)
+	noStream := false
+	model, prov, ruleDec, merr := resolveRequestRoute(snap, router.RouteRequest{
+		Ingress:     config.DialectAnthropic,
+		Model:       modelName,
+		Headers:     r.Header,
+		Body:        body,
+		Stream:      &noStream,
+		AllowRefuse: false,
+	})
 	if merr != nil {
 		status = merr.Status
 		s.writeIngressError(w, config.DialectAnthropic, *merr)
 		return
 	}
+	applyRouteHeader(w, ruleDec)
 	dest := prov.ResolveDialect(config.DialectAnthropic, model.Dialect)
 	if !transport.CountTokensAllowed(prov, dest) {
 		status = 400
