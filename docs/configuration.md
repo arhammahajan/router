@@ -69,6 +69,7 @@ Configure the HTTP listener, ingress authentication, limits, and timeouts in `[s
 | `header_read_timeout` | Timeout for reading request headers. |
 | `body_read_timeout` | Timeout for reading request bodies. |
 | `write_timeout` | Timeout for writing responses. |
+| `stream_keepalive_interval` | Optional interval in seconds between WHATWG SSE keepalive comments (`: keepalive\n\n`) emitted to downstream clients during long silent pauses on committed `2xx` `text/event-stream` streams. Defaults to `0` (disabled, zero wrapper overhead). Must be a finite number `>= 0`. Never commits HTTP 200 early, never writes to non-SSE or error responses, and waits for a clean SSE event boundary on native passthrough streams. |
 | `bearer_session_compat` | Enables keyless bearer session compatibility on Chat and Gemini generation ingress. Defaults to `false`. Setting this key to `true` requires zero effective ingress API keys. |
 
 `ROUTER_API_KEY` and `ROUTER_API_KEYS` supply environment variable fallback for ingress API keys. The former `MODEL_ROUTER_API_KEY` and `MODEL_ROUTER_API_KEYS` names remain supported as legacy aliases. When `auth_mode = "none"`, the router ignores those environment variables, while configured `api_keys` still conflict with `auth_mode = "none"`. When `auth_mode = "required"`, the router requires at least one effective ingress key.

@@ -947,3 +947,58 @@ func TestCountTokensTypeStrict(t *testing.T) {
 		t.Fatalf("non-boolean count_tokens must be rejected")
 	}
 }
+
+func TestServerStreamKeepaliveInterval(t *testing.T) {
+	t.Setenv("TEST_UP_KEY_M2", "dummy")
+	// Default when omitted is 0 (disabled).
+	cfg, err := Load(writeCfg(t, minimal))
+	if err != nil {
+		t.Fatalf("default config failed: %v", err)
+	}
+	if cfg.Server.StreamKeepaliveInterval != 0 {
+		t.Fatalf("default StreamKeepaliveInterval = %v, want 0", cfg.Server.StreamKeepaliveInterval)
+	}
+
+	// Valid values: 0, 0.0, int, float, max bound.
+	valid := []struct {
+		raw  string
+		want float64
+	}{
+		{"0", 0},
+		{"0.0", 0},
+		{"15", 15},
+		{"2.5", 2.5},
+		{"9223372036", 9223372036},
+	}
+	for _, tc := range valid {
+		body := strings.Replace(minimal, "allow_dynamic_routes = false",
+			"allow_dynamic_routes = false\nstream_keepalive_interval = "+tc.raw, 1)
+		c, err := Load(writeCfg(t, body))
+		if err != nil {
+			t.Fatalf("stream_keepalive_interval = %s should succeed: %v", tc.raw, err)
+		}
+		if c.Server.StreamKeepaliveInterval != tc.want {
+			t.Fatalf("stream_keepalive_interval = %s -> %v, want %v", tc.raw, c.Server.StreamKeepaliveInterval, tc.want)
+		}
+	}
+
+	// Invalid values: negative, NaN, Inf, -Inf, out-of-range, non-numeric.
+	invalid := []string{
+		"-1",
+		"-0.01",
+		"nan",
+		"inf",
+		"-inf",
+		"9223372037",
+		`"15"`,
+		"true",
+		"[]",
+	}
+	for _, raw := range invalid {
+		body := strings.Replace(minimal, "allow_dynamic_routes = false",
+			"allow_dynamic_routes = false\nstream_keepalive_interval = "+raw, 1)
+		if _, err := Load(writeCfg(t, body)); err == nil {
+			t.Fatalf("expected rejection for stream_keepalive_interval = %s", raw)
+		}
+	}
+}

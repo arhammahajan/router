@@ -244,6 +244,13 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var ka *sseKeepaliveWriter
+	if s.cfg.Server.StreamKeepaliveInterval > 0 {
+		if ka = s.newSSEKeepaliveWriter(w); ka != nil {
+			w = ka
+			defer ka.Close()
+		}
+	}
 	// Usage accounting hook, mirroring handleChat: one wrap per ingress,
 	// finished after the dispatch returns with the downstream bytes
 	// Gemini-shaped on every exit of this ingress. The fail closure keeps
@@ -255,7 +262,12 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 			call.method == "streamGenerateContent", effort, tier, start)
 		ctx = r.Context()
 		observeMatchedRule(ctx, ruleDec.RuleName)
-		defer func() { finishTelemetry(status) }()
+		defer func() {
+			if ka != nil {
+				ka.Close()
+			}
+			finishTelemetry(status)
+		}()
 	}
 	if !model.HasFallbackConfig() {
 		status = s.dispatchGeminiTarget(w, r.WithContext(ctx), model, provider, body, call, alt, snap)
