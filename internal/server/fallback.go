@@ -70,6 +70,7 @@ type fallbackCandidate struct {
 	model    *config.Model
 	prov     *config.Provider
 	resolved bool
+	healthy  bool
 	hasScore bool
 	score    string
 	sticky   bool
@@ -372,6 +373,7 @@ func (s *Server) buildFallbackCandidates(
 				model:    primaryModel,
 				prov:     primaryProv,
 				resolved: true,
+				healthy:  !snap.IsUnreachable(primaryProv.Name),
 			})
 			continue
 		}
@@ -385,6 +387,7 @@ func (s *Server) buildFallbackCandidates(
 			model:    m,
 			prov:     p,
 			resolved: true,
+			healthy:  !snap.IsUnreachable(p.Name),
 		})
 	}
 	if len(resolved) == 0 {
@@ -400,7 +403,7 @@ func (s *Server) buildFallbackCandidates(
 	// it to index 0 while preserving the strategy order of remaining targets.
 	if stickyTarget != "" {
 		for idx, cand := range resolved {
-			if cand.name == stickyTarget && (cand.prov == nil || !snap.IsUnreachable(cand.prov.Name)) {
+			if cand.name == stickyTarget && cand.healthy {
 				cand.sticky = true
 				if idx > 0 {
 					reordered := make([]fallbackCandidate, 0, len(resolved))
@@ -416,13 +419,6 @@ func (s *Server) buildFallbackCandidates(
 		}
 	}
 
-	return resolved, skipped
-}
-
-// orderCandidatesByQuota orders candidates when fallback_strategy == "quota".
-// Implemented in quota_fallback.go (Part 2); this default passthrough keeps
-// Commit 1 self-contained until the quota selector is layered on top.
-func (s *Server) orderCandidatesByQuota(snap *router.Snapshot, resolved []fallbackCandidate, skipped []attemptRecord) ([]fallbackCandidate, []attemptRecord) {
 	return resolved, skipped
 }
 

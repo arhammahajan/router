@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/arhammahajan/router/internal/capability"
@@ -42,6 +43,10 @@ type Server struct {
 	// sticky holds bounded in-memory (route, session) -> target pins for
 	// routes configured with sticky_session = true.
 	sticky *router.StickyStore
+	// quota provides already-collected in-memory telemetry quota/budget
+	// snapshots for routes with fallback_strategy = "quota".
+	quotaMu sync.RWMutex
+	quota   telemetry.QuotaSnapshotSource
 }
 
 // New builds a Server from validated config. It performs no I/O: it
