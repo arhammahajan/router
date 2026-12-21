@@ -1,0 +1,3375 @@
+{
+  "upstream_commit": "a0979709c08b4ff96189133945c02fb0b03e8c35",
+  "requests": {
+    "requests/completions/basic-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/completions/basic-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/completions/basic-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/completions/cache_control_blank_text-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/cache_control_blank_text-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/cache_control_blank_text-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/file-inline-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "messages[0].content[1].file requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/file-inline-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "messages[0].content[1].file requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/file-inline-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "messages[0].content[1].file requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/file-uri-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "messages[0].content[1].file requires a same-protocol route",
+      "ag_compare": "both_refused"
+    },
+    "requests/completions/file-uri-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "messages[0].content[1].file requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/file-uri-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "messages[0].content[1].file requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/full-\u003eanthropic": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'tool_choice' names an unknown tool",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/full-\u003egemini": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'tool_choice' names an unknown tool"
+    },
+    "requests/completions/full-\u003eresponses": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'tool_choice' names an unknown tool",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/generation-config-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/generation-config-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/generation-config-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/history-edge-cases-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/history-edge-cases-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/history-edge-cases-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "both_refused"
+    },
+    "requests/completions/image-file-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].image_url:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/image-file-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].image_url:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/image-file-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].image_url:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/image-inline-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].image_url:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/image-inline-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].image_url:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/image-inline-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].image_url:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/image-url-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].image_url:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/image-url-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].image_url:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/image-url-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].image_url:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/multi-turn-tools-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[2].name:dropped",
+        "messages[4].name:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "tool_choice(r=auto,ag=)"
+      ]
+    },
+    "requests/completions/multi-turn-tools-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[2].name:dropped",
+        "messages[4].name:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[2].tool_results",
+        "turn[4].tool_results"
+      ]
+    },
+    "requests/completions/multi-turn-tools-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[2].name:dropped",
+        "messages[4].name:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/parallel-tool-call-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/completions/parallel-tool-call-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[2].tool_results"
+      ]
+    },
+    "requests/completions/parallel-tool-call-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/completions/prompt-cache-breakpoint-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/prompt-cache-breakpoint-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/prompt-cache-breakpoint-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/reasoning-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "reasoning_effort:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/reasoning-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "reasoning_effort:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "reasoning(r=,ag=budget:2048)"
+      ]
+    },
+    "requests/completions/reasoning-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "reasoning(r=effort:medium,ag=)"
+      ]
+    },
+    "requests/completions/reasoning-adaptive-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "reasoning_effort:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "max_tokens(r=8192,ag=4096)",
+        "reasoning(r=budget:4096,ag=adaptive:high)"
+      ]
+    },
+    "requests/completions/reasoning-adaptive-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "reasoning_effort:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "reasoning(r=,ag=budget:4096)"
+      ]
+    },
+    "requests/completions/reasoning-adaptive-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/completions/reasoning_max-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "reasoning_effort:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "max_tokens(r=12288,ag=4096)",
+        "reasoning(r=budget:8192,ag=adaptive:xhigh)"
+      ]
+    },
+    "requests/completions/reasoning_max-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "reasoning_effort:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "reasoning(r=,ag=budget:8192)"
+      ]
+    },
+    "requests/completions/reasoning_max-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/completions/reasoning_replay-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/reasoning_replay-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/reasoning_replay-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/reasoning_replay_unsigned-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/reasoning_replay_unsigned-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/reasoning_replay_unsigned-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/completions/service-tier-priority-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "service_tier:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/service-tier-priority-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "service_tier:dropped"
+      ]
+    },
+    "requests/completions/service-tier-priority-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "service_tier:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/structured-output-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "response_format:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/structured-output-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "response_format:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/structured-output-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "response_format:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/tool-call-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[2].name:dropped",
+        "messages[3].name:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/completions/tool-call-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[2].name:dropped",
+        "messages[3].name:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[2].tool_results"
+      ]
+    },
+    "requests/completions/tool-call-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[2].name:dropped",
+        "messages[3].name:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[1].tool_calls"
+      ]
+    },
+    "requests/count-tokens/basic-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "requests/count-tokens/basic-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "requests/count-tokens/with_system-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "requests/count-tokens/with_system-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "requests/gemini/image-inline-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "contents[0].parts[2].fileData:dropped"
+      ]
+    },
+    "requests/gemini/image-inline-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "contents[0].parts[2].fileData:dropped"
+      ]
+    },
+    "requests/gemini/image-inline-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "contents[0].parts[2].fileData:dropped"
+      ]
+    },
+    "requests/gemini/passthrough-fields-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/gemini/passthrough-fields-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/gemini/passthrough-fields-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/gemini/structured-output-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "generationConfig.responseMimeType:dropped",
+        "generationConfig.responseSchema.propertyOrdering:dropped"
+      ]
+    },
+    "requests/gemini/structured-output-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "generationConfig.responseMimeType:dropped",
+        "generationConfig.responseSchema.propertyOrdering:dropped"
+      ]
+    },
+    "requests/gemini/structured-output-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "generationConfig.responseMimeType:dropped",
+        "generationConfig.responseSchema.propertyOrdering:dropped"
+      ]
+    },
+    "requests/gemini/text-\u003eanthropic": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'cachedContent' refers to state held by Gemini and requires a native Gemini route"
+    },
+    "requests/gemini/text-\u003echat": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'cachedContent' refers to state held by Gemini and requires a native Gemini route"
+    },
+    "requests/gemini/text-\u003eresponses": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'cachedContent' refers to state held by Gemini and requires a native Gemini route"
+    },
+    "requests/gemini/thinking-\u003eanthropic": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'generationConfig.thinkingConfig.thinkingLevel' is not a thinking level"
+    },
+    "requests/gemini/thinking-\u003echat": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'generationConfig.thinkingConfig.thinkingLevel' is not a thinking level"
+    },
+    "requests/gemini/thinking-\u003eresponses": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'generationConfig.thinkingConfig.thinkingLevel' is not a thinking level"
+    },
+    "requests/gemini/tools-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'tools[1].googleSearch' requires a same-protocol route"
+    },
+    "requests/gemini/tools-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'tools[1].googleSearch' requires a same-protocol route"
+    },
+    "requests/gemini/tools-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'tools[1].googleSearch' requires a same-protocol route"
+    },
+    "requests/messages/async_tools-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/async_tools-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/async_tools-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/basic-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/messages/basic-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/messages/basic-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/messages/cache_control-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[1].content[1]' block type \"image\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[1].content[1]' block type \"image\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[1].content[1]' block type \"image\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_dropped_blocks-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_dropped_blocks-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_dropped_blocks-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_dropped_server_tools-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_dropped_server_tools-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_dropped_server_tools-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_reasoning_prefix-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_reasoning_prefix-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_reasoning_prefix-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_responses-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[0].cache_control:dropped",
+        "system[1].cache_control:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "system"
+      ]
+    },
+    "requests/messages/cache_control_responses-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[0].cache_control:dropped",
+        "system[1].cache_control:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "system"
+      ]
+    },
+    "requests/messages/cache_control_responses-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[0].cache_control:dropped",
+        "system[1].cache_control:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/cache_control_unread_parts-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[1]' block type \"search_result\" requires a same-protocol route"
+    },
+    "requests/messages/cache_control_unread_parts-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[1]' block type \"search_result\" requires a same-protocol route"
+    },
+    "requests/messages/cache_control_unread_parts-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[1]' block type \"search_result\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/cache_control_unsupported-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[0].cache_control:dropped",
+        "system[1].cache_control:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "system"
+      ]
+    },
+    "requests/messages/cache_control_unsupported-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[0].cache_control:dropped",
+        "system[1].cache_control:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "system"
+      ]
+    },
+    "requests/messages/cache_control_unsupported-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[0].cache_control:dropped",
+        "system[1].cache_control:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/citations-\u003echat": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'messages[0].content' must be a non-empty string for system messages",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/citations-\u003egemini": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'messages[0].content' must be a non-empty string for system messages",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/citations-\u003eresponses": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'messages[0].content' must be a non-empty string for system messages",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/document-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/document-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/document-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/document_inline-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/document_inline-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/document_inline-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/document_unsupported_source-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/document_unsupported_source-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "both_refused"
+    },
+    "requests/messages/document_unsupported_source-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[0]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "both_refused"
+    },
+    "requests/messages/gpt_adaptive_thinking_with_tools-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Anthropic thinking requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/gpt_adaptive_thinking_with_tools-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Anthropic thinking requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/gpt_adaptive_thinking_with_tools-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Anthropic thinking requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/history-edge-cases-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[1]' block type \"document\" requires a same-protocol route"
+    },
+    "requests/messages/history-edge-cases-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[1]' block type \"document\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/history-edge-cases-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[0].content[1]' block type \"document\" requires a same-protocol route"
+    },
+    "requests/messages/metadata-\u003echat": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/metadata-\u003egemini": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/metadata-\u003eresponses": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/reasoning-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/reasoning-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/reasoning-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/reasoning_enabled-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "thinking:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "reasoning(r=,ag=effort:low)"
+      ]
+    },
+    "requests/messages/reasoning_enabled-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "thinking:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "reasoning(r=,ag=budget:1024)"
+      ]
+    },
+    "requests/messages/reasoning_enabled-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Anthropic thinking requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/reasoning_replay-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[1].content[0]' block type \"thinking\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/reasoning_replay-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[1].content[0]' block type \"thinking\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/reasoning_replay-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[1].content[0]' block type \"thinking\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/reasoning_unsupported_model-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Anthropic thinking requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/reasoning_unsupported_model-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Anthropic thinking requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/reasoning_unsupported_model-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Anthropic thinking requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/responses_agent_subset-\u003echat": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/responses_agent_subset-\u003egemini": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "both_refused"
+    },
+    "requests/messages/responses_agent_subset-\u003eresponses": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/server_tools-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Tool type \"web_search_20250305\" has no Chat bridge mapping; ordinary function tools only",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/server_tools-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Tool type \"web_search_20250305\" has no Gemini bridge mapping; ordinary function tools only",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/server_tools-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Tool type \"web_search_20250305\" has no Responses bridge mapping; ordinary function tools only",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/speed-fast-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "speed:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/speed-fast-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "speed:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/speed-fast-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "speed:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/stop_sequences-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "top_k:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/stop_sequences-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "top_k:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/stop_sequences-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "stop_sequences:dropped",
+        "top_k:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/structured-output-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "output_config:dropped",
+        "top_k:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "reasoning(r=,ag=effort:high)"
+      ]
+    },
+    "requests/messages/structured-output-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "output_config:dropped",
+        "top_k:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "reasoning(r=,ag=budget:4096)"
+      ]
+    },
+    "requests/messages/structured-output-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "output_config:dropped",
+        "top_k:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "reasoning(r=,ag=effort:high)"
+      ]
+    },
+    "requests/messages/system_message-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].cache_control:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[0].text"
+      ]
+    },
+    "requests/messages/system_message-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].cache_control:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[0].text"
+      ]
+    },
+    "requests/messages/system_message-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].cache_control:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/system_message_mid_conversation-\u003echat": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'messages[0].content' must be a non-empty string for system messages",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/system_message_mid_conversation-\u003egemini": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'messages[0].content' must be a non-empty string for system messages",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/system_message_mid_conversation-\u003eresponses": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'messages[0].content' must be a non-empty string for system messages",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/system_message_single_block-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].cache_control:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[0].text"
+      ]
+    },
+    "requests/messages/system_message_single_block-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].cache_control:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[0].text"
+      ]
+    },
+    "requests/messages/system_message_single_block-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[0].content[1].cache_control:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/tool_history_without_tools-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/messages/tool_history_without_tools-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[1].tool_results"
+      ]
+    },
+    "requests/messages/tool_history_without_tools-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/messages/tool_reference-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[2].content[0].content[0]' block type \"tool_reference\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/tool_reference-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[2].content[0].content[0]' block type \"tool_reference\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/tool_reference-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[2].content[0].content[0]' block type \"tool_reference\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/tool_result_empty-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/messages/tool_result_empty-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[2].tool_results"
+      ]
+    },
+    "requests/messages/tool_result_empty-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/messages/tool_result_error-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[2].content[0].is_error:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/tool_result_error-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[2].content[0].is_error:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[2].tool_results"
+      ]
+    },
+    "requests/messages/tool_result_error-\u003eresponses": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "messages[2].content[0].is_error:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/tool_result_image-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[2].content[0].content[1]' block type \"image\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/tool_result_image-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[2].content[0].content[1]' block type \"image\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/tool_result_image-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[2].content[0].content[1]' block type \"image\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/tool_result_unknown_part-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[2].content[0].content[1]' block type \"future_block\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/tool_result_unknown_part-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[2].content[0].content[1]' block type \"future_block\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/tool_result_unknown_part-\u003eresponses": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'messages[2].content[0].content[1]' block type \"future_block\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/tools-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "tools[1].strict:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/tools-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "tools[1].strict:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/messages/tools-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/messages/unknown_content-\u003echat": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'messages[0].content' must be a non-empty string for system messages",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/unknown_content-\u003egemini": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'messages[0].content' must be a non-empty string for system messages",
+      "ag_compare": "router_refused"
+    },
+    "requests/messages/unknown_content-\u003eresponses": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'messages[0].content' must be a non-empty string for system messages",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/assistant-history-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/responses/assistant-history-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/responses/assistant-history-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/responses/assistant-text-then-call-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/responses/assistant-text-then-call-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/assistant-text-then-call-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/async_tools-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/responses/async_tools-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/async_tools-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/basic-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/responses/basic-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/responses/basic-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/responses/cache_control-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/responses/cache_control-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/cache_control-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/cache_control_tool_outputs-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[1].output:approximated",
+        "input[2]:approximated",
+        "input[3].output:approximated"
+      ],
+      "ag_compare": "ag_error"
+    },
+    "requests/responses/cache_control_tool_outputs-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[1].output:approximated",
+        "input[2]:approximated",
+        "input[3].output:approximated"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[2].tool_calls"
+      ]
+    },
+    "requests/responses/cache_control_tool_outputs-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[1].output:approximated",
+        "input[2]:approximated",
+        "input[3].output:approximated"
+      ]
+    },
+    "requests/responses/codex-assistant-history-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/codex-assistant-history-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/codex-assistant-history-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/custom-tool-history-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[1]:approximated",
+        "tools[0]:approximated"
+      ]
+    },
+    "requests/responses/custom-tool-history-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[1]:approximated",
+        "tools[0]:approximated"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[1].tool_calls",
+        "tools(r=1,ag=0)"
+      ]
+    },
+    "requests/responses/custom-tool-history-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[1]:approximated",
+        "tools[0]:approximated"
+      ],
+      "ag_compare": "ag_error"
+    },
+    "requests/responses/developer-between-tool-results-\u003eanthropic": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'input[8].call_id' must be a nonempty string"
+    },
+    "requests/responses/developer-between-tool-results-\u003echat": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'input[8].call_id' must be a nonempty string"
+    },
+    "requests/responses/developer-between-tool-results-\u003egemini": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'input[8].call_id' must be a nonempty string"
+    },
+    "requests/responses/empty-message-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[0].role:approximated"
+      ]
+    },
+    "requests/responses/empty-message-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[0].role:approximated"
+      ]
+    },
+    "requests/responses/empty-message-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[0].role:approximated"
+      ]
+    },
+    "requests/responses/empty-tools-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "requests/responses/empty-tools-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "requests/responses/empty-tools-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "parallel_tool_calls:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "tool_choice(r=,ag=auto)"
+      ]
+    },
+    "requests/responses/history-edge-cases-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'input[1]'.content[1] file inputs require a same-protocol route"
+    },
+    "requests/responses/history-edge-cases-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'input[1]'.content[1] file inputs require a same-protocol route"
+    },
+    "requests/responses/history-edge-cases-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'input[1]'.content[1] file inputs require a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/history-edge-cases-stateless-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/history-edge-cases-stateless-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/responses/history-edge-cases-stateless-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Unsupported or invalid request field for translation"
+    },
+    "requests/responses/input-images-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "'input[0]'.content[1].input_image:dropped",
+        "'input[1]'.content[0].input_image:dropped"
+      ]
+    },
+    "requests/responses/input-images-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "'input[0]'.content[1].input_image:dropped",
+        "'input[1]'.content[0].input_image:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/input-images-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "'input[0]'.content[1].input_image:dropped",
+        "'input[1]'.content[0].input_image:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn_count(r=2,ag=1)"
+      ]
+    },
+    "requests/responses/input-list-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'input[1]' block type \"reasoning\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/input-list-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'input[1]' block type \"reasoning\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/input-list-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'input[1]' block type \"reasoning\" requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/input-media-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'input[0]'.content[2] file inputs require a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/input-media-\u003echat": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'input[0]'.content[2] file inputs require a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/input-media-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'input[0]'.content[2] file inputs require a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/instructions-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "service_tier:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/instructions-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "service_tier:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/instructions-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "service_tier:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/namespace-tools-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "'tools[2].strict' true requires a same-protocol route; Anthropic strict guarantees are not reviewed",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/namespace-tools-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "tools[0].description:dropped",
+        "tools[1].description:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[1].tool_calls",
+        "turn[3].tool_calls",
+        "tools(r=3,ag=3)"
+      ]
+    },
+    "requests/responses/namespace-tools-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "tools[0].description:dropped",
+        "tools[1].description:dropped",
+        "tools[2].strict:dropped"
+      ],
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[1].tool_calls",
+        "turn[2].tool_results",
+        "turn[3].tool_calls",
+        "turn[4].tool_results",
+        "tools(r=3,ag=3)"
+      ]
+    },
+    "requests/responses/namespace-tools-long-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "requests/responses/namespace-tools-long-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[1].tool_calls"
+      ]
+    },
+    "requests/responses/namespace-tools-long-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "turn[1].tool_calls",
+        "turn[2].tool_results"
+      ]
+    },
+    "requests/responses/parallel-tool-call-\u003eanthropic": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'input[3].arguments' must be valid JSON",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/parallel-tool-call-\u003echat": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'input[3].arguments' must be valid JSON",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/parallel-tool-call-\u003egemini": {
+      "strict": "refused:400:invalid_request",
+      "lossy": "refused:400:invalid_request",
+      "reason": "'input[3].arguments' must be valid JSON",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/previous-response-id-\u003eanthropic": {
+      "strict": "refused:400:unsupported_responses_state",
+      "lossy": "refused:400:unsupported_responses_state",
+      "reason": "Responses conversation state requires a same-protocol route; the bridge is stateless",
+      "ag_compare": "both_refused"
+    },
+    "requests/responses/previous-response-id-\u003echat": {
+      "strict": "refused:400:unsupported_responses_state",
+      "lossy": "refused:400:unsupported_responses_state",
+      "reason": "Responses conversation state requires a same-protocol route; the bridge is stateless",
+      "ag_compare": "both_refused"
+    },
+    "requests/responses/previous-response-id-\u003egemini": {
+      "strict": "refused:400:unsupported_responses_state",
+      "lossy": "refused:400:unsupported_responses_state",
+      "reason": "Responses conversation state requires a same-protocol route; the bridge is stateless",
+      "ag_compare": "both_refused"
+    },
+    "requests/responses/reasoning-effort-minimal-\u003eanthropic": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Responses reasoning requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/reasoning-effort-minimal-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "reasoning.summary:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/reasoning-effort-minimal-\u003egemini": {
+      "strict": "refused:400:invalid_generation_parameter",
+      "lossy": "refused:400:invalid_generation_parameter",
+      "reason": "Responses reasoning requires a same-protocol route",
+      "ag_compare": "router_refused"
+    },
+    "requests/responses/reasoning-effort-none-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "requests/responses/reasoning-effort-none-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "reasoning(r=effort:none,ag=)"
+      ]
+    },
+    "requests/responses/reasoning-effort-none-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "reasoning.effort:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/structured-output-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "text:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/structured-output-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "text:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/structured-output-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "text:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/structured-output-json-object-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "text:dropped"
+      ]
+    },
+    "requests/responses/structured-output-json-object-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "text:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/structured-output-json-object-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "text:dropped"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/system-roles-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[1].role:approximated",
+        "input[3].role:approximated"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/system-roles-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[1].role:approximated",
+        "input[3].role:approximated"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/system-roles-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "input[1].role:approximated",
+        "input[3].role:approximated"
+      ],
+      "ag_compare": "match"
+    },
+    "requests/responses/tool-choice-dropped-tool-\u003eanthropic": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "tools[0]:approximated"
+      ]
+    },
+    "requests/responses/tool-choice-dropped-tool-\u003echat": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "tools[0]:approximated"
+      ],
+      "ag_compare": "ag_error"
+    },
+    "requests/responses/tool-choice-dropped-tool-\u003egemini": {
+      "strict": "refused:400:translation_loss",
+      "lossy": "ok",
+      "losses": [
+        "tools[0]:approximated"
+      ],
+      "ag_compare": "ag_error"
+    }
+  },
+  "responses": {
+    "response/anthropic/basic-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/basic-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/basic-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/guardrails-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/anthropic/guardrails-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/anthropic/guardrails-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/anthropic/iterations-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/iterations-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/iterations-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/max_tokens-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/max_tokens-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/max_tokens-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/multiple_text_blocks-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/multiple_text_blocks-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/multiple_text_blocks-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/namespace-tools-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/anthropic/namespace-tools-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/anthropic/namespace-tools-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "tool_calls(r=3,ag=3)"
+      ]
+    },
+    "response/anthropic/redacted_thinking-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "match"
+    },
+    "response/anthropic/redacted_thinking-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/redacted_thinking-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "match"
+    },
+    "response/anthropic/refusal-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/anthropic/refusal-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream stop reason has no Gemini representation"
+    },
+    "response/anthropic/refusal-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/anthropic/thinking-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/thinking-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/thinking-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/tool-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/tool-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/tool-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/audio-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/audio-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/audio-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/basic-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/basic-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/completions/basic-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/cache_write-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no anthropic representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/cache_write-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no gemini representation"
+    },
+    "response/completions/cache_write-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/content_filter-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/content_filter-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/completions/content_filter-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/custom_tool_call-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/custom_tool_call-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/custom_tool_call-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/gemini_thinking-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/gemini_thinking-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/gemini_thinking-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/gemini_with_completion_tokens-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/gemini_with_completion_tokens-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/gemini_with_completion_tokens-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/gemini_zero_completion_tokens-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/gemini_zero_completion_tokens-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/gemini_zero_completion_tokens-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/guardrails-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/guardrails-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/guardrails-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/missing_model-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/missing_model-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/missing_model-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/mistral_reasoning-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/mistral_reasoning-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/mistral_reasoning-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/multiple_choices-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned multiple choices with no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/multiple_choices-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned multiple choices with no representation"
+    },
+    "response/completions/multiple_choices-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned multiple choices with no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/namespace-tools-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/namespace-tools-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/namespace-tools-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/openrouter_reasoning-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/openrouter_reasoning-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/openrouter_reasoning-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/reasoning-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/reasoning-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/reasoning-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/reasoning_omitted-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/reasoning_omitted-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/reasoning_omitted-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/refusal-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "stop_reason(r=stop,ag=refusal)"
+      ]
+    },
+    "response/completions/refusal-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.choices[0].message.refusal\" has no gemini representation"
+    },
+    "response/completions/refusal-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/stop_sequence-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stop_sequence-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/stop_sequence-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/tool_call-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/tool_call-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/completions/tool_call-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/tool_call_finish_stop-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/tool_call_finish_stop-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/completions/tool_call_finish_stop-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/truncated_tool_call-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.choices[0].message.tool_calls\" has no anthropic representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/truncated_tool_call-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/completions/truncated_tool_call-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.choices[0].message.tool_calls\" has no responses representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/basic-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/basic-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/basic-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/responses/content_filter-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
+      "reason": "Upstream response feature \"response.usage.reasoning_tokens\" has no anthropic representation",
+      "ag_compare": "match"
+    },
+    "response/responses/content_filter-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no chat representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/content_filter-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no gemini representation"
+    },
+    "response/responses/context_window-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/context_window-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/context_window-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/responses/custom-tool-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.output.custom_tool_call\" has no anthropic representation"
+    },
+    "response/responses/custom-tool-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/responses/custom-tool-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.output.custom_tool_call\" has no gemini representation"
+    },
+    "response/responses/empty_tool_call-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
+      "reason": "Upstream response feature \"response.usage.reasoning_tokens\" has no anthropic representation",
+      "ag_compare": "match"
+    },
+    "response/responses/empty_tool_call-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no chat representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/empty_tool_call-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no gemini representation"
+    },
+    "response/responses/failed-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response reported an error",
+      "ag_compare": "both_refused"
+    },
+    "response/responses/failed-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response reported an error",
+      "ag_compare": "both_refused"
+    },
+    "response/responses/failed-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response reported an error"
+    },
+    "response/responses/guardrails-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/responses/guardrails-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/responses/guardrails-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/responses/incomplete_no_details-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/incomplete_no_details-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/incomplete_no_details-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/responses/max_tokens-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
+      "reason": "Upstream response feature \"response.usage.reasoning_tokens\" has no anthropic representation",
+      "ag_compare": "match"
+    },
+    "response/responses/max_tokens-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no chat representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/max_tokens-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no gemini representation"
+    },
+    "response/responses/reasoning-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/reasoning-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/reasoning-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/responses/tool-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/tool-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/tool-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/responses/truncated_tool_call-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/truncated_tool_call-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/truncated_tool_call-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/vertex-gemini/basic-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/vertex-gemini/basic-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/vertex-gemini/basic-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/vertex-gemini/blocked-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/blocked-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/blocked-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/guardrails-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/vertex-gemini/guardrails-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/vertex-gemini/guardrails-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/vertex-gemini/max_tokens-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/vertex-gemini/max_tokens-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/vertex-gemini/max_tokens-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/vertex-gemini/multiple_candidates-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned multiple choices with no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/multiple_candidates-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned multiple choices with no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/multiple_candidates-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned multiple choices with no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/reasoning-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/reasoning-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/reasoning-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/tool-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/vertex-gemini/tool-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/vertex-gemini/tool-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    }
+  },
+  "streams": {
+    "response/anthropic/stream_basic-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_basic-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/stream_basic-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_error-\u003echat": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream stream reported an error",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_error-\u003egemini": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream stream reported an error"
+    },
+    "response/anthropic/stream_error-\u003eresponses": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream stream reported an error",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_iterations-\u003echat": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_iterations-\u003egemini": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/stream_iterations-\u003eresponses": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_message_delta_usage-\u003echat": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_message_delta_usage-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/stream_message_delta_usage-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_thinking-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_thinking-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/stream_thinking-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_thinking_parallel_tools-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_thinking_parallel_tools-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/stream_thinking_parallel_tools-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_tool-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/anthropic/stream_tool-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/anthropic/stream_tool-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/anthropic/stream_tool_empty_args-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/anthropic/stream_tool_empty_args-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/anthropic/stream_tool_empty_args-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/anthropic/stream_truncated_tool-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/anthropic/stream_truncated_tool-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/anthropic/stream_truncated_tool-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/namespace-tools-stream-\u003eanthropic": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/namespace-tools-stream-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/namespace-tools-stream-\u003eresponses": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/stream-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-azure_prompt_filter-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-azure_prompt_filter-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/stream-azure_prompt_filter-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-content_filter-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/stream-content_filter-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/completions/stream-content_filter-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "known_difference",
+      "ag_diffs": [
+        "stop_reason(r=content_filter,ag=failed)"
+      ]
+    },
+    "response/completions/stream-copilot_finish_reason_error-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream stop reason has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-copilot_finish_reason_error-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream stop reason has no representation"
+    },
+    "response/completions/stream-copilot_finish_reason_error-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream stop reason has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-gemini_thinking-\u003eanthropic": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-gemini_thinking-\u003egemini": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/completions/stream-gemini_thinking-\u003eresponses": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-gemini_tool_signature-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-gemini_tool_signature-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/stream-gemini_tool_signature-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-length-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-length-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/stream-length-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-parallel_tool_calls-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-parallel_tool_calls-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/stream-parallel_tool_calls-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-truncated_tool_call-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-truncated_tool_call-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/stream-truncated_tool_call-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-vllm_reasoning-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream-vllm_reasoning-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/stream-vllm_reasoning-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream_mistral_reasoning-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream_mistral_reasoning-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/completions/stream_mistral_reasoning-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/completions/stream_tool_empty_content-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/completions/stream_tool_empty_content-\u003egemini": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/completions/stream_tool_empty_content-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/responses/stream-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/responses/stream-content_filter-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
+      "reason": "Upstream response feature \"response.usage.reasoning_tokens\" has no anthropic representation",
+      "ag_compare": "match"
+    },
+    "response/responses/stream-content_filter-\u003echat": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no chat representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-content_filter-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no gemini representation"
+    },
+    "response/responses/stream-context_window-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-context_window-\u003echat": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-context_window-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/responses/stream-custom-tool-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-custom-tool-\u003echat": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-custom-tool-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/responses/stream-error-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream stream reported an error",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-error-\u003echat": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream stream reported an error",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-error-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream stream reported an error"
+    },
+    "response/responses/stream-failed-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream stream sent a delta for an unknown block",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-failed-\u003echat": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream stream sent a delta for an unknown block",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-failed-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream stream sent a delta for an unknown block"
+    },
+    "response/responses/stream-image-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-image-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-image-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/responses/stream-incomplete_no_details-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-incomplete_no_details-\u003echat": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-incomplete_no_details-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/responses/stream-max_tokens-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
+      "reason": "Upstream response feature \"response.usage.reasoning_tokens\" has no anthropic representation",
+      "ag_compare": "match"
+    },
+    "response/responses/stream-max_tokens-\u003echat": {
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no chat representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-max_tokens-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.usage.cache_creation_input_tokens\" has no gemini representation"
+    },
+    "response/responses/stream-reasoning-tools-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-reasoning-tools-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-reasoning-tools-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/responses/stream-refusal-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-refusal-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-refusal-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/responses/stream-refusal-final-only-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-refusal-final-only-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-refusal-final-only-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/responses/stream-truncated_tool_call-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-truncated_tool_call-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/responses/stream-truncated_tool_call-\u003egemini": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/vertex-gemini/stream_max_tokens-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/vertex-gemini/stream_max_tokens-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/stream_max_tokens-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/vertex-gemini/stream_safety-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/vertex-gemini/stream_safety-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/stream_safety-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream returned an invalid response"
+    },
+    "response/vertex-gemini/stream_thinking_tools-\u003eanthropic": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/vertex-gemini/stream_thinking_tools-\u003echat": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation",
+      "ag_compare": "router_refused"
+    },
+    "response/vertex-gemini/stream_thinking_tools-\u003eresponses": {
+      "strict": "refused:502:upstream_response_invalid",
+      "lossy": "refused:502:upstream_response_invalid",
+      "reason": "Upstream response feature has no representation"
+    },
+    "response/vertex-gemini/stream_tool-\u003eanthropic": {
+      "strict": "ok",
+      "lossy": "ok"
+    },
+    "response/vertex-gemini/stream_tool-\u003echat": {
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
+    },
+    "response/vertex-gemini/stream_tool-\u003eresponses": {
+      "strict": "ok",
+      "lossy": "ok"
+    }
+  }
+}
