@@ -39,6 +39,23 @@ func (s *Server) quotaSource() telemetry.QuotaSnapshotSource {
 // candidate is skipped — in which case all candidates are returned in their
 // configured order with healthy=false (so sticky sessions will not override
 // the configured fallback order on an exhausted target).
+func (s *Server) quotaInputs() (
+	snaps []telemetry.TargetSnapshot,
+	rateLimits map[string]telemetry.RateLimitObservation,
+	budgets map[string]config.ProviderBudget,
+) {
+	if src := s.quotaSource(); src != nil {
+		snaps = src.QuotaSnapshots()
+	}
+	if s.tel != nil {
+		rateLimits = s.tel.RateLimits()
+	}
+	if s.cfg != nil && s.cfg.Telemetry != nil {
+		budgets = s.cfg.Telemetry.Budgets
+	}
+	return snaps, rateLimits, budgets
+}
+
 func (s *Server) orderCandidatesByQuota(
 	snap *router.Snapshot,
 	resolved []fallbackCandidate,
@@ -48,18 +65,7 @@ func (s *Server) orderCandidatesByQuota(
 		return resolved, skipped
 	}
 
-	var snaps []telemetry.TargetSnapshot
-	if src := s.quotaSource(); src != nil {
-		snaps = src.QuotaSnapshots()
-	}
-	var rateLimits map[string]telemetry.RateLimitObservation
-	if s.tel != nil {
-		rateLimits = s.tel.RateLimits()
-	}
-	var budgets map[string]config.ProviderBudget
-	if s.cfg != nil && s.cfg.Telemetry != nil {
-		budgets = s.cfg.Telemetry.Budgets
-	}
+	snaps, rateLimits, budgets := s.quotaInputs()
 
 	providers := make([]string, len(resolved))
 	unreachable := make([]bool, len(resolved))

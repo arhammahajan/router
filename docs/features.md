@@ -49,9 +49,12 @@ dispatch, and capability contract functions as request handling.
 It reports the requested name, any matched or skipped routing rules and which
 conditions held, any matched alias and scope, the canonical route, upstream
 model ID, selected provider, upstream dialect, native vs. translated mode,
-effective capabilities with every fact's provenance source and kind, operator
-overrides, and explicit failure reasons when resolution fails — with no
-credentials, prompt text, or header values in the output.
+fallback configuration (strategy, sticky-session settings, first-byte timeout
+fallback, resolved targets and context-window targets, health, and live quota
+scores for `strategy = "quota"`), effective capabilities with every fact's
+provenance source and kind, operator overrides, and explicit failure reasons
+when resolution fails — with no credentials, prompt text, or header values in
+the output.
 [TUIOS config origin](https://github.com/Gaurav-Gosain/tuios/blob/main/docs/CONFIGURATION.md#find-where-a-key-comes-from) ·
 [route resolution](../internal/router/snapshot.go) ·
 [routing rules & explain](../internal/router/explain.go) ·

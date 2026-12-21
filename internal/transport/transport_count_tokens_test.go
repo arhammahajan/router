@@ -48,50 +48,63 @@ func TestCountTokensEnabledOptInForNonAnthropic(t *testing.T) {
 
 func TestCountTokensAllowedTwoGate(t *testing.T) {
 	cases := []struct {
-		name           string
-		defaultDialect string
-		baseURL        string
-		flag           *bool
-		dest           string
-		want           bool
+		name              string
+		defaultDialect    string
+		supportedDialects []string
+		baseURL           string
+		flag              *bool
+		dest              string
+		want              bool
 	}{
 		// First-party Anthropic auto-detection must NOT grant non-Anthropic overrides.
-		{"anthropic first-party native", config.DialectAnthropic, "https://api.anthropic.com", nil, config.DialectAnthropic, true},
-		{"anthropic first-party override responses", config.DialectAnthropic, "https://api.anthropic.com", nil, config.DialectOpenAIResponses, false},
-		{"anthropic first-party override gemini", config.DialectAnthropic, "https://api.anthropic.com", nil, config.DialectGemini, false},
-		{"anthropic first-party override chat", config.DialectAnthropic, "https://api.anthropic.com", nil, config.DialectOpenAIChat, false},
+		{"anthropic first-party native", config.DialectAnthropic, nil, "https://api.anthropic.com", nil, config.DialectAnthropic, true},
+		{"anthropic first-party override responses", config.DialectAnthropic, nil, "https://api.anthropic.com", nil, config.DialectOpenAIResponses, false},
+		{"anthropic first-party override gemini", config.DialectAnthropic, nil, "https://api.anthropic.com", nil, config.DialectGemini, false},
+		{"anthropic first-party override chat", config.DialectAnthropic, nil, "https://api.anthropic.com", nil, config.DialectOpenAIChat, false},
 
-		// Explicit true allows supported destinations, refuses chat.
-		{"anthropic true -> responses", config.DialectAnthropic, "https://gw.example", boolPtr(true), config.DialectOpenAIResponses, true},
-		{"anthropic true -> gemini", config.DialectAnthropic, "https://gw.example", boolPtr(true), config.DialectGemini, true},
-		{"anthropic true -> chat", config.DialectAnthropic, "https://gw.example", boolPtr(true), config.DialectOpenAIChat, false},
-		{"responses true -> responses", config.DialectOpenAIResponses, "https://gw.example/v1", boolPtr(true), config.DialectOpenAIResponses, true},
-		{"responses true -> gemini", config.DialectOpenAIResponses, "https://gw.example/v1", boolPtr(true), config.DialectGemini, true},
-		{"responses true -> anthropic", config.DialectOpenAIResponses, "https://gw.example/v1", boolPtr(true), config.DialectAnthropic, true},
-		{"responses true -> chat", config.DialectOpenAIResponses, "https://gw.example/v1", boolPtr(true), config.DialectOpenAIChat, false},
-		{"gemini true -> gemini", config.DialectGemini, "https://gw.example", boolPtr(true), config.DialectGemini, true},
-		{"gemini true -> responses", config.DialectGemini, "https://gw.example", boolPtr(true), config.DialectOpenAIResponses, true},
-		{"gemini true -> chat", config.DialectGemini, "https://gw.example", boolPtr(true), config.DialectOpenAIChat, false},
+		// Explicit true allows the provider's own default dialect and refuses chat.
+		{"anthropic true -> anthropic", config.DialectAnthropic, []string{config.DialectAnthropic}, "https://gw.example", boolPtr(true), config.DialectAnthropic, true},
+		{"responses true -> responses", config.DialectOpenAIResponses, []string{config.DialectOpenAIResponses}, "https://gw.example/v1", boolPtr(true), config.DialectOpenAIResponses, true},
+		{"gemini true -> gemini", config.DialectGemini, []string{config.DialectGemini}, "https://gw.example", boolPtr(true), config.DialectGemini, true},
+
+		// KB-8: single-dialect providers with count_tokens = true must NOT authorize
+		// route-level overrides to other dialects they do not natively support.
+		{"anthropic true -> responses refused", config.DialectAnthropic, []string{config.DialectAnthropic}, "https://gw.example", boolPtr(true), config.DialectOpenAIResponses, false},
+		{"anthropic true -> gemini refused", config.DialectAnthropic, []string{config.DialectAnthropic}, "https://gw.example", boolPtr(true), config.DialectGemini, false},
+		{"anthropic true -> chat refused", config.DialectAnthropic, []string{config.DialectAnthropic}, "https://gw.example", boolPtr(true), config.DialectOpenAIChat, false},
+		{"responses true -> gemini refused", config.DialectOpenAIResponses, []string{config.DialectOpenAIResponses}, "https://gw.example/v1", boolPtr(true), config.DialectGemini, false},
+		{"responses true -> anthropic refused", config.DialectOpenAIResponses, []string{config.DialectOpenAIResponses}, "https://gw.example/v1", boolPtr(true), config.DialectAnthropic, false},
+		{"responses true -> chat refused", config.DialectOpenAIResponses, []string{config.DialectOpenAIResponses}, "https://gw.example/v1", boolPtr(true), config.DialectOpenAIChat, false},
+		{"gemini true -> responses refused", config.DialectGemini, []string{config.DialectGemini}, "https://gw.example", boolPtr(true), config.DialectOpenAIResponses, false},
+		{"gemini true -> anthropic refused", config.DialectGemini, []string{config.DialectGemini}, "https://gw.example", boolPtr(true), config.DialectAnthropic, false},
+		{"gemini true -> chat refused", config.DialectGemini, []string{config.DialectGemini}, "https://gw.example", boolPtr(true), config.DialectOpenAIChat, false},
+
+		// Multi-dialect providers authorize only natively supported counting dialects.
+		{"multi-dialect anthropic+responses true -> anthropic", config.DialectAnthropic, []string{config.DialectAnthropic, config.DialectOpenAIResponses}, "https://gw.example", boolPtr(true), config.DialectAnthropic, true},
+		{"multi-dialect anthropic+responses true -> responses", config.DialectAnthropic, []string{config.DialectAnthropic, config.DialectOpenAIResponses}, "https://gw.example", boolPtr(true), config.DialectOpenAIResponses, true},
+		{"multi-dialect anthropic+responses true -> gemini refused", config.DialectAnthropic, []string{config.DialectAnthropic, config.DialectOpenAIResponses}, "https://gw.example", boolPtr(true), config.DialectGemini, false},
+		{"multi-dialect anthropic+responses true -> chat refused", config.DialectAnthropic, []string{config.DialectAnthropic, config.DialectOpenAIResponses}, "https://gw.example", boolPtr(true), config.DialectOpenAIChat, false},
 
 		// Hard disable and omitted on non-Anthropic refuse all destinations.
-		{"responses false -> responses", config.DialectOpenAIResponses, "https://gw.example/v1", boolPtr(false), config.DialectOpenAIResponses, false},
-		{"responses nil -> responses", config.DialectOpenAIResponses, "https://gw.example/v1", nil, config.DialectOpenAIResponses, false},
-		{"gemini false -> gemini", config.DialectGemini, "https://gw.example", boolPtr(false), config.DialectGemini, false},
-		{"gemini nil -> gemini", config.DialectGemini, "https://gw.example", nil, config.DialectGemini, false},
+		{"responses false -> responses", config.DialectOpenAIResponses, nil, "https://gw.example/v1", boolPtr(false), config.DialectOpenAIResponses, false},
+		{"responses nil -> responses", config.DialectOpenAIResponses, nil, "https://gw.example/v1", nil, config.DialectOpenAIResponses, false},
+		{"gemini false -> gemini", config.DialectGemini, nil, "https://gw.example", boolPtr(false), config.DialectGemini, false},
+		{"gemini nil -> gemini", config.DialectGemini, nil, "https://gw.example", nil, config.DialectGemini, false},
 
 		// Chat provider refuses all overrides.
-		{"chat nil -> responses", config.DialectOpenAIChat, "https://gw.example/v1", nil, config.DialectOpenAIResponses, false},
-		{"chat nil -> gemini", config.DialectOpenAIChat, "https://gw.example/v1", nil, config.DialectGemini, false},
-		{"chat nil -> anthropic", config.DialectOpenAIChat, "https://gw.example/v1", nil, config.DialectAnthropic, false},
-		{"chat true -> responses", config.DialectOpenAIChat, "https://gw.example/v1", boolPtr(true), config.DialectOpenAIResponses, false},
+		{"chat nil -> responses", config.DialectOpenAIChat, nil, "https://gw.example/v1", nil, config.DialectOpenAIResponses, false},
+		{"chat nil -> gemini", config.DialectOpenAIChat, nil, "https://gw.example/v1", nil, config.DialectGemini, false},
+		{"chat nil -> anthropic", config.DialectOpenAIChat, nil, "https://gw.example/v1", nil, config.DialectAnthropic, false},
+		{"chat true -> responses", config.DialectOpenAIChat, nil, "https://gw.example/v1", boolPtr(true), config.DialectOpenAIResponses, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &config.Provider{
-				Name:           "p",
-				DefaultDialect: tc.defaultDialect,
-				BaseURL:        tc.baseURL,
-				CountTokens:    tc.flag,
+				Name:              "p",
+				DefaultDialect:    tc.defaultDialect,
+				SupportedDialects: tc.supportedDialects,
+				BaseURL:           tc.baseURL,
+				CountTokens:       tc.flag,
 			}
 			if got := CountTokensAllowed(p, tc.dest); got != tc.want {
 				t.Fatalf("CountTokensAllowed(%s, dest=%s) = %v, want %v", tc.defaultDialect, tc.dest, got, tc.want)

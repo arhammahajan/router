@@ -3,8 +3,12 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/provider"
 )
 
 func TestValidCountTokensShapes(t *testing.T) {
@@ -101,5 +105,55 @@ func TestCountTokensNonAnthropicRouteRefused(t *testing.T) {
 	defer h.mu.Unlock()
 	if h.calls != 0 {
 		t.Fatalf("refused count must not dial upstream, got %d calls", h.calls)
+	}
+}
+
+func TestNativeCountTokensUsesProviderPluginEndpoint(t *testing.T) {
+	var gotPath string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"input_tokens":33}`))
+	}))
+	defer up.Close()
+
+	enabled := true
+	cfg := &config.Config{
+		Server: config.Server{
+			Host:              "127.0.0.1",
+			AuthMode:          "none",
+			MaxBodyBytes:      1 << 20,
+			MaxConnections:    8,
+			MaxGenerations:    8,
+			HeaderReadTimeout: 5,
+			BodyReadTimeout:   5,
+			WriteTimeout:      5,
+		},
+		Retry: config.Retry{MaxAttempts: 1, Deadline: 10},
+		Providers: map[string]*config.Provider{
+			"bf": {
+				Name:           "bf",
+				Kind:           provider.KindBifrost,
+				DefaultDialect: config.DialectAnthropic,
+				BaseURL:        up.URL + "/v1",
+				APIKey:         "bf-secret",
+				CountTokens:    &enabled,
+			},
+		},
+		Models: []config.Model{
+			{Name: "bf-claude", Provider: "bf", Upstream: "claude-sonnet-4-5"},
+		},
+	}
+	srv := New(cfg)
+	routerSrv := httptest.NewServer(srv.Handler())
+	defer routerSrv.Close()
+
+	status, _, data := postNative(t, routerSrv.URL+"/v1/messages/count_tokens",
+		`{"model":"bf-claude","messages":[{"role":"user","content":"Hi"}]}`, nil)
+	if status != 200 || string(data) != `{"input_tokens":33}` {
+		t.Fatalf("status=%d body=%s, want 200 {\"input_tokens\":33}", status, data)
+	}
+	if gotPath != "/anthropic/v1/messages/count_tokens" {
+		t.Fatalf("native count_tokens used path %q, want /anthropic/v1/messages/count_tokens", gotPath)
 	}
 }

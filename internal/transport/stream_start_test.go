@@ -679,3 +679,246 @@ func TestStreamStartEmbeddedErrorIsClassified(t *testing.T) {
 		t.Fatalf("quota exhaustion must not be retried, got %d calls", calls.Load())
 	}
 }
+
+func TestStreamStartInspectCapReleasesKeepaliveStream(t *testing.T) {
+	origCap := defaultStreamStartInspectCap
+	defaultStreamStartInspectCap = 50 * time.Millisecond
+	t.Cleanup(func() { defaultStreamStartInspectCap = origCap })
+
+	releaseData := make(chan struct{})
+	wantPrefix := ": keepalive 1\n\n: keepalive 2\n\n"
+	wantTail := "data: {\"id\":\"c1\",\"choices\":[{\"delta\":{\"content\":\"late\"}}]}\n\ndata: [DONE]\n\n"
+
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, ": keepalive 1\n\n")
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		select {
+		case <-time.After(15 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, ": keepalive 2\n\n")
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		select {
+		case <-releaseData:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, wantTail)
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+	}))
+	defer up.Close()
+
+	c := NewClient()
+	p := testProvider(config.DialectOpenAIChat, up.URL)
+	p.Timeout = 5
+	p.FirstByteTimeout = 0
+	p.StreamIdleTimeout = 0
+
+	start := time.Now()
+	res, rerr := c.Do(context.Background(), p, testRetry(), up.URL, map[string]string{}, []byte(`{}`), true, 1<<20)
+	elapsed := time.Since(start)
+	if rerr != nil || res == nil {
+		close(releaseData)
+		t.Fatalf("expected cap to release stream instead of failing: res=%+v rerr=%+v", res, rerr)
+	}
+	defer res.Stream.Close()
+	if elapsed > time.Second {
+		close(releaseData)
+		t.Fatalf("expected inspection cap to release promptly, took %v", elapsed)
+	}
+
+	// Held keepalives must be readable immediately before upstream sends data:.
+	gotPrefix := make([]byte, len(wantPrefix))
+	if _, err := io.ReadFull(res.Stream, gotPrefix); err != nil {
+		close(releaseData)
+		t.Fatalf("read held keepalive prefix: %v", err)
+	}
+	if string(gotPrefix) != wantPrefix {
+		close(releaseData)
+		t.Fatalf("prefix = %q, want %q", string(gotPrefix), wantPrefix)
+	}
+
+	// Release the real data: events and verify byte-identical continuation.
+	close(releaseData)
+	gotTail, err := io.ReadAll(res.Stream)
+	if err != nil {
+		t.Fatalf("read stream tail after cap: %v", err)
+	}
+	if string(gotTail) != wantTail {
+		t.Fatalf("tail = %q, want %q", string(gotTail), wantTail)
+	}
+}
+
+func TestStreamStartInspectCapNotUsedWhenStallTimeoutConfigured(t *testing.T) {
+	origCap := defaultStreamStartInspectCap
+	defaultStreamStartInspectCap = 25 * time.Millisecond
+	t.Cleanup(func() { defaultStreamStartInspectCap = origCap })
+
+	t.Run("stream_idle_timeout still fails on silence after keepalive", func(t *testing.T) {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, ": keepalive\n\n")
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+		}))
+		defer up.Close()
+
+		c := NewClient()
+		p := testProvider(config.DialectOpenAIChat, up.URL)
+		p.Timeout = 5
+		p.StreamIdleTimeout = 0.08
+
+		res, rerr := c.Do(context.Background(), p, testRetry(), up.URL, map[string]string{}, []byte(`{}`), true, 1<<20)
+		if res != nil {
+			_ = res.Stream.Close()
+			t.Fatalf("expected stream_idle_timeout failure, got open stream")
+		}
+		if rerr == nil || rerr.Status != http.StatusGatewayTimeout || rerr.Code != CodeUpstreamStreamStalled {
+			t.Fatalf("expected 504 %s, got %+v", CodeUpstreamStreamStalled, rerr)
+		}
+	})
+
+	t.Run("first_byte_timeout alone disables default cap", func(t *testing.T) {
+		releaseData := make(chan struct{})
+		want := ": keepalive\n\ndata: {\"error\":{\"message\":\"busy\",\"code\":429}}\n\n"
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, ": keepalive\n\n")
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			select {
+			case <-releaseData:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, "data: {\"error\":{\"message\":\"busy\",\"code\":429}}\n\n")
+		}))
+		defer up.Close()
+		go func() {
+			time.Sleep(60 * time.Millisecond)
+			close(releaseData)
+		}()
+
+		c := NewClient()
+		p := testProvider(config.DialectOpenAIChat, up.URL)
+		p.Timeout = 5
+		p.FirstByteTimeout = 0.5
+		p.StreamIdleTimeout = 0
+
+		res, rerr := c.Do(context.Background(), p, testRetry(), up.URL, map[string]string{}, []byte(`{}`), true, 1<<20)
+		if rerr == nil || res == nil || !res.Failed || res.Status != http.StatusTooManyRequests {
+			t.Fatalf("expected embedded 429 to still be inspected when first_byte_timeout is set (want body after %q), got res=%+v rerr=%+v", want, res, rerr)
+		}
+	})
+}
+
+func TestStreamStartInspectCapPartialLinePreserved(t *testing.T) {
+	origCap := defaultStreamStartInspectCap
+	defaultStreamStartInspectCap = 40 * time.Millisecond
+	t.Cleanup(func() { defaultStreamStartInspectCap = origCap })
+
+	releaseRest := make(chan struct{})
+	part1 := "data: {\"id\":\"c1\",\"choices\":"
+	part2 := "[{\"delta\":{\"content\":\"split\"}}]}\n\ndata: [DONE]\n\n"
+
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, part1)
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		select {
+		case <-releaseRest:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, part2)
+	}))
+	defer up.Close()
+
+	c := NewClient()
+	p := testProvider(config.DialectOpenAIChat, up.URL)
+	p.Timeout = 5
+
+	res, rerr := c.Do(context.Background(), p, testRetry(), up.URL, map[string]string{}, []byte(`{}`), true, 1<<20)
+	if rerr != nil || res == nil {
+		close(releaseRest)
+		t.Fatalf("expected partial line stream released after cap, got res=%+v rerr=%+v", res, rerr)
+	}
+	defer res.Stream.Close()
+	close(releaseRest)
+
+	got, err := io.ReadAll(res.Stream)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if string(got) != part1+part2 {
+		t.Fatalf("got %q, want %q", string(got), part1+part2)
+	}
+}
+
+func TestStreamStartInspectCapMultiEventSamePacketAndEOF(t *testing.T) {
+	origCap := defaultStreamStartInspectCap
+	defaultStreamStartInspectCap = 50 * time.Millisecond
+	t.Cleanup(func() { defaultStreamStartInspectCap = origCap })
+
+	t.Run("multiple events in initial buffer replayed byte-identically", func(t *testing.T) {
+		body := "data: {\"id\":\"c1\",\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\ndata: {\"id\":\"c2\",\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\ndata: [DONE]\n\n"
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, body)
+		}))
+		defer up.Close()
+
+		c := NewClient()
+		p := testProvider(config.DialectOpenAIChat, up.URL)
+		res, rerr := c.Do(context.Background(), p, testRetry(), up.URL, map[string]string{}, []byte(`{}`), true, 1<<20)
+		if rerr != nil || res == nil {
+			t.Fatalf("unexpected error: res=%+v rerr=%+v", res, rerr)
+		}
+		defer res.Stream.Close()
+		got, err := io.ReadAll(res.Stream)
+		if err != nil || string(got) != body {
+			t.Fatalf("got (%q, %v), want %q", string(got), err, body)
+		}
+	})
+
+	t.Run("EOF after keepalive before cap still fails 502 empty stream", func(t *testing.T) {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, ": ping\n\n")
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}))
+		defer up.Close()
+
+		c := NewClient()
+		p := testProvider(config.DialectOpenAIChat, up.URL)
+		res, rerr := c.Do(context.Background(), p, testRetry(), up.URL, map[string]string{}, []byte(`{}`), true, 1<<20)
+		if res != nil || rerr == nil || rerr.Status != http.StatusBadGateway || rerr.Msg != emptyStreamMessage {
+			t.Fatalf("expected 502 empty stream, got res=%+v rerr=%+v", res, rerr)
+		}
+	})
+}

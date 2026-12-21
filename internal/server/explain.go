@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
@@ -159,6 +160,7 @@ func (s *Server) handleDiagnosticsExplain(w http.ResponseWriter, r *http.Request
 	snap := s.reg.Current()
 	sample := s.reg.Clock().Sample()
 	result := snap.Explain(req, catalogInterval(s.cfg), llamaInterval(s.cfg), sample)
+	s.annotateExplainFallbacks(snap, &result)
 
 	// Render through a JSON round-trip and sanitize with the registry secret
 	// corpus (same defense-in-depth as DiagnosticsPayload).
@@ -177,6 +179,79 @@ func (s *Server) handleDiagnosticsExplain(w http.ResponseWriter, r *http.Request
 		}
 	}
 	s.writeJSON(w, 200, raw)
+}
+
+func (s *Server) annotateExplainFallbacks(snap *router.Snapshot, result *router.ExplainResult) {
+	if result == nil || !result.Resolved || result.Fallbacks == nil || result.Fallbacks.Strategy != config.FallbackStrategyQuota {
+		return
+	}
+	snaps, rateLimits, budgets := s.quotaInputs()
+	now := time.Now().UTC()
+
+	// Score fallback targets alongside the primary route (matching
+	// runWithFallback's [primary, fallbacks...] quota evaluation pool).
+	if len(result.Fallbacks.Targets) > 0 {
+		providers := []string{result.Provider}
+		unreachable := []bool{snap.IsUnreachable(result.Provider)}
+		targetIdx := []int{-1}
+		for i, t := range result.Fallbacks.Targets {
+			if !t.Resolved {
+				continue
+			}
+			providers = append(providers, t.Provider)
+			unreachable = append(unreachable, snap.IsUnreachable(t.Provider))
+			targetIdx = append(targetIdx, i)
+		}
+		_, _, evals, allSkipped := telemetry.OrderQuotaCandidates(
+			providers, unreachable, snaps, rateLimits, budgets, now,
+		)
+		for evalIdx, tIdx := range targetIdx {
+			if tIdx < 0 {
+				continue
+			}
+			e := evals[evalIdx]
+			t := &result.Fallbacks.Targets[tIdx]
+			t.QuotaScore = e.ScoreLabel()
+			if e.SkipReason != telemetry.QuotaSkipNone {
+				t.QuotaSkipped = e.SkipReason
+			}
+			if allSkipped || e.SkipReason != telemetry.QuotaSkipNone {
+				t.Healthy = false
+			}
+		}
+	}
+
+	// Score context-window fallback targets independently (matching
+	// runWithFallback's context-window pool).
+	if len(result.Fallbacks.ContextWindowTargets) > 0 {
+		var providers []string
+		var unreachable []bool
+		var targetIdx []int
+		for i, t := range result.Fallbacks.ContextWindowTargets {
+			if !t.Resolved {
+				continue
+			}
+			providers = append(providers, t.Provider)
+			unreachable = append(unreachable, snap.IsUnreachable(t.Provider))
+			targetIdx = append(targetIdx, i)
+		}
+		if len(providers) > 0 {
+			_, _, evals, allSkipped := telemetry.OrderQuotaCandidates(
+				providers, unreachable, snaps, rateLimits, budgets, now,
+			)
+			for evalIdx, tIdx := range targetIdx {
+				e := evals[evalIdx]
+				t := &result.Fallbacks.ContextWindowTargets[tIdx]
+				t.QuotaScore = e.ScoreLabel()
+				if e.SkipReason != telemetry.QuotaSkipNone {
+					t.QuotaSkipped = e.SkipReason
+				}
+				if allSkipped || e.SkipReason != telemetry.QuotaSkipNone {
+					t.Healthy = false
+				}
+			}
+		}
+	}
 }
 
 func normalizeExplainIngress(s string) string {

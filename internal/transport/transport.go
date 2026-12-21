@@ -258,14 +258,20 @@ func CountTokensEnabled(p *config.Provider) bool {
 }
 
 // CountTokensAllowed enforces the two-gate token-counting policy for a
-// resolved route destination: both the destination dialect and the provider
-// policy must permit counting. Explicit count_tokens = false always disables;
-// explicit count_tokens = true enables for supported provider and destination
-// dialects (anthropic, openai-responses, gemini); omitted enables only for
-// first-party https://api.anthropic.com when both provider default and route
-// destination are anthropic.
+// resolved route destination: the destination dialect, the provider default
+// dialect, and the provider's natively supported dialects must all permit
+// counting. Explicit count_tokens = false always disables; explicit
+// count_tokens = true enables for supported provider and destination dialects
+// (anthropic, openai-responses, gemini) only when p.SupportsDialect(dest) is
+// true (so single-dialect providers never authorize overrides away from
+// DefaultDialect); omitted enables only for first-party
+// https://api.anthropic.com when both provider default and route destination
+// are anthropic.
 func CountTokensAllowed(p *config.Provider, dest string) bool {
 	if p == nil || !isCountTokensDialect(dest) || !isCountTokensDialect(p.DefaultDialect) {
+		return false
+	}
+	if !p.SupportsDialect(dest) {
 		return false
 	}
 	if p.CountTokens != nil {
@@ -960,7 +966,11 @@ func (c *Client) attempt(ctx context.Context, p *config.Provider, retry config.R
 		body := wrapStreamStall(resp.Body, ctx, idleTimeout, fb, onStall)
 		if resp.StatusCode == http.StatusOK {
 			resp.Body = body
-			inspected, errRes, retryable, aerr := inspectStreamStart(ctx, reqCtx, retry, resp)
+			var inspectCap time.Duration
+			if p.FirstByteTimeout <= 0 && p.StreamIdleTimeout <= 0 {
+				inspectCap = defaultStreamStartInspectCap
+			}
+			inspected, errRes, retryable, aerr := inspectStreamStart(ctx, reqCtx, retry, resp, inspectCap)
 			if aerr != nil {
 				body.Close()
 				cancel()
