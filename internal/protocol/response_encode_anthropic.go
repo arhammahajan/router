@@ -154,17 +154,29 @@ func encodeAnthropicUsage(u ResponseUsage) (map[string]any, *RouterError) {
 // stop reason, preserving the former decoder's coercion: tool calls
 // returned under a bare stop still report tool_use. Content-filter and
 // explicit refusal both report refusal (proven: chatFinishReason and
-// a2rResponsesStatus map refusal to the filter/refusal terminal).
+// a2rResponsesStatus map refusal to the filter/refusal terminal). A Chat
+// refusal-only message with finish_reason "stop" also emits "refusal"
+// here while keeping FinishStop in the IR so Responses continues to emit
+// status "completed" with a refusal content part.
 func anthropicResponseStop(resp Response) (string, *RouterError) {
 	hasCalls := false
+	hasRefusal := false
+	hasText := false
 	for _, it := range resp.Items {
-		if _, ok := it.(ToolCallItem); ok {
+		switch it.(type) {
+		case ToolCallItem:
 			hasCalls = true
-			break
+		case RefusalItem:
+			hasRefusal = true
+		case TextItem:
+			hasText = true
 		}
 	}
 	switch resp.Finish.Kind {
 	case FinishStop:
+		if resp.Source == DialectChat && hasRefusal && !hasText && !hasCalls {
+			return "refusal", nil
+		}
 		if hasCalls {
 			return "tool_use", nil
 		}

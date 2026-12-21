@@ -136,7 +136,8 @@ func decodeAnthropicResponseWithOptions(raw []byte, lim Limits, policy Anthropic
 	bad := &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned an invalid response"}
 	obj, rerr := chatResponseObject(raw, map[string]bool{
 		"id": true, "type": true, "role": true, "model": true,
-		"content": true, "stop_reason": true, "stop_sequence": true, "stop_details": true, "usage": true,
+		"content": true, "stop_reason": true, "stop_sequence": true, "stop_details": true,
+		"container": true, "diagnostics": true, "usage": true,
 	}, "response")
 	if rerr != nil {
 		return Response{}, rerr
@@ -182,6 +183,12 @@ func decodeAnthropicResponseWithOptions(raw []byte, lim Limits, policy Anthropic
 	}
 	if rerr := decodeAnthropicStopDetails(obj["stop_details"], stop); rerr != nil {
 		return Response{}, rerr
+	}
+	for _, k := range []string{"container", "diagnostics"} {
+		if rawV, ok := obj[k]; ok && !isNull(rawV) {
+			return Response{}, &RouterError{Status: 502, Code: CodeUpstreamBad,
+				Msg: fmt.Sprintf("Upstream response feature %q has no representation", "response."+k)}
+		}
 	}
 	rawUsage, ok := obj["usage"]
 	if !ok || isNull(rawUsage) {
@@ -470,42 +477,62 @@ func decodeAnthropicContentWithPolicy(blocks []json.RawMessage, lim Limits, allo
 }
 
 // anthropicNullAbsent lists documented usage members that carry no token
-// accounting of their own. An explicit null means the feature is unused and
-// is accepted as absent; any non-null value names an unmapped billing
-// feature (TTL cache breakdowns, thinking breakdowns, server-tool counts,
-// tier/speed/geo) and fails closed rather than being silently dropped.
+// accounting of their own and remain accepted only when null. Non-null
+// server_tool_use counts have no representation and fail closed rather than
+// being silently dropped.
 var anthropicNullAbsent = map[string]bool{
-	"cache_creation": true, "output_tokens_details": true,
-	"server_tool_use": true, "service_tier": true,
-	"speed": true, "inference_geo": true,
+	"server_tool_use": true,
 }
 
-// anthropicEmptyUsageEcho recognizes zero-valued breakdowns that carry no
-// billing or thinking information. Unknown fields remain unsupported.
-func anthropicEmptyUsageEcho(key string, raw json.RawMessage, creation int) bool {
-	var keys []string
-	switch key {
-	case "cache_creation":
-		if creation != 0 {
-			return false
-		}
-		keys = []string{"ephemeral_1h_input_tokens", "ephemeral_5m_input_tokens"}
-	case "output_tokens_details":
-		keys = []string{"thinking_tokens"}
-	default:
-		return false
+// validateAnthropicUsageStringMeta accepts routine non-semantic Anthropic
+// usage metadata strings (service_tier, speed, inference_geo) when absent,
+// null, or a valid JSON string. Non-string values fail closed with a
+// value-free 502 path.
+func validateAnthropicUsageStringMeta(raw json.RawMessage, what string) *RouterError {
+	if len(raw) == 0 || isNull(raw) {
+		return nil
 	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return &RouterError{Status: 502, Code: CodeUpstreamBad,
+			Msg: fmt.Sprintf("Upstream response feature %q has no representation", what)}
+	}
+	return nil
+}
+
+// parseAnthropicCacheCreation validates usage.cache_creation when present and
+// non-null: closed object containing ephemeral_5m_input_tokens and
+// ephemeral_1h_input_tokens as non-negative integers whose overflow-checked
+// sum equals cache_creation_input_tokens.
+func parseAnthropicCacheCreation(raw json.RawMessage, creation int, what string) *RouterError {
+	if len(raw) == 0 || isNull(raw) {
+		return nil
+	}
+	unrep := func() *RouterError {
+		return &RouterError{Status: 502, Code: CodeUpstreamBad,
+			Msg: fmt.Sprintf("Upstream response feature %q has no representation", what)}
+	}
+	keys := []string{"ephemeral_1h_input_tokens", "ephemeral_5m_input_tokens"}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != len(keys) {
-		return false
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil || len(fields) != len(keys) {
+		return unrep()
 	}
+	sum := 0
 	for _, key := range keys {
 		n, rerr := responseInt(fields[key])
-		if rerr != nil || n != 0 {
-			return false
+		if rerr != nil {
+			return unrep()
 		}
+		next := sum + n
+		if next < sum || next < n {
+			return unrep()
+		}
+		sum = next
 	}
-	return true
+	if sum != creation {
+		return unrep()
+	}
+	return nil
 }
 
 // parseAnthropicThinkingTokens validates usage.output_tokens_details when
@@ -620,14 +647,21 @@ func parseAnthropicIRUsageWithOptions(raw json.RawMessage, policy AnthropicRespo
 		}
 		u.reasoning = thinkingTok
 	}
-	for k := range obj {
-		if k == "output_tokens_details" {
-			continue
+	if rawCC, ok := obj["cache_creation"]; ok && !isNull(rawCC) {
+		if rerr := parseAnthropicCacheCreation(rawCC, creation, "response.usage.cache_creation"); rerr != nil {
+			return u, rerr
 		}
-		if anthropicNullAbsent[k] {
-			if v := obj[k]; !isNull(v) && !anthropicEmptyUsageEcho(k, v, creation) {
-				return u, unrep("response.usage." + k)
+	}
+	for _, k := range []string{"service_tier", "speed", "inference_geo"} {
+		if rawV, ok := obj[k]; ok && !isNull(rawV) {
+			if rerr := validateAnthropicUsageStringMeta(rawV, "response.usage."+k); rerr != nil {
+				return u, rerr
 			}
+		}
+	}
+	for k := range obj {
+		if anthropicNullAbsent[k] && !isNull(obj[k]) {
+			return u, unrep("response.usage." + k)
 		}
 	}
 	return u, nil

@@ -217,3 +217,78 @@ func TestAnthropicObservedZeroUsageBreakdowns(t *testing.T) {
 		t.Fatalf("stream zero breakdowns must keep authoritative counters: %v %v", parsed, rerr)
 	}
 }
+
+func TestAnthropicLiveMetadataFields(t *testing.T) {
+	content := `[{"type":"text","text":"OK"}]`
+	validUsage := `{"input_tokens":47,"cache_creation_input_tokens":150,"cache_read_input_tokens":2,` +
+		`"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":50},` +
+		`"output_tokens":10,"service_tier":"standard","speed":"standard","inference_geo":"not_available"}`
+	raw := strings.Replace(anthIRRaw("end_turn", content, validUsage),
+		`"usage":`, `"container":null,"stop_details":null,"diagnostics":null,"usage":`, 1)
+	for _, lossy := range []bool{false, true} {
+		resp, rerr := DecodeAnthropicResponseWithPolicy([]byte(raw), DefaultLimits(), lossy)
+		if rerr != nil {
+			t.Fatalf("lossy=%v valid live metadata rejected: %v", lossy, rerr)
+		}
+		if *resp.Usage.Prompt != 199 || *resp.Usage.Completion != 10 || *resp.Usage.CacheCreation != 150 {
+			t.Fatalf("lossy=%v wrong usage: %+v", lossy, resp.Usage)
+		}
+	}
+	// Null string metadata fields are also accepted.
+	nullMeta := `{"input_tokens":10,"output_tokens":5,"service_tier":null,"speed":null,"inference_geo":null,"cache_creation":null}`
+	if _, rerr := DecodeAnthropicResponse([]byte(anthIRRaw("end_turn", content, nullMeta)), DefaultLimits()); rerr != nil {
+		t.Fatalf("null metadata rejected: %v", rerr)
+	}
+	// Invalid types, inconsistent cache_creation sums, missing/extra keys, overflow, and non-null container/diagnostics fail closed.
+	badUsages := []string{
+		`{"input_tokens":10,"output_tokens":5,"service_tier":123}`,
+		`{"input_tokens":10,"output_tokens":5,"speed":true}`,
+		`{"input_tokens":10,"output_tokens":5,"inference_geo":["us"]}`,
+		`{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":150,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":40}}`,
+		`{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":100}}`,
+		`{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":0,"extra":0}}`,
+		`{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":1,"cache_creation":{"ephemeral_5m_input_tokens":-1,"ephemeral_1h_input_tokens":2}}`,
+		`{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":1,"cache_creation":{"ephemeral_5m_input_tokens":1.0,"ephemeral_1h_input_tokens":0}}`,
+		`{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":9223372036854775807,"ephemeral_1h_input_tokens":1}}`,
+		`{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":1}}`,
+	}
+	for _, u := range badUsages {
+		for _, lossy := range []bool{false, true} {
+			if _, rerr := DecodeAnthropicResponseWithPolicy([]byte(anthIRRaw("end_turn", content, u)), DefaultLimits(), lossy); rerr == nil || rerr.Status != 502 {
+				t.Fatalf("lossy=%v invalid usage must 502: %s -> %v", lossy, u, rerr)
+			}
+		}
+	}
+	for _, field := range []string{`"container":{"id":"c1"}`, `"diagnostics":{"note":"x"}`} {
+		badTop := strings.Replace(anthIRRaw("end_turn", content, anthIRUsage(10, 5)), `"usage":`, field+`,"usage":`, 1)
+		if _, rerr := DecodeAnthropicResponse([]byte(badTop), DefaultLimits()); rerr == nil || rerr.Status != 502 || !strings.Contains(rerr.Msg, "has no representation") {
+			t.Fatalf("non-null %s must fail 502, got %v", field, rerr)
+		}
+	}
+	// Streaming message_start accepts the same metadata in strict and lossy modes.
+	startMsg := `{"id":"m1","type":"message","role":"assistant","model":"claude-haiku","content":[],"container":null,"stop_reason":null,"stop_sequence":null,"stop_details":null,"diagnostics":null,"usage":` + validUsage + `}`
+	for _, lossy := range []bool{false, true} {
+		dec := NewAnthropicStreamDecoderWithPolicy(DefaultLimits(), lossy)
+		frames := []Frame{
+			asFr("message_start", asStartData(startMsg)),
+			asFr("content_block_start", asBlockStart(0, `{"type":"text","text":""}`)),
+			asFr("content_block_stop", asBlockStop(0)),
+			asFr("message_delta", asMsgDelta(`{"stop_reason":"end_turn","stop_details":null,"container":null}`, `{"output_tokens":10}`)),
+			asFr("message_stop", `{"type":"message_stop"}`),
+		}
+		for _, f := range frames {
+			if _, rerr := dec.DecodeFrame(f); rerr != nil {
+				t.Fatalf("lossy=%v stream metadata rejected on %s: %v", lossy, f.Event, rerr)
+			}
+		}
+		if _, rerr := dec.Close(); rerr != nil {
+			t.Fatalf("lossy=%v stream Close: %v", lossy, rerr)
+		}
+	}
+	for _, field := range []string{`"container":{"id":"c1"}`, `"diagnostics":{"note":"x"}`} {
+		badStart := `{"id":"m1","type":"message","role":"assistant","model":"c","content":[],` + field + `,"usage":{"input_tokens":5}}`
+		if rerr := asFail(t, []Frame{asFr("message_start", asStartData(badStart))}); rerr == nil || !strings.Contains(rerr.Msg, "message_start.message.") {
+			t.Fatalf("stream non-null %s must fail with path, got %v", field, rerr)
+		}
+	}
+}

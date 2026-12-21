@@ -12,10 +12,9 @@
 // must never be echoed, logged, projected to public text, or invented
 // as continuation state. The decoders below drop them without
 // retention; diagnostics name the field path only, never content. Only
-// the measured complete-row `reasoning`/`reasoning_details` shape is
-// admitted (bounded, closed type variant); native streaming already
-// surfaces reasoning only as delta.reasoning_content, so no stream
-// change applies.
+// the measured `reasoning`/`reasoning_details` shape is admitted (bounded,
+// closed type variant) on complete and streaming Chat decoders under the
+// same strict-refuse / lossy-drop policy as reasoning_content.
 //
 // Policy (narrow propagation, destination-independent):
 //   - Absent, null, or empty-string reasoning_content is exact: it

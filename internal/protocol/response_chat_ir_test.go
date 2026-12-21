@@ -498,3 +498,42 @@ func TestChatUsageCachedCreationReconciliation(t *testing.T) {
 		})
 	}
 }
+
+func TestChatRefusalStopAnthropic(t *testing.T) {
+	usage := chatIRUsage(14, 7)
+	// Refusal-only Chat message with finish_reason "stop" maps to Anthropic stop_reason "refusal"
+	// while Responses stays status "completed" with a refusal content part.
+	for _, content := range []string{`null`, `""`} {
+		resp := chatIRDecode(t, chatIRRaw("stop",
+			`{"role":"assistant","content":`+content+`,"refusal":"I can't help with that."}`, usage))
+		a, r, _, ae, re, ge := chatIREncodeAll(t, resp)
+		if ae != nil || re != nil {
+			t.Fatalf("content=%s refusal-only must encode to anthropic/responses: %v %v", content, ae, re)
+		}
+		if ge == nil {
+			t.Fatalf("content=%s refusal-only must refuse in gemini", content)
+		}
+		ab := mustJSON(t, a)
+		if ab["stop_reason"] != "refusal" {
+			t.Fatalf("content=%s anthropic stop_reason = %v, want refusal", content, ab["stop_reason"])
+		}
+		if ab["content"].([]any)[0].(map[string]any)["text"] != "I can't help with that." {
+			t.Fatalf("content=%s anthropic content = %v", content, ab["content"])
+		}
+		rb := mustJSON(t, r)
+		if rb["status"] != "completed" {
+			t.Fatalf("content=%s responses status = %v, want completed", content, rb["status"])
+		}
+		part := rb["output"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)
+		if part["type"] != "refusal" || part["refusal"] != "I can't help with that." {
+			t.Fatalf("content=%s responses refusal part = %v", content, part)
+		}
+		c, ce := EncodeChatResponse(resp, "public")
+		if ce != nil {
+			t.Fatalf("content=%s chat encode: %v", content, ce)
+		}
+		if got := mustJSON(t, c)["choices"].([]any)[0].(map[string]any)["finish_reason"]; got != "content_filter" {
+			t.Fatalf("content=%s chat finish_reason = %v, want content_filter", content, got)
+		}
+	}
+}

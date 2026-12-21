@@ -327,14 +327,21 @@ func parseAnthropicStreamUsageWithOptions(raw json.RawMessage, what string, requ
 			u.reasoning, u.hasReasoned = *thinkingTok, true
 		}
 	}
-	for k := range obj {
-		if k == "output_tokens_details" {
-			continue
+	if rawCC, ok := obj["cache_creation"]; ok && !isNull(rawCC) {
+		if rerr := parseAnthropicCacheCreation(rawCC, u.creation, what+".cache_creation"); rerr != nil {
+			return u, rerr
 		}
-		if anthropicNullAbsent[k] {
-			if v := obj[k]; !isNull(v) && !anthropicEmptyUsageEcho(k, v, u.creation) {
-				return u, anthropicStreamUnrep(what + "." + k)
+	}
+	for _, k := range []string{"service_tier", "speed", "inference_geo"} {
+		if rawV, ok := obj[k]; ok && !isNull(rawV) {
+			if rerr := validateAnthropicUsageStringMeta(rawV, what+"."+k); rerr != nil {
+				return u, rerr
 			}
+		}
+	}
+	for k := range obj {
+		if anthropicNullAbsent[k] && !isNull(obj[k]) {
+			return u, anthropicStreamUnrep(what + "." + k)
 		}
 	}
 	if requireInput && !u.hasInput {
@@ -386,7 +393,8 @@ func (d *AnthropicStreamDecoder) handleStart(data string) ([]ResponseEvent, *Rou
 	}
 	msg, rerr := chatResponseObject(rawMsg, map[string]bool{
 		"id": true, "type": true, "role": true, "model": true,
-		"content": true, "stop_reason": true, "stop_sequence": true, "stop_details": true, "usage": true,
+		"content": true, "stop_reason": true, "stop_sequence": true, "stop_details": true,
+		"container": true, "diagnostics": true, "usage": true,
 	}, "message_start.message")
 	if rerr != nil {
 		return nil, rerr
@@ -431,6 +439,11 @@ func (d *AnthropicStreamDecoder) handleStart(data string) ([]ResponseEvent, *Rou
 	for _, k := range []string{"stop_reason", "stop_sequence", "stop_details"} {
 		if rawS, ok := msg[k]; ok && !isNull(rawS) {
 			return nil, anthropicStreamBad()
+		}
+	}
+	for _, k := range []string{"container", "diagnostics"} {
+		if rawV, ok := msg[k]; ok && !isNull(rawV) {
+			return nil, anthropicStreamUnrep("message_start.message." + k)
 		}
 	}
 	rawUsage, ok := msg["usage"]

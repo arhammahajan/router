@@ -1905,21 +1905,18 @@
   },
   "responses": {
     "response/anthropic/basic-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/anthropic/basic-\u003egemini": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation"
+      "strict": "ok",
+      "lossy": "ok"
     },
     "response/anthropic/basic-\u003eresponses": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/anthropic/guardrails-\u003echat": {
       "strict": "refused:502:upstream_response_invalid",
@@ -1954,21 +1951,18 @@
       "ag_compare": "router_refused"
     },
     "response/anthropic/max_tokens-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/anthropic/max_tokens-\u003egemini": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation"
+      "strict": "ok",
+      "lossy": "ok"
     },
     "response/anthropic/max_tokens-\u003eresponses": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/anthropic/multiple_text_blocks-\u003echat": {
       "strict": "refused:502:upstream_response_invalid",
@@ -2037,37 +2031,34 @@
     },
     "response/anthropic/thinking-\u003echat": {
       "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
       "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "ag_compare": "match"
     },
     "response/anthropic/thinking-\u003egemini": {
       "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
       "reason": "Upstream response feature has no representation"
     },
     "response/anthropic/thinking-\u003eresponses": {
       "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
       "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "ag_compare": "match"
     },
     "response/anthropic/tool-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/anthropic/tool-\u003egemini": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation"
+      "strict": "ok",
+      "lossy": "ok"
     },
     "response/anthropic/tool-\u003eresponses": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/completions/audio-\u003eanthropic": {
       "strict": "refused:502:upstream_response_invalid",
@@ -2334,10 +2325,7 @@
     "response/completions/refusal-\u003eanthropic": {
       "strict": "ok",
       "lossy": "ok",
-      "ag_compare": "known_difference",
-      "ag_diffs": [
-        "stop_reason(r=stop,ag=refusal)"
-      ]
+      "ag_compare": "match"
     },
     "response/completions/refusal-\u003egemini": {
       "strict": "refused:502:upstream_response_invalid",
@@ -2794,36 +2782,36 @@
       "ag_compare": "router_refused"
     },
     "response/anthropic/stream_thinking-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "ok",
       "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "ag_compare": "match"
     },
     "response/anthropic/stream_thinking-\u003egemini": {
       "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
       "reason": "Upstream response feature has no representation"
     },
     "response/anthropic/stream_thinking-\u003eresponses": {
       "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "lossy": "ok",
       "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "ag_compare": "match"
     },
     "response/anthropic/stream_thinking_parallel_tools-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
       "reason": "Upstream response feature has no representation",
       "ag_compare": "router_refused"
     },
     "response/anthropic/stream_thinking_parallel_tools-\u003egemini": {
       "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
       "reason": "Upstream response feature has no representation"
     },
     "response/anthropic/stream_thinking_parallel_tools-\u003eresponses": {
       "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
       "reason": "Upstream response feature has no representation",
       "ag_compare": "router_refused"
     },
@@ -2856,8 +2844,8 @@
       "ag_compare": "match"
     },
     "response/anthropic/stream_truncated_tool-\u003echat": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
       "reason": "Upstream response feature has no representation",
       "ag_compare": "router_refused"
     },
@@ -2889,21 +2877,19 @@
       "ag_compare": "router_refused"
     },
     "response/completions/stream-\u003eanthropic": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "ok",
+      "reason": "Upstream response feature \"response.usage.reasoning_tokens\" has no anthropic representation",
+      "ag_compare": "match"
     },
     "response/completions/stream-\u003egemini": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation"
+      "strict": "ok",
+      "lossy": "ok"
     },
     "response/completions/stream-\u003eresponses": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/completions/stream-azure_prompt_filter-\u003eanthropic": {
       "strict": "refused:502:upstream_response_invalid",
@@ -2991,72 +2977,66 @@
       "ag_compare": "router_refused"
     },
     "response/completions/stream-length-\u003eanthropic": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "ok",
+      "reason": "Upstream response feature \"response.usage.reasoning_tokens\" has no anthropic representation",
+      "ag_compare": "match"
     },
     "response/completions/stream-length-\u003egemini": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation"
+      "strict": "ok",
+      "lossy": "ok"
     },
     "response/completions/stream-length-\u003eresponses": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/completions/stream-parallel_tool_calls-\u003eanthropic": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/completions/stream-parallel_tool_calls-\u003egemini": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation"
+      "strict": "ok",
+      "lossy": "ok"
     },
     "response/completions/stream-parallel_tool_calls-\u003eresponses": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "strict": "ok",
+      "lossy": "ok",
+      "ag_compare": "match"
     },
     "response/completions/stream-truncated_tool_call-\u003eanthropic": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.choices[0].message.tool_calls\" has no Anthropic representation",
       "ag_compare": "router_refused"
     },
     "response/completions/stream-truncated_tool_call-\u003egemini": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation"
+      "strict": "ok",
+      "lossy": "ok"
     },
     "response/completions/stream-truncated_tool_call-\u003eresponses": {
-      "strict": "refused:502:upstream_response_invalid",
-      "lossy": "refused:502:upstream_response_invalid",
-      "reason": "Upstream response feature has no representation",
+      "strict": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "reason": "Upstream response feature \"response.choices[0].message.tool_calls\" has no Responses representation",
       "ag_compare": "router_refused"
     },
     "response/completions/stream-vllm_reasoning-\u003eanthropic": {
       "strict": "refused:502:upstream_response_invalid",
-      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "ok",
       "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "ag_compare": "match"
     },
     "response/completions/stream-vllm_reasoning-\u003egemini": {
       "strict": "refused:502:upstream_response_invalid",
-      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "ok",
       "reason": "Upstream response feature has no representation"
     },
     "response/completions/stream-vllm_reasoning-\u003eresponses": {
       "strict": "refused:502:upstream_response_invalid",
-      "lossy": "aborted_post_commit:502:upstream_response_invalid",
+      "lossy": "ok",
       "reason": "Upstream response feature has no representation",
-      "ag_compare": "router_refused"
+      "ag_compare": "match"
     },
     "response/completions/stream_mistral_reasoning-\u003eanthropic": {
       "strict": "refused:502:upstream_response_invalid",
