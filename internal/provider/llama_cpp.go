@@ -43,7 +43,7 @@ var llamaSwapFleetAllowedKeys = map[string]bool{
 	"compatibility": true, "servers": true, "ports": true,
 	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
 	"aliases": true, "context_fallback": true, "limit_overrides": true,
-	"defaults": true, "force": true,
+	"prompt_cache_hints": true, "defaults": true, "force": true,
 }
 
 var llamaSwapServerEntryKeys = map[string]bool{
@@ -52,7 +52,7 @@ var llamaSwapServerEntryKeys = map[string]bool{
 	"load_timeout": true, "probe_loaded_props": true,
 	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"api_key": true, "api_key_env": true, "api_key_file": true,
-	"defaults": true, "force": true,
+	"prompt_cache_hints": true, "defaults": true, "force": true,
 }
 
 func (*LlamaCppPlugin) Kind() string { return KindLlamaCpp }
@@ -118,11 +118,11 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 	where := "providers." + common.Name
 	allowedKeys := localFleetAllowedKeys
 	allowedHint := " (supported: base_url, headers, auth_header, timeout, probe_timeout, refresh_seconds, " +
-		"anthropic_beta, anthropic_beta_allow, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
+		"anthropic_beta, anthropic_beta_allow, prompt_cache_hints, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
 	if opts.isLlamaSwap {
 		allowedKeys = llamaSwapFleetAllowedKeys
 		allowedHint = " (supported: base_url, headers, auth_header, timeout, load_timeout, probe_loaded_props, probe_timeout, refresh_seconds, " +
-			"anthropic_beta, anthropic_beta_allow, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
+			"anthropic_beta, anthropic_beta_allow, prompt_cache_hints, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
 	}
 	if err := RejectUnknown(raw, allowedKeys, where, allowedHint); err != nil {
 		return nil, err

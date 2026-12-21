@@ -324,3 +324,15 @@ servers = [
 		t.Fatalf("swap-aux wrong: %+v", byName["swap-aux"])
 	}
 }
+
+func TestLlamaSwapAcceptsPromptCacheHints(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "router.toml")
+	body := "[providers.llama_swap]\nprompt_cache_hints = true\n\n" +
+		"[[providers.llama_swap.servers]]\nurl = \"http://127.0.0.1:10\"\nprompt_cache_hints = false\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err != nil {
+		t.Fatalf("llama_swap prompt_cache_hints must be accepted: %v", err)
+	}
+}
