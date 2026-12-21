@@ -17,10 +17,13 @@ type llamaSwapTelemetryModel struct {
 	statusValue string
 }
 
-// probeLlamaSwapServer collects per-model loaded/unloaded status and, for
-// loaded models only, slot utilization from GET /upstream/<model>/slots.
-// It never probes /upstream/<model>/slots or /props for unloaded, starting,
-// or stopping models so telemetry collection never triggers a model load.
+// probeLlamaSwapServer collects per-model loaded/unloaded/starting/stopping
+// status from GET /v1/models and GET /running without touching llama-swap's
+// ProcessCommand.ServeHTTP or resetting its per-process lastUse TTL timer.
+//
+// Only when s.TelemetrySlots is explicitly enabled (opt-in) does it also query
+// GET /upstream/<model>/slots for confirmed loaded models; unloaded, starting,
+// and stopping models are never probed under any setting.
 func (a *LocalFleetQuotaAdapter) probeLlamaSwapServer(parent context.Context, s config.LlamaServer, tsMS int64) []TargetSnapshot {
 	baseSnap := TargetSnapshot{
 		TS:           tsMS,
@@ -160,18 +163,22 @@ func (a *LocalFleetQuotaAdapter) probeLlamaSwapServer(parent context.Context, s 
 			continue
 		}
 
-		// Model is confirmed loaded: optionally query /upstream/<model>/slots.
+		// By default, do NOT query /upstream/<model>/slots: every proxied
+		// /upstream/* request bumps llama-swap's lastUse and would keep models
+		// resident past their TTL. Only poll /slots when telemetry_slots = true.
 		slotsProbed := false
-		if slotURL, ok := llamaSwapTelemetryUpstreamURL(baseRoot, id, "/slots"); ok && ctx.Err() == nil {
-			sStatus, sBody, sErr := a.doGet(ctx, slotURL, headers)
-			if sErr == nil && sStatus >= 200 && sStatus <= 299 {
-				if slots, pErr := parseLocalSlots(sBody); pErr == nil {
-					applySlotsSnapshot(&snap, slots)
-					snap.StatusDetail = "loaded · " + snap.StatusDetail
-					var slotMeta map[string]any
-					_ = json.Unmarshal([]byte(snap.MetaJSON), &slotMeta)
-					snap.MetaJSON = marshalLlamaSwapMeta(displayModel, "loaded", true, slotMeta)
-					slotsProbed = true
+		if s.TelemetrySlots {
+			if slotURL, ok := llamaSwapTelemetryUpstreamURL(baseRoot, id, "/slots"); ok && ctx.Err() == nil {
+				sStatus, sBody, sErr := a.doGet(ctx, slotURL, headers)
+				if sErr == nil && sStatus >= 200 && sStatus <= 299 {
+					if slots, pErr := parseLocalSlots(sBody); pErr == nil {
+						applySlotsSnapshot(&snap, slots)
+						snap.StatusDetail = "loaded · " + snap.StatusDetail
+						var slotMeta map[string]any
+						_ = json.Unmarshal([]byte(snap.MetaJSON), &slotMeta)
+						snap.MetaJSON = marshalLlamaSwapMeta(displayModel, "loaded", true, slotMeta)
+						slotsProbed = true
+					}
 				}
 			}
 		}

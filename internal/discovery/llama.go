@@ -104,8 +104,14 @@ type LlamaWorker struct {
 	// transient failures, mirroring retained routes. A first failure
 	// without a prior success leaves Unobserved, never invented.
 	retainedRuntime map[string]capability.LocalRuntime
-	cache           *CacheStore
-	wake            chan struct{} // depth 1; attempt completion wakes the scheduler
+	// swapMu guards swapCache across concurrent server probes in the pool.
+	// swapCache remembers per-model /upstream/<m>/props (and /slots) results
+	// while a llama_swap model stays continuously loaded, so subsequent
+	// refreshes do not re-hit /upstream/* and reset llama-swap's TTL timer.
+	swapMu    sync.Mutex
+	swapCache map[string]map[string]llamaSwapEnrichment
+	cache     *CacheStore
+	wake      chan struct{} // depth 1; attempt completion wakes the scheduler
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -129,6 +135,7 @@ func NewLlamaWorker(cfg *config.LlamaConfig, reg *router.Registry) *LlamaWorker 
 		active:          map[string]bool{},
 		retained:        map[string][]router.LlamaEntry{},
 		retainedRuntime: map[string]capability.LocalRuntime{},
+		swapCache:       map[string]map[string]llamaSwapEnrichment{},
 		stopCh:          make(chan struct{}),
 		loopDone:        make(chan struct{}),
 		wake:            make(chan struct{}, 1),

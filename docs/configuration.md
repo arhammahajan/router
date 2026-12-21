@@ -724,6 +724,7 @@ load_timeout = 180
 probe_timeout = 2.0
 refresh_seconds = 30.0
 probe_loaded_props = true
+# telemetry_slots = false  # opt-in; polling /upstream/<model>/slots resets llama-swap TTL
 # api_key_env = "LLAMA_SWAP_API_KEY"
 ```
 
@@ -738,20 +739,35 @@ plus these llama-swap-specific keys (also overridable per entry in `servers`):
 | Key | Description |
 | --- | --- |
 | `load_timeout` | Cold-start dispatch-to-first-byte timeout in seconds for streaming requests (finite non-negative, must not exceed `timeout`). Defaults to `180` seconds (clamped to `timeout` when `timeout < 180`). Setting `0` disables the first-byte timeout. Cannot be combined with `first_byte_timeout` on the same table or server entry. |
-| `probe_loaded_props` | Boolean controlling whether discovery enriches **already-loaded** local models via `GET /upstream/<model>/props` (and `GET /upstream/<model>/slots` when `/props` omits `n_ctx`). Defaults to `true`. Unloaded, starting, stopping, and non-local models are never probed regardless of this setting. |
+| `probe_loaded_props` | Boolean controlling whether discovery enriches **already-loaded** local models via `GET /upstream/<model>/props` (and `GET /upstream/<model>/slots` when `/props` omits `n_ctx`) once per observed load. Defaults to `true`. Unloaded, starting, stopping, and non-local models are never probed regardless of this setting. |
+| `telemetry_slots` | Opt-in boolean enabling telemetry polling of `GET /upstream/<model>/slots` for loaded models. Defaults to `false` (telemetry reads `/v1/models` and `/running` only so llama-swap's TTL idle timer is unaffected). **TTL caveat:** setting `telemetry_slots = true` bumps llama-swap's `lastUse` timestamp on every `telemetry.snapshot_interval_seconds` tick and will prevent TTL unloading whenever `snapshot_interval_seconds` is shorter than the model's `ttl`. |
 
-### Load-aware discovery, dialects, and loading-state handling
+### Load-aware discovery, TTL interaction, dialects, and loading-state handling
 
-- **Probes without triggering loads:** Discovery calls `GET /health`,
-  `GET /v1/models`, and optional `GET /running`, and never hits global `/props`.
-  Because llama-swap's `/upstream/<model>/...` passthrough triggers a model
-  swap for unloaded models, the router probes `/upstream/<model>/props` (and
-  `/upstream/<model>/slots` when `/props` has no `n_ctx`) **only** when
-  `probe_loaded_props = true` and the model is a local model confirmed `ready`
-  in `/running` (falling back to `status.value == "loaded"` from `/v1/models`
-  only when `/running` is unavailable). Models in `unloaded`, `starting`, or
-  `stopping` states — and `peer`, `selector`, `profile`, or `alias` rows — are
-  never probed.
+- **Probes without triggering loads or defeating TTL:** Discovery calls
+  `GET /health`, `GET /v1/models`, and optional `GET /running`, and never hits
+  global `/props`. None of those endpoints touch llama-swap's
+  `ProcessCommand.ServeHTTP` or reset its per-process `lastUse` TTL timer.
+  Because llama-swap's `/upstream/<model>/...` passthrough both triggers a
+  model swap for unloaded models and updates `lastUse` on every proxied
+  request, the router probes `/upstream/<model>/props` (and
+  `/upstream/<model>/slots` when `/props` has no `n_ctx`) **at most once per
+  observed load** when `probe_loaded_props = true`:
+  - Only local models transitioning into `ready` in `/running` (falling back to
+    `status.value == "loaded"` from `/v1/models` when `/running` is unavailable)
+    are probed. Models in `unloaded`, `starting`, or `stopping` states — and
+    `peer`, `selector`, `profile`, or `alias` rows — are never probed.
+  - The enrichment result is cached for as long as the model remains
+    continuously loaded across subsequent refreshes (even if `/props` returned
+    empty or non-2xx) and dropped when the model leaves `ready`, so a later
+    reload is re-probed once.
+  - Because `/running` exposes no load timestamp, transitions are detected from
+    the router's own previous observation; a full unload and reload occurring
+    entirely between two refresh cycles may reuse the cached enrichment.
+  - A router restart while a model is already loaded probes it at most once.
+    That single probe bumps llama-swap's `lastUse` once (extending TTL by at
+    most one probe after load), after which idle models unload normally once
+    their llama-swap `ttl` expires.
 - **Metadata & capability mapping:** Unloaded models stay routable using
   `/v1/models` metadata (`meta.n_ctx`, `context_window`, `context_length`,
   `meta.llamaswap.max_input_tokens` / `max_output_tokens`, `architecture`,
@@ -782,8 +798,11 @@ plus these llama-swap-specific keys (also overridable per entry in `servers`):
   model output, and any in-band loading error fails cleanly pre-commit.
 - **Telemetry:** When `[telemetry]` is enabled, the local fleet quota adapter
   reports per-model loaded/unloaded/starting/stopping state for `llama_swap`
-  servers and queries `/upstream/<model>/slots` only for confirmed loaded
-  models. Local `llama_swap` inference defaults to `$0` list cost.
+  servers from `/v1/models` and `/running` only (without hitting `/upstream/*`
+  or resetting llama-swap's TTL). Slot utilization via
+  `/upstream/<model>/slots` is polled for loaded models only when
+  `telemetry_slots = true` is explicitly opted in. Local `llama_swap` inference
+  defaults to `$0` list cost.
 
 ## Discovery cache
 
@@ -825,7 +844,7 @@ Configure unified SQLite usage telemetry and the optional embedded dot-matrix mo
 
 Telemetry is strictly metadata-only across all four ingress dialects (OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini) and every configured provider. Records capture route/provider metadata, timings (`routing_ms`, `connect_ms`, `ttft_ms`, `duration_ms`), normalized 5-part token mix (`input`, `cache_read`, `cache_write`, `output`, `reasoning`), normalized error class, API list cost, and non-reversible key fingerprints — never prompts, completions, bodies, or raw credentials.
 
-Built-in provider-invariant `QuotaAdapter`s enrich the Targets view automatically when enabled: embedded CLIProxyAPI surfaces per-account health, cooldowns, passive Codex/Claude/Devin quota windows, and per-account request attribution; local fleets (`llama_cpp`, `strata`, `basalt`, `llama_swap`) report `/slots` utilization and `/props`/`/health` status (with `llama_swap` reporting per-model loaded/unloaded state and `/upstream/<model>/slots` for loaded models only); embedded Bifrost surfaces per-upstream key-pool status. When router client API keys are configured alongside `admin_key`, clients can also sign into the monitor with their own API key for a scoped read-only view filtered to their hashed key fingerprint.
+Built-in provider-invariant `QuotaAdapter`s enrich the Targets view automatically when enabled: embedded CLIProxyAPI surfaces per-account health, cooldowns, passive Codex/Claude/Devin quota windows, and per-account request attribution; local fleets (`llama_cpp`, `strata`, `basalt`, `llama_swap`) report `/slots` utilization and `/props`/`/health` status (with `llama_swap` reporting per-model loaded/unloaded state from `/running` by default, and `/upstream/<model>/slots` only when `telemetry_slots = true`); embedded Bifrost surfaces per-upstream key-pool status. When router client API keys are configured alongside `admin_key`, clients can also sign into the monitor with their own API key for a scoped read-only view filtered to their hashed key fingerprint.
 
 Recording is async and fail-open: write errors or queue saturation never fail or stall a generation. `router usage` reads `telemetry.db` directly (and remains compatible with legacy `.jsonl` files) with `--by day|model|provider` and `--import-jsonl FILE`.
 

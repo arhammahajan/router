@@ -238,7 +238,8 @@ type LocalServer struct {
 	Kind               string  // KindLlamaCpp, KindStrata, KindBasalt, or KindLlamaSwap
 	Prefix             string
 	ExposeAliases      bool
-	ProbeLoadedProps   bool // llama_swap: enrich loaded models from /upstream/<model>/props
+	ProbeLoadedProps   bool // llama_swap: enrich loaded models once per load from /upstream/<model>/props
+	TelemetrySlots     bool // llama_swap: opt-in telemetry polling of /upstream/<model>/slots (resets llama-swap TTL)
 	Lossy              bool
 	CompatibilityRaw   string
 	ContextFallback    *int64

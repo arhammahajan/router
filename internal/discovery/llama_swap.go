@@ -13,6 +13,17 @@ import (
 	"github.com/arhammahajan/router/internal/router"
 )
 
+// llamaSwapEnrichment holds cached /upstream/<model>/props (and optional
+// /slots n_ctx) enrichment captured once when a llama-swap model transitions
+// into the loaded ("ready") state. Caching while continuously loaded prevents
+// periodic discovery refreshes from hitting /upstream/* and resetting
+// llama-swap's per-process lastUse TTL idle timer.
+type llamaSwapEnrichment struct {
+	props         map[string]any
+	propsEndpoint string
+	slotNCtx      *int64
+}
+
 // probeLlamaSwapServer runs load-aware discovery for a [providers.llama_swap]
 // server after /health and /v1/models have succeeded.
 //
@@ -20,16 +31,25 @@ import (
 //   - Never hits global /props (llama-swap requires ?model=<id> on /props).
 //   - Consults optional GET /running for process state ("ready", "starting",
 //     "stopping"), falling back to the /v1/models row's status.value only when
-//     /running is unavailable.
+//     /running is unavailable. Neither /running nor /v1/models touches
+//     ProcessCommand.ServeHTTP or resets llama-swap's lastUse TTL timer.
 //   - Never hits /upstream/<model>/props or /upstream/<model>/slots for
 //     unloaded, starting, stopping, or non-local (peer/selector/profile/alias)
 //     models, because llama-swap's /upstream handler triggers a model swap/load
 //     for unloaded models.
-//   - When srv.probeLoadedProps is true, enriches confirmed loaded local models
-//     from /upstream/<model>/props (and /upstream/<model>/slots when /props
-//     does not supply n_ctx).
+//   - When srv.probeLoadedProps is true, probes /upstream/<model>/props (and
+//     /upstream/<model>/slots when /props omits n_ctx) at most ONCE per
+//     observed load (when a local model transitions into ready/loaded), caches
+//     that enrichment while the model remains continuously loaded, and drops
+//     the cache entry once the model leaves ready/loaded so a subsequent reload
+//     is re-probed once.
 func (w *LlamaWorker) probeLlamaSwapServer(ctx context.Context, srv llamaServer, base string, headers map[string]string, rows []any) ([]router.LlamaEntry, string, capability.LocalRuntime, error) {
 	running, hasRunning := w.fetchLlamaSwapRunning(ctx, base, headers)
+
+	w.swapMu.Lock()
+	prevCache := w.swapCache[srv.name]
+	w.swapMu.Unlock()
+	nextCache := map[string]llamaSwapEnrichment{}
 
 	// Pass 1: identify canonical model IDs and collect alias-row mappings when
 	// llama-swap has includeAliasesInList: true.
@@ -134,10 +154,28 @@ func (w *LlamaWorker) probeLlamaSwapServer(ctx context.Context, srv llamaServer,
 		var modelProps map[string]any
 		var propsEndpoint string
 		var slotNCtx *int64
-		if srv.probeLoadedProps && isLocal && loaded && ctx.Err() == nil {
-			modelProps, propsEndpoint = w.fetchLlamaSwapModelProps(ctx, base, id, headers)
-			if !llamaPropsHasNCtx(modelProps) && ctx.Err() == nil {
-				slotNCtx = w.fetchLlamaSwapModelSlotsNCtx(ctx, base, id, headers)
+		if srv.probeLoadedProps && isLocal && loaded {
+			if cached, alreadyProbed := prevCache[id]; alreadyProbed {
+				// Model remained continuously loaded since our previous
+				// observation: reuse cached enrichment without hitting
+				// /upstream/* so llama-swap's TTL idle timer can expire.
+				modelProps = cached.props
+				propsEndpoint = cached.propsEndpoint
+				slotNCtx = cached.slotNCtx
+				nextCache[id] = cached
+			} else if ctx.Err() == nil {
+				// Newly observed load (or first refresh after router start):
+				// probe once and cache even if /props was absent so we never
+				// re-poll /upstream/* on subsequent refreshes.
+				modelProps, propsEndpoint = w.fetchLlamaSwapModelProps(ctx, base, id, headers)
+				if !llamaPropsHasNCtx(modelProps) && ctx.Err() == nil {
+					slotNCtx = w.fetchLlamaSwapModelSlotsNCtx(ctx, base, id, headers)
+				}
+				nextCache[id] = llamaSwapEnrichment{
+					props:         modelProps,
+					propsEndpoint: propsEndpoint,
+					slotNCtx:      slotNCtx,
+				}
 			}
 		}
 
@@ -154,6 +192,9 @@ func (w *LlamaWorker) probeLlamaSwapServer(ctx context.Context, srv llamaServer,
 		}
 		out = append(out, entry)
 	}
+	w.swapMu.Lock()
+	w.swapCache[srv.name] = nextCache
+	w.swapMu.Unlock()
 	return out, "llama-swap", capability.RuntimeLlamaCpp, nil
 }
 
