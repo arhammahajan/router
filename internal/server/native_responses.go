@@ -37,6 +37,14 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	defer p.cancel()
 	r = r.WithContext(p.ctx)
 
+	var ka *sseKeepaliveWriter
+	if s.cfg.Server.StreamKeepaliveInterval > 0 {
+		if ka = s.newSSEKeepaliveWriter(w); ka != nil {
+			w = ka
+			defer ka.Close()
+		}
+	}
+
 	dest := p.provider.ResolveDialect(config.DialectOpenAIResponses, p.model.Dialect)
 	if !p.model.HasFallbackConfig() {
 		mode, rerr := dispatchNativeOrTranslated(config.DialectOpenAIResponses, dest)
@@ -66,7 +74,12 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 			w, r, finishTelemetry = s.beginTelemetry(w, r, config.DialectOpenAIResponses, dest, telemetryModelID(p.model), reqModel, p.provider, wantStream, effort, tier, start)
 			observeMatchedRule(r.Context(), p.matchedRule)
 			s.observeSession(r.Context(), p.provider.Name, sess)
-			defer func() { finishTelemetry(status) }()
+			defer func() {
+				if ka != nil {
+					ka.Close()
+				}
+				finishTelemetry(status)
+			}()
 		}
 		status = s.dispatchResponsesPrepared(w, r, p.model, p.provider, dest, mode, effBody, sess, p.snap)
 		return
@@ -82,7 +95,12 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		var finishTelemetry func(int)
 		w, r, finishTelemetry = s.beginTelemetry(w, r, config.DialectOpenAIResponses, dest, telemetryModelID(p.model), reqModel, p.provider, wantStream, effort, tier, start)
 		observeMatchedRule(r.Context(), p.matchedRule)
-		defer func() { finishTelemetry(status) }()
+		defer func() {
+			if ka != nil {
+				ka.Close()
+			}
+			finishTelemetry(status)
+		}()
 	}
 	stickySess := router.StickySession(p.provider, r.Header, p.body, router.NoCompatFallback())
 	status = s.runWithFallback(w, r, config.DialectOpenAIResponses, p.snap, p.model, p.provider, stickySess,

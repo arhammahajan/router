@@ -660,6 +660,16 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	applyRouteHeader(w, ruleDec)
 	dest := provider.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
+	// Optional SSE keepalive wrapper sits outside telemetry and fallback so
+	// keepalive comments never pollute telemetry buffers or TTFT and never
+	// commit HTTP 200 early. When disabled (0), no wrapper is installed.
+	var ka *sseKeepaliveWriter
+	if s.cfg.Server.StreamKeepaliveInterval > 0 {
+		if ka = s.newSSEKeepaliveWriter(w); ka != nil {
+			w = ka
+			defer ka.Close()
+		}
+	}
 	// Usage accounting hook: wraps the downstream writer only when the
 	// [accounting] section is present, so the disabled path is untouched.
 	// The deferred finish is the single response-completion seam shared
@@ -674,7 +684,12 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		w, r, finishTelemetry = s.beginTelemetry(w, r.WithContext(ctx), config.DialectOpenAIChat, dest, telemetryModelID(model), modelName, provider, wantStream, effort, tier, start)
 		ctx = r.Context()
 		observeMatchedRule(ctx, ruleDec.RuleName)
-		defer func() { finishTelemetry(status) }()
+		defer func() {
+			if ka != nil {
+				ka.Close()
+			}
+			finishTelemetry(status)
+		}()
 	}
 	// Opt-in compat pre-step (Chat generation POST only, after the body
 	// and model checks above): strip a marked token, inject the native

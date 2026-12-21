@@ -77,18 +77,19 @@ const maxMetadataBytes = 64 * 1024
 
 // Server holds the [server] table.
 type Server struct {
-	Host                string
-	Port                int
-	AuthMode            string // "none" | "required" (omitted is inferred: keys -> required)
-	APIKeys             []string
-	AllowDynamicRoutes  bool
-	MaxBodyBytes        int64
-	MaxConnections      int
-	MaxGenerations      int
-	HeaderReadTimeout   float64
-	BodyReadTimeout     float64
-	WriteTimeout        float64
-	BearerSessionCompat bool // opt-in bearer-session compatibility (requires zero effective API keys)
+	Host                    string
+	Port                    int
+	AuthMode                string // "none" | "required" (omitted is inferred: keys -> required)
+	APIKeys                 []string
+	AllowDynamicRoutes      bool
+	MaxBodyBytes            int64
+	MaxConnections          int
+	MaxGenerations          int
+	HeaderReadTimeout       float64
+	BodyReadTimeout         float64
+	WriteTimeout            float64
+	StreamKeepaliveInterval float64 // seconds; 0 = disabled
+	BearerSessionCompat     bool    // opt-in bearer-session compatibility (requires zero effective API keys)
 }
 
 // Retry holds the [retry] table.
@@ -579,14 +580,15 @@ var serverKeys = map[string]bool{
 	"host": true, "port": true, "auth_mode": true, "api_keys": true,
 	"max_body_bytes": true, "max_connections": true, "max_generations": true,
 	"header_read_timeout": true, "body_read_timeout": true, "write_timeout": true,
-	"allow_dynamic_routes": true, "bearer_session_compat": true,
+	"stream_keepalive_interval": true,
+	"allow_dynamic_routes":      true, "bearer_session_compat": true,
 }
 
 func fillServer(srv *Server, t map[string]any) error {
 	if err := rejectUnknown(t, serverKeys, "server",
 		" (supported: host, port, auth_mode, api_keys, allow_dynamic_routes, "+
 			"max_body_bytes, max_connections, max_generations, header/body/write timeouts, "+
-			"bearer_session_compat)"); err != nil {
+			"stream_keepalive_interval, bearer_session_compat)"); err != nil {
 		return err
 	}
 	if v, ok := t["host"]; ok {
@@ -706,6 +708,13 @@ func fillServer(srv *Server, t map[string]any) error {
 			}
 			*f.d = n
 		}
+	}
+	if v, ok := t["stream_keepalive_interval"]; ok {
+		n, err := provider.FiniteNonNegative(v, "server", "stream_keepalive_interval")
+		if err != nil {
+			return err
+		}
+		srv.StreamKeepaliveInterval = n
 	}
 	if v, ok := t["allow_dynamic_routes"]; ok {
 		b, ok := asBool(v)
