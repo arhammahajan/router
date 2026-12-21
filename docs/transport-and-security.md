@@ -30,6 +30,14 @@ The router refuses HTTP redirects and never follows them. By default, the router
 
 The router never replays ambiguous failures. Ambiguous failures include timeouts, truncated responses, truncated error bodies, and any failure after output has started. When retries are exhausted, the router preserves the upstream status code, the `Retry-After` and `RateLimit-*` hint headers, and on native paths the upstream response body. If a `Retry-After` wait cannot fit within the remaining absolute deadline, the router returns HTTP 504 instead of retrying.
 
+Before committing an HTTP 200 streaming response, the transport inspects the start of the stream so empty streams and in-band first-event errors fail pre-commit and can use the configured retry policy:
+
+- For `Content-Type: text/event-stream`, the router reads whole lines until the first complete event carrying a `data:` field, holding back at most 64 KiB. Leading comment lines (`:`) and blank lines within the 64 KiB budget are held and replayed byte-identically. Keepalive comments beyond 64 KiB carry no data and are dropped while waiting; if a single line or non-comment event preamble exceeds 64 KiB, inspection stops and all bytes stream through unchanged.
+- For non-SSE streaming content types (such as Gemini JSON-array streaming without `?alt=sse`), the router only verifies that the response body is non-empty and replays the first byte ahead of the live stream.
+- If the stream ends cleanly before any `data:` event (empty body, or only comments and blank lines), the router returns a pre-commit HTTP 502 (`upstream returned an empty stream`) in the ingress error envelope. It is not retried unless `502` is configured in `retry.statuses`.
+- If the first `data:` payload is an in-band upstream error (`{"error":{...}}`, Anthropic `{"type":"error","error":{...}}`, OpenAI Responses `{"type":"error",...}`, or Gemini `{"error":{"code":N,"status":...}}`), the router does not commit HTTP 200. It maps the error to an HTTP status — using a valid numeric 4xx/5xx `code`/`status` first, otherwise mapping known types (`rate_limit_error` / `rate_limit_exceeded` → `429`, `overloaded_error` → `503`, `authentication_error` → `401`, `permission_error` → `403`, `invalid_request_error` → `400`, `not_found_error` → `404`, `api_error` / `server_error` → `500`), or `502` otherwise — and treats it identically to an upstream HTTP error of that status (eligible for configured `retry.statuses` and `Retry-After` backoff). Legitimate Responses `response.failed` and `response.incomplete` events are not treated as pre-commit errors.
+- Any read error or timeout during pre-commit stream inspection surfaces as a pre-commit HTTP 502 (truncated) or HTTP 504 (deadline exceeded) and is never retried. Healthy streams replay all held-back bytes verbatim ahead of the live upstream stream.
+
 Before committing a response, the router decodes upstream `Content-Encoding: gzip` within bounded limits and refuses `br` and other encodings. The router never forwards compressed bytes with the `Content-Encoding` header stripped.
 
 ## Admission control and server bounds
@@ -45,7 +53,7 @@ The HTTP server sets `ReadHeaderTimeout`, sets `IdleTimeout` to 60s, and sets `M
 
 ## Errors and logging
 
-The router preserves upstream HTTP error status codes downstream. On native paths, the router preserves both the upstream status code and the upstream response body. On translated paths, the router preserves the upstream status code and returns a stable sanitized message. The router never copies raw upstream error bodies into translated errors.
+The router preserves upstream HTTP error status codes downstream. On native paths, the router preserves both the upstream status code and the upstream response body (for in-band first-event SSE errors detected before commit, the router returns the mapped status with `Content-Type: application/json` and the raw embedded error JSON, wrapping flat OpenAI Responses `{"type":"error",...}` events in an OpenAI `{"error":{...}}` envelope). On translated paths, the router preserves the upstream status code and returns a stable sanitized message. The router never copies raw upstream error bodies into translated errors.
 
 Retry and rate-limit hint headers are the only upstream headers forwarded on error responses.
 
