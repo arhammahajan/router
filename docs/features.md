@@ -29,6 +29,7 @@ Tracks shipped and planned work for `router`. Check the code for current behavio
 | RTR-5 | protocol | Codex `multi_agent_v1` namespace tool bridge | Proposed | §5 |
 | RTR-6 | search | Unified hosted web search bridge and pluggable search backends | Proposed | §6 |
 | RTR-7 | router | OpenRouter session-sticky cheapest-endpoint routing | Proposed | §7 |
+| RTR-8 | server | Google Code Assist `v1internal` ingress | Proposed | §8 |
 
 ## 0. Shipped baseline
 
@@ -212,3 +213,84 @@ An opt-in cost optimizer for OpenRouter routes:
 - Injects OpenRouter `provider.order` and **pins the selected provider per
   session** so multi-turn coding sessions get cheaper endpoints without
   thrashing prompt caches across providers mid-session.
+
+## 8. Google Code Assist `v1internal` ingress (RTR-8)
+
+**Proposed.**
+
+Lets Antigravity (`agy`) and gemini-cli use the router. It is an adapter in
+front of the Gemini ingress, not a new dialect: `config.Dialect*`, providers and
+`internal/protocol` do not change. The wire facts below come from `agy` 1.6.2
+against a local mock; request fixtures are in
+`internal/server/testdata/codeassist/`.
+
+### Client setup
+
+`CLOUD_CODE_URL=http://127.0.0.1:PORT/ca/<router key>`. The client keeps the
+path prefix. Its `Authorization` header holds a Google OAuth token, which the
+router must never forward, log, or fingerprint.
+
+### Paths and authentication
+
+- `POST /v1internal:{method}` and `POST /ca/{key}/v1internal:{method}`.
+- A path key is checked like a header key. Without one, the normal header
+  check applies. After authentication the adapter replaces all client
+  credential headers with the path key, or removes them when there is none and
+  they did not authenticate.
+- The key never reaches logs, telemetry or error text. Telemetry records the
+  endpoint as `/v1internal:{method}`.
+- Unknown methods return 404. Errors use the `google.rpc.Status` shape and are
+  never wrapped.
+
+### Generation
+
+Request: `{model, project, requestId, userAgent, requestType, request: {...}}`.
+`request` is a Gemini body. gemini-cli sends `user_prompt_id` and
+`request.session_id` instead of `requestId` and `request.sessionId`.
+
+The adapter reads the body, then calls `handleGemini` with
+`/v1beta/models/{model}:{method}` and `request` as the body, after:
+
+1. Removing `sessionId`, `session_id` and `labels`. The session identity is
+   `labels.cascade_id`, else the session ID with a leading `-` replaced by `n`.
+   It is sent as `X-Session-Id` unless the client already sent a session header.
+2. Changing `role` to `user` on a content entry whose parts are all
+   `functionResponse`. `agy` sends `model`, which the decoder rejects.
+3. For `userAgent: "antigravity"` only, removing `thinkingConfig.thinkingBudget`.
+   It echoes the router's model list and is not a user choice. If the model ID
+   ends in `#minimal`, `#low`, `#medium` or `#high`, and the full ID is not
+   itself a route, the suffix is removed and becomes
+   `thinkingConfig.thinkingLevel`. An empty or `includeThoughts: false`-only
+   `thinkingConfig` is removed.
+
+Everything else in `request` keeps its original bytes.
+
+Response: `{"response": <Gemini response>, "traceId": "<hex>"}`, for JSON and
+for each SSE `data:` event. SSE comments and `{"error": ...}` payloads pass
+through unwrapped. `streamGenerateContent` requires `alt=sse`.
+
+`countTokens` takes `{"request": {"model": "models/X", "contents": [...]}}` and
+returns the Gemini count response unwrapped.
+
+### Startup calls
+
+Answered locally; nothing is sent to Google.
+
+| Method | Response |
+| --- | --- |
+| `loadCodeAssist` | A fixed tier as `currentTier` and in `allowedTiers`, with `cloudaicompanionProject: "router-local"` |
+| `fetchAvailableModels` | Built from the current snapshot, see below |
+| `fetchUserInfo`, `fetchAdminControls`, `listExperiments`, `retrieveUserQuotaSummary`, `writeTrajectoryAcls`, `recordCodeAssistMetrics` | `{}` |
+
+`fetchAvailableModels` returns `models` (keyed by model ID),
+`defaultAgentModelId`, `agentModelSorts` (`[{displayName, groups: [{modelIds}]}]`)
+and the helper lists `commandModelIds`, `tabModelIds`, `mqueryModelIds`,
+`webSearchModelIds` and `commitMessageModelIds`.
+
+- Each model needs `displayName` and a unique `model` enum
+  `MODEL_PLACEHOLDER_M<n>`. The client rejects unknown enums; values up to
+  M1500 were tested, so the list stops at 1500 entries.
+- `maxTokens` and `maxOutputTokens` are omitted when unknown.
+- A model with known efforts gets its plain entry plus one entry per supported
+  level among minimal, low, medium and high: ID `name#high`, display name
+  `name (High)`. The client's `--effort` picks between such entries.

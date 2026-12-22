@@ -1,0 +1,487 @@
+{
+  "method": "POST",
+  "path": "/v1internal:streamGenerateContent?alt=sse",
+  "headers": {
+    "User-Agent": "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=arm64; cl=1050352594; auth_method=consumer)",
+    "Authorization": "<redacted>",
+    "Content-Type": "application/json",
+    "X-Aicode-Account-Track": "consumer",
+    "Accept-Encoding": "gzip"
+  },
+  "body": {
+    "project": "router-local",
+    "requestId": "agent/00000000-0000-4000-8000-000000000004/1700000000000/00000000-0000-4000-8000-000000000005/3",
+    "request": {
+      "contents": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "text": "<USER_REQUEST>\nCAPTURE_TOOL read note.txt\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-01-01T00:00:00Z.\n</ADDITIONAL_METADATA>"
+            }
+          ]
+        },
+        {
+          "role": "model",
+          "parts": [
+            {
+              "functionCall": {
+                "id": "call_mock1",
+                "name": "read_file",
+                "args": {
+                  "Path": "/workspace/note.txt"
+                }
+              },
+              "thoughtSignature": "bW9jaw=="
+            }
+          ]
+        },
+        {
+          "role": "model",
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "call_mock1",
+                "name": "read_file",
+                "response": {
+                  "output": "Showing lines 1-1 of 1\nhello fixture"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "systemInstruction": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "redacted system prompt"
+          }
+        ]
+      },
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "name": "read_file",
+              "description": "redacted",
+              "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                  "ByteOffset": {
+                    "type": "INTEGER",
+                    "description": "redacted"
+                  },
+                  "EndLine": {
+                    "type": "INTEGER",
+                    "description": "redacted"
+                  },
+                  "ImageOptions": {
+                    "type": "OBJECT",
+                    "description": "redacted",
+                    "properties": {
+                      "MediaResolution": {
+                        "type": "STRING",
+                        "description": "redacted",
+                        "enum": [
+                          "low",
+                          "medium",
+                          "high"
+                        ]
+                      }
+                    }
+                  },
+                  "Path": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  },
+                  "StartLine": {
+                    "type": "INTEGER",
+                    "description": "redacted"
+                  }
+                },
+                "required": [
+                  "Path"
+                ]
+              }
+            },
+            {
+              "name": "run_command",
+              "description": "redacted",
+              "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                  "CommandLine": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  },
+                  "IsDaemon": {
+                    "type": "BOOLEAN",
+                    "description": "redacted"
+                  },
+                  "WaitMsBeforeAsync": {
+                    "type": "INTEGER",
+                    "description": "redacted"
+                  },
+                  "toolSummary": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  }
+                },
+                "required": [
+                  "CommandLine",
+                  "toolSummary",
+                  "WaitMsBeforeAsync"
+                ]
+              }
+            },
+            {
+              "name": "manage_task",
+              "description": "redacted",
+              "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                  "Action": {
+                    "type": "STRING",
+                    "description": "redacted",
+                    "enum": [
+                      "list",
+                      "kill",
+                      "status",
+                      "send_input"
+                    ]
+                  },
+                  "Input": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  },
+                  "TaskId": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  }
+                },
+                "required": [
+                  "Action"
+                ]
+              }
+            },
+            {
+              "name": "send_message",
+              "description": "redacted",
+              "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                  "Message": {
+                    "type": "STRING",
+                    "description": "redacted",
+                    "minLength": "1"
+                  },
+                  "Recipient": {
+                    "type": "STRING",
+                    "description": "redacted",
+                    "minLength": "1"
+                  }
+                },
+                "required": [
+                  "Recipient",
+                  "Message"
+                ]
+              }
+            },
+            {
+              "name": "schedule",
+              "description": "redacted",
+              "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                  "CronExpression": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  },
+                  "DurationSeconds": {
+                    "type": "INTEGER",
+                    "description": "redacted"
+                  },
+                  "ExactTiming": {
+                    "type": "BOOLEAN",
+                    "description": "redacted"
+                  },
+                  "IsDaemon": {
+                    "type": "BOOLEAN",
+                    "description": "redacted"
+                  },
+                  "MaxIterations": {
+                    "type": "INTEGER",
+                    "description": "redacted"
+                  },
+                  "Prompt": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  },
+                  "TimerCondition": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  }
+                },
+                "required": [
+                  "Prompt"
+                ]
+              }
+            },
+            {
+              "name": "write_file",
+              "description": "redacted",
+              "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                  "Append": {
+                    "type": "BOOLEAN",
+                    "description": "redacted"
+                  },
+                  "ArtifactMetadata": {
+                    "type": "OBJECT",
+                    "description": "redacted",
+                    "properties": {
+                      "RequestFeedback": {
+                        "type": "BOOLEAN",
+                        "description": "redacted"
+                      },
+                      "Summary": {
+                        "type": "STRING",
+                        "description": "redacted"
+                      },
+                      "UserFacing": {
+                        "type": "BOOLEAN",
+                        "description": "redacted"
+                      }
+                    },
+                    "required": [
+                      "Summary",
+                      "UserFacing",
+                      "RequestFeedback"
+                    ]
+                  },
+                  "Content": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  },
+                  "Overwrite": {
+                    "type": "BOOLEAN",
+                    "description": "redacted"
+                  },
+                  "Path": {
+                    "type": "STRING",
+                    "description": "redacted",
+                    "minLength": "1"
+                  }
+                },
+                "required": [
+                  "Path",
+                  "Content"
+                ]
+              }
+            },
+            {
+              "name": "edit_file",
+              "description": "redacted",
+              "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                  "ArtifactMetadata": {
+                    "type": "OBJECT",
+                    "description": "redacted",
+                    "properties": {
+                      "RequestFeedback": {
+                        "type": "BOOLEAN",
+                        "description": "redacted"
+                      },
+                      "Summary": {
+                        "type": "STRING",
+                        "description": "redacted"
+                      },
+                      "UserFacing": {
+                        "type": "BOOLEAN",
+                        "description": "redacted"
+                      }
+                    },
+                    "required": [
+                      "Summary",
+                      "UserFacing",
+                      "RequestFeedback"
+                    ]
+                  },
+                  "Edits": {
+                    "type": "ARRAY",
+                    "description": "redacted",
+                    "items": {
+                      "type": "OBJECT",
+                      "properties": {
+                        "Replacement": {
+                          "type": "STRING",
+                          "description": "redacted"
+                        },
+                        "Target": {
+                          "type": "STRING",
+                          "description": "redacted",
+                          "minLength": "1"
+                        }
+                      },
+                      "required": [
+                        "Target",
+                        "Replacement"
+                      ]
+                    }
+                  },
+                  "Path": {
+                    "type": "STRING",
+                    "description": "redacted",
+                    "minLength": "1"
+                  },
+                  "Replacement": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  },
+                  "Target": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  }
+                },
+                "required": [
+                  "Path"
+                ]
+              }
+            },
+            {
+              "name": "generate_image",
+              "description": "redacted",
+              "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                  "AspectRatio": {
+                    "type": "STRING",
+                    "description": "redacted",
+                    "enum": [
+                      "1:1",
+                      "2:3",
+                      "3:2",
+                      "3:4",
+                      "4:3",
+                      "9:16",
+                      "16:9"
+                    ]
+                  },
+                  "ImageName": {
+                    "type": "STRING",
+                    "description": "redacted",
+                    "minLength": "1"
+                  },
+                  "ImagePaths": {
+                    "type": "ARRAY",
+                    "description": "redacted",
+                    "items": {
+                      "type": "STRING"
+                    },
+                    "maxItems": "3"
+                  },
+                  "Prompt": {
+                    "type": "STRING",
+                    "description": "redacted",
+                    "minLength": "1"
+                  }
+                },
+                "required": [
+                  "Prompt",
+                  "ImageName"
+                ]
+              }
+            },
+            {
+              "name": "search_web",
+              "description": "redacted",
+              "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                  "domain": {
+                    "type": "STRING",
+                    "description": "redacted"
+                  },
+                  "query": {
+                    "type": "STRING"
+                  }
+                },
+                "required": [
+                  "query"
+                ]
+              }
+            },
+            {
+              "name": "ask_question",
+              "description": "redacted",
+              "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                  "questions": {
+                    "type": "ARRAY",
+                    "items": {
+                      "type": "OBJECT",
+                      "properties": {
+                        "is_multi_select": {
+                          "type": "BOOLEAN",
+                          "description": "redacted"
+                        },
+                        "options": {
+                          "type": "ARRAY",
+                          "description": "redacted",
+                          "items": {
+                            "type": "STRING"
+                          },
+                          "minItems": "2"
+                        },
+                        "question": {
+                          "type": "STRING",
+                          "description": "redacted",
+                          "minLength": "1"
+                        }
+                      },
+                      "required": [
+                        "question",
+                        "options"
+                      ]
+                    },
+                    "minItems": "1"
+                  }
+                },
+                "required": [
+                  "questions"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "labels": {
+        "cascade_id": "00000000-0000-4000-8000-000000000004",
+        "last_step_index": "2",
+        "model_enum": "MODEL_PLACEHOLDER_M901",
+        "request_id": "00000000-0000-4000-8000-000000000005-1",
+        "root_cascade_id": "00000000-0000-4000-8000-000000000004",
+        "trajectory_id": "00000000-0000-4000-8000-000000000005",
+        "trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI",
+        "used_claude": "false",
+        "used_claude_conservative": "false",
+        "used_non_gemini_model": "false"
+      },
+      "generationConfig": {
+        "maxOutputTokens": 32000,
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 1024
+        }
+      },
+      "sessionId": "-1234567890123456789"
+    },
+    "model": "router-alpha",
+    "userAgent": "antigravity",
+    "requestType": "agent"
+  }
+}
