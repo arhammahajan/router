@@ -66,6 +66,7 @@ Configure the HTTP listener, ingress authentication, limits, and timeouts in `[s
 | `max_body_bytes` | Maximum request body size in bytes. |
 | `max_connections` | Maximum concurrent ingress connections. |
 | `max_generations` | Maximum concurrent generation requests. |
+| `generation_queue_timeout` | Maximum time in seconds a generation request waits for a free `max_generations` slot before returning HTTP 503 with `Retry-After: 1`. Defaults to `30`. Must be a finite number `>= 0`; `0` disables queuing and returns HTTP 503 immediately. Waiting counts against the request's absolute `retry.deadline`, and queued requests read the bounded request body first so client disconnects cancel the wait. |
 | `header_read_timeout` | Timeout for reading request headers. |
 | `body_read_timeout` | Timeout for reading request bodies. |
 | `write_timeout` | Timeout for writing responses. |

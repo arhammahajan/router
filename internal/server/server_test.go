@@ -457,6 +457,7 @@ func TestOverload503(t *testing.T) {
 auth_mode = "none"
 max_connections = 4
 max_generations = 1
+generation_queue_timeout = 0
 [providers.anth]
 dialect = "anthropic"
 base_url = "http://127.0.0.1:9"

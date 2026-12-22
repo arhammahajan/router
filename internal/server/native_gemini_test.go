@@ -303,6 +303,7 @@ func TestNativeResponseHeadersFilteredGemini(t *testing.T) {
 func TestCountTokensHoldsNoGenerationSlot(t *testing.T) {
 	cfg := nativeCfg(t)
 	cfg.Server.MaxGenerations = 1
+	cfg.Server.GenerationQueueTimeout = 0
 	release := make(chan struct{})
 	slow := newNativeHarness(t, cfg)
 	// Occupy the single generation slot with a slow native chat request.

@@ -51,19 +51,20 @@ const UnauthenticatedUpstreamKey = provider.UnauthenticatedUpstreamKey
 
 // Defaults mirror config.example.toml / Python defaults.
 const (
-	DefaultHost              = "127.0.0.1"
-	DefaultPort              = 4000
-	DefaultMaxBodyBytes      = 64 * 1024 * 1024
-	DefaultMaxConnections    = 32
-	DefaultMaxGenerations    = 8
-	DefaultHeaderReadTimeout = 10.0
-	DefaultBodyReadTimeout   = 30.0
-	DefaultWriteTimeout      = 30.0
-	DefaultProviderTimeout   = provider.DefaultProviderTimeout
-	DefaultMaxAttempts       = 1
-	DefaultBackoffBase       = 0.5
-	DefaultBackoffMax        = 8.0
-	DefaultDeadline          = 600.0
+	DefaultHost                   = "127.0.0.1"
+	DefaultPort                   = 4000
+	DefaultMaxBodyBytes           = 64 * 1024 * 1024
+	DefaultMaxConnections         = 32
+	DefaultMaxGenerations         = 8
+	DefaultGenerationQueueTimeout = 30.0
+	DefaultHeaderReadTimeout      = 10.0
+	DefaultBodyReadTimeout        = 30.0
+	DefaultWriteTimeout           = 30.0
+	DefaultProviderTimeout        = provider.DefaultProviderTimeout
+	DefaultMaxAttempts            = 1
+	DefaultBackoffBase            = 0.5
+	DefaultBackoffMax             = 8.0
+	DefaultDeadline               = 600.0
 )
 
 // maxTimeoutSeconds mirrors Python's threading.TIMEOUT_MAX bound applied to
@@ -85,6 +86,7 @@ type Server struct {
 	MaxBodyBytes            int64
 	MaxConnections          int
 	MaxGenerations          int
+	GenerationQueueTimeout  float64 // seconds; 0 = immediate 503
 	HeaderReadTimeout       float64
 	BodyReadTimeout         float64
 	WriteTimeout            float64
@@ -376,7 +378,8 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 		Host: DefaultHost, Port: DefaultPort, AuthMode: "",
 		AllowDynamicRoutes: true, MaxBodyBytes: DefaultMaxBodyBytes,
 		MaxConnections: DefaultMaxConnections, MaxGenerations: DefaultMaxGenerations,
-		HeaderReadTimeout: DefaultHeaderReadTimeout, BodyReadTimeout: DefaultBodyReadTimeout,
+		GenerationQueueTimeout: DefaultGenerationQueueTimeout,
+		HeaderReadTimeout:      DefaultHeaderReadTimeout, BodyReadTimeout: DefaultBodyReadTimeout,
 		WriteTimeout: DefaultWriteTimeout,
 	}
 	if raw, ok := doc["server"]; ok {
@@ -622,7 +625,8 @@ func migrationHint(table string) string {
 var serverKeys = map[string]bool{
 	"host": true, "port": true, "auth_mode": true, "api_keys": true,
 	"max_body_bytes": true, "max_connections": true, "max_generations": true,
-	"header_read_timeout": true, "body_read_timeout": true, "write_timeout": true,
+	"generation_queue_timeout": true,
+	"header_read_timeout":      true, "body_read_timeout": true, "write_timeout": true,
 	"stream_keepalive_interval": true,
 	"allow_dynamic_routes":      true, "bearer_session_compat": true,
 }
@@ -630,7 +634,7 @@ var serverKeys = map[string]bool{
 func fillServer(srv *Server, t map[string]any) error {
 	if err := rejectUnknown(t, serverKeys, "server",
 		" (supported: host, port, auth_mode, api_keys, allow_dynamic_routes, "+
-			"max_body_bytes, max_connections, max_generations, header/body/write timeouts, "+
+			"max_body_bytes, max_connections, max_generations, generation_queue_timeout, header/body/write timeouts, "+
 			"stream_keepalive_interval, bearer_session_compat)"); err != nil {
 		return err
 	}
@@ -751,6 +755,13 @@ func fillServer(srv *Server, t map[string]any) error {
 			}
 			*f.d = n
 		}
+	}
+	if v, ok := t["generation_queue_timeout"]; ok {
+		n, err := provider.FiniteNonNegative(v, "server", "generation_queue_timeout")
+		if err != nil {
+			return err
+		}
+		srv.GenerationQueueTimeout = n
 	}
 	if v, ok := t["stream_keepalive_interval"]; ok {
 		n, err := provider.FiniteNonNegative(v, "server", "stream_keepalive_interval")

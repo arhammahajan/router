@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"log"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/telemetry"
 )
 
@@ -54,25 +54,12 @@ func queryAdmissionRows(t *testing.T, db *sql.DB) []telemetry.RequestRecord {
 	return out
 }
 
-func captureLogs(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	oldOut := log.Writer()
-	oldFlags := log.Flags()
-	log.SetOutput(&buf)
-	log.SetFlags(0)
-	t.Cleanup(func() {
-		log.SetOutput(oldOut)
-		log.SetFlags(oldFlags)
-	})
-	return &buf
-}
-
 func newAdmissionTestServer(t *testing.T, dbPath string, withTel bool) *Server {
 	t.Helper()
 	cfg := testTelemetryConfig(t, "http://127.0.0.1:9", config.DialectOpenAIChat, dbPath)
 	cfg.Server.MaxConnections = 1
 	cfg.Server.MaxGenerations = 1
+	cfg.Server.GenerationQueueTimeout = 0
 	if !withTel {
 		cfg.Telemetry = nil
 	}
@@ -87,15 +74,16 @@ var overloadLogRe = regexp.MustCompile(`route=([a-z]+) overloaded limit=([a-z_]+
 
 func TestRecordAdmissionRejectMaxGenerationsAllIngresses(t *testing.T) {
 	cases := []struct {
-		name      string
-		path      string
-		target    string
-		route     string
-		ingress   string
-		body      string
-		authHdr   string
-		authVal   string
-		wantModel string
+		name         string
+		path         string
+		target       string
+		route        string
+		ingress      string
+		body         string
+		authHdr      string
+		authVal      string
+		wantModel    string
+		queueTimeout float64
 	}{
 		{
 			name:    "chat",
@@ -138,10 +126,23 @@ func TestRecordAdmissionRejectMaxGenerationsAllIngresses(t *testing.T) {
 		},
 	}
 
+	// A request that queued has had its body read, so its model is known; an
+	// immediate rejection only knows the model when it is in the URL.
+	base := cases
+	for _, tc := range base {
+		tc.name += "_queued"
+		tc.queueTimeout = 0.02
+		if tc.wantModel == "" {
+			tc.wantModel = "gpt-4o"
+		}
+		cases = append(cases, tc)
+	}
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dbPath := filepath.Join(t.TempDir(), "telemetry.db")
 			srv := newAdmissionTestServer(t, dbPath, true)
+			srv.cfg.Server.GenerationQueueTimeout = tc.queueTimeout
 			logBuf := captureLogs(t)
 
 			// Hold the single generation slot to force immediate 503 overload.
@@ -229,6 +230,32 @@ func TestRecordAdmissionRejectMaxGenerationsAllIngresses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRecordGenerationRejectOnlyRecordsOverload(t *testing.T) {
+	srv := newAdmissionTestServer(t, filepath.Join(t.TempDir(), "telemetry.db"), true)
+	overloaded := &protocol.RouterError{Status: 503, Code: protocol.CodeOverloaded}
+	longModel := `{"model":"evil\n` + strings.Repeat("m", 4096) + `"}`
+	for _, adm := range []admissionResult{
+		{err: &protocol.RouterError{Status: 413, Code: protocol.CodeInvalidRequest}},
+		{rejected: true, err: &protocol.RouterError{Status: 504, Code: "request_deadline_exceeded"}},
+		{rejected: true, err: overloaded, body: []byte("not json")},
+		{rejected: true, err: overloaded, body: []byte(longModel)},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		srv.recordGenerationReject(req, config.DialectOpenAIChat, "", adm, time.Now())
+	}
+	if err := srv.Telemetry().Flush(context.Background()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	rows := queryAdmissionRows(t, srv.Telemetry().Store().DB())
+	if len(rows) != 2 {
+		t.Fatalf("got %d rows, want 2 (only overloads)", len(rows))
+	}
+	models := map[string]bool{rows[0].RequestedModel: true, rows[1].RequestedModel: true}
+	if want := "evil" + strings.Repeat("m", maxRejectedModelLen-4); !models[""] || !models[want] {
+		t.Fatalf("requested models = %v, want blank and a sanitized, capped name", models)
 	}
 }
 

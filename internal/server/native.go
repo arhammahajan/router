@@ -170,14 +170,15 @@ type preamble struct {
 // and resolves the public model. On failure it writes the ingress-native
 // error, records status and returns nil. The caller owns p.cancel and the
 // generation slot release (deferred inside on success).
-func (s *Server) startPreamble(w http.ResponseWriter, r *http.Request, ingress string, needGeneration bool) (*preamble, int) {
+func (s *Server) startPreamble(w http.ResponseWriter, r *http.Request, ingress string, needGeneration bool) (*preamble, int, queueWait) {
 	start := time.Now()
 	deadline := start.Add(time.Duration(s.cfg.Retry.Deadline * float64(time.Second)))
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
-	fail := func(status int, rerr protocol.RouterError) (*preamble, int) {
+	var wait queueWait
+	fail := func(status int, rerr protocol.RouterError) (*preamble, int, queueWait) {
 		cancel()
 		s.writeIngressError(w, ingress, rerr)
-		return nil, status
+		return nil, status, wait
 	}
 	if r.Method != http.MethodPost {
 		return fail(405, protocol.RouterError{Status: 405, Code: protocol.CodeInvalidRequest, Msg: "Method not allowed"})
@@ -186,23 +187,28 @@ func (s *Server) startPreamble(w http.ResponseWriter, r *http.Request, ingress s
 		return fail(401, protocol.RouterError{Status: 401, Code: protocol.CodeUnauthorized, Msg: "Invalid API key"})
 	}
 	releaseGen := func() {}
-	if needGeneration {
-		select {
-		case s.gens <- struct{}{}:
-			releaseGen = func() { <-s.gens }
-		case <-ctx.Done():
-			return fail(504, protocol.RouterError{Status: 504, Code: "request_deadline_exceeded",
-				Msg: "Overall upstream request deadline exceeded; generation may have been accepted and billed."})
-		default:
-			s.recordAdmissionReject(r, ingress, "max_generations", "", start)
-			return fail(503, protocol.RouterError{Status: 503, Code: protocol.CodeOverloaded,
-				Msg: "Server is overloaded, try again later"})
+	handOff := false
+	defer func() {
+		if !handOff {
+			releaseGen()
 		}
-	}
-	body, rerr := s.readBody(w, r.WithContext(ctx))
-	if rerr != nil {
-		releaseGen()
-		return fail(rerr.Status, *rerr)
+	}()
+	var body []byte
+	if needGeneration {
+		adm := s.acquireGenerationAndReadBody(ctx, w, r)
+		wait = adm.wait
+		if adm.err != nil {
+			s.recordGenerationReject(r, ingress, "", adm, start)
+			return fail(adm.err.Status, *adm.err)
+		}
+		body = adm.body
+		releaseGen = adm.release
+	} else {
+		var rerr *protocol.RouterError
+		body, rerr = s.readBody(w, r.WithContext(ctx))
+		if rerr != nil {
+			return fail(rerr.Status, *rerr)
+		}
 	}
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(body, &probe); err != nil {
@@ -237,7 +243,8 @@ func (s *Server) startPreamble(w http.ResponseWriter, r *http.Request, ingress s
 	// Wrap cancel so the generation slot is always released.
 	origCancel := cancel
 	p.cancel = func() { releaseGen(); origCancel() }
-	return p, 0
+	handOff = true
+	return p, 0, wait
 }
 
 // dispatchNativeOrTranslated is the modest seam for bridged pairs. For every

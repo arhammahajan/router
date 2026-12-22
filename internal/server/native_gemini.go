@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -107,8 +106,9 @@ func splitGeminiMethod(rest string) (string, string, bool) {
 func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	status := 0
+	var wait queueWait
 	defer func() {
-		log.Printf("route=gemini status=%d duration_ms=%d", status, time.Since(start).Milliseconds())
+		logRouteDuration("gemini", status, time.Since(start).Milliseconds(), wait)
 	}()
 	fail := func(code int, rerr protocol.RouterError) {
 		status = code
@@ -179,24 +179,17 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	deadline := start.Add(time.Duration(s.cfg.Retry.Deadline * float64(time.Second)))
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
-	select {
-	case s.gens <- struct{}{}:
-		defer func() { <-s.gens }()
-	case <-ctx.Done():
-		fail(504, protocol.RouterError{Status: 504, Code: "request_deadline_exceeded",
-			Msg: "Overall upstream request deadline exceeded; generation may have been accepted and billed."})
-		return
-	default:
-		s.recordAdmissionReject(r, config.DialectGemini, "max_generations", call.name, start)
-		fail(503, protocol.RouterError{Status: 503, Code: protocol.CodeOverloaded,
-			Msg: "Server is overloaded, try again later"})
+	adm := s.acquireGenerationAndReadBody(ctx, w, r)
+	wait = adm.wait
+	if adm.release != nil {
+		defer adm.release()
+	}
+	if adm.err != nil {
+		s.recordGenerationReject(r, config.DialectGemini, call.name, adm, start)
+		fail(adm.err.Status, *adm.err)
 		return
 	}
-	body, rerr := s.readBody(w, r.WithContext(ctx))
-	if rerr != nil {
-		fail(rerr.Status, *rerr)
-		return
-	}
+	body := adm.body
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(body, &obj); err != nil {
 		fail(400, protocol.RouterError{Status: 400, Code: protocol.CodeInvalidRequest,

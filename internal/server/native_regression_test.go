@@ -199,6 +199,7 @@ func TestHandlerOverloadIngressShapes(t *testing.T) {
 func TestCountTokensBypassesHeldGenerations(t *testing.T) {
 	cfg := nativeCfg(t)
 	cfg.Server.MaxGenerations = 1
+	cfg.Server.GenerationQueueTimeout = 0
 	release := make(chan struct{})
 	h := newNativeHarness(t, cfg)
 	h.handler = func(w http.ResponseWriter, r *http.Request) {
