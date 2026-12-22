@@ -119,6 +119,22 @@ func TestOverloadRowsWithEmptyProviderModelUpstream(t *testing.T) {
 	if len(ov.RecentFailures) != 2 {
 		t.Fatalf("recent failures = %d, want 2", len(ov.RecentFailures))
 	}
+	var named bool
+	for _, f := range ov.RecentFailures {
+		if f.ID == "req_ovl_2" {
+			named = f.Model == "gemini-2.5-flash"
+		}
+	}
+	if !named {
+		t.Fatalf("overload failure must show its requested model: %+v", ov.RecentFailures)
+	}
+	found, err := st.QueryRequests(ctx, "24h", now.UnixMilli()+1000, QueryFilter{Search: "gemini-2.5"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found.Items) != 1 || found.Items[0].ID != "req_ovl_2" {
+		t.Fatalf("search by requested model = %+v, want req_ovl_2", found.Items)
+	}
 	for _, p := range ov.ProvidersShare {
 		if p.Provider == "" {
 			t.Fatalf("blank provider leaked into ProvidersShare: %+v", ov.ProvidersShare)

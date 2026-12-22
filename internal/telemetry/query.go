@@ -485,8 +485,8 @@ func buildWhere(f QueryFilter, includeStatus bool) (string, []any) {
 	}
 	if q := strings.TrimSpace(f.Search); q != "" {
 		like := "%" + strings.ToLower(q) + "%"
-		conds = append(conds, "(LOWER(id) LIKE ? OR LOWER(model) LIKE ? OR LOWER(provider) LIKE ? OR LOWER(error_class) LIKE ? OR LOWER(error_detail) LIKE ? OR LOWER(client_name) LIKE ?)")
-		args = append(args, like, like, like, like, like, like)
+		conds = append(conds, "(LOWER(id) LIKE ? OR LOWER(model) LIKE ? OR LOWER(requested_model) LIKE ? OR LOWER(provider) LIKE ? OR LOWER(error_class) LIKE ? OR LOWER(error_detail) LIKE ? OR LOWER(client_name) LIKE ?)")
+		args = append(args, like, like, like, like, like, like, like)
 	}
 	if len(conds) == 0 {
 		return "", args
@@ -589,11 +589,15 @@ func (s *Store) QueryOverview(ctx context.Context, rangeStr string, endMS int64,
 	// Recent failures
 	for _, r := range curRecs {
 		if r.Status >= 400 {
+			model := r.Model
+			if model == "" {
+				model = r.RequestedModel // router-local overload rows never resolve a route
+			}
 			resp.RecentFailures = append(resp.RecentFailures, FailureRow{
 				ID:          r.ID,
 				TS:          r.TS,
 				Status:      r.Status,
-				Model:       r.Model,
+				Model:       model,
 				Provider:    r.Provider,
 				AccountID:   r.AccountID,
 				ErrorClass:  r.ErrorClass,

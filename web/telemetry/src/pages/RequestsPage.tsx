@@ -211,10 +211,10 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
                       <td style={{ maxWidth: 165 }}>
                         <div
                           className="mono"
-                          title={item.model}
+                          title={item.model || item.requested_model}
                           style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                         >
-                          {item.model}
+                          {item.model || item.requested_model || '—'}
                         </div>
                         <div
                           className="mono"
@@ -234,7 +234,7 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
                         </div>
                       </td>
                       <td className="mono" style={{ fontSize: 11.5, maxWidth: 110 }}>
-                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.provider}</div>
+                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.provider || 'router'}</div>
                         {item.account_id && item.account_id !== item.provider && (
                           <div style={{ fontSize: 10, color: P.sub, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {item.account_id}
@@ -243,7 +243,7 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
                       </td>
                       <td className="mono" style={{ fontSize: 11, color: P.sub, whiteSpace: 'nowrap' }}>
                         <div style={{ color: P.ink, textTransform: 'uppercase' }}>
-                          {item.ingress === item.upstream ? item.ingress : `${item.ingress} → ${item.upstream}`}
+                          {!item.upstream || item.ingress === item.upstream ? item.ingress : `${item.ingress} → ${item.upstream}`}
                         </div>
                         <div style={{ fontSize: 10 }}>{item.endpoint || '—'}</div>
                       </td>
@@ -292,7 +292,7 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
                               <div className="drawer-title">{'{A} REQUEST METADATA'}</div>
                               <div className="drawer-kv"><span className="drawer-k">ID</span><span className="drawer-v">{item.id}</span></div>
                               <div className="drawer-kv"><span className="drawer-k">ENDPOINT</span><span className="drawer-v">{item.endpoint || item.ingress}</span></div>
-                              <div className="drawer-kv"><span className="drawer-k">DIALECT</span><span className="drawer-v">{item.ingress} → {item.upstream}</span></div>
+                              <div className="drawer-kv"><span className="drawer-k">DIALECT</span><span className="drawer-v">{item.upstream ? `${item.ingress} → ${item.upstream}` : item.ingress}</span></div>
                               <div className="drawer-kv"><span className="drawer-k">API KEY</span><span className="drawer-v">{item.api_key_label || 'anonymous'} ({item.api_key_id || 'none'})</span></div>
                               <div className="drawer-kv"><span className="drawer-k">CLIENT</span><span className="drawer-v">{item.client_name || '—'}</span></div>
                               <div className="drawer-kv">
@@ -300,7 +300,7 @@ export const RequestsPage: React.FC<RequestsPageProps> = ({
                                 <span className="drawer-v">
                                   {item.provider_kind && item.provider_kind !== item.provider
                                     ? `${item.provider} (${item.provider_kind})`
-                                    : item.provider}
+                                    : item.provider || 'router (not sent upstream)'}
                                 </span>
                               </div>
                               {item.requested_model && (

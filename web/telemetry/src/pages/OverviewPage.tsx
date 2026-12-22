@@ -464,10 +464,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   </span>
                   <div style={{ minWidth: 0 }}>
                     <div className="mono" style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {f.model}
+                      {f.model || 'router overload'}
                     </div>
                     <div style={{ fontSize: 11.5, color: P.sub, marginTop: 2 }}>
-                      {f.error_detail || f.error_class} · {f.provider}
+                      {[f.error_detail || f.error_class, f.provider].filter(Boolean).join(' · ')}
                     </div>
                   </div>
                   <span className="mono" style={{ fontSize: 11, color: P.sub, textAlign: 'right' }}>
