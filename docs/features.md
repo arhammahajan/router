@@ -24,6 +24,11 @@ Tracks shipped and planned work for `router`. Check the code for current behavio
 | --- | --- | --- | --- | --- |
 | RTR-1 | router | Explain model routing and effective capabilities | Shipped | §1 |
 | RTR-2 | integrations | Rich coding agent harness plugins | Shipped | §2 |
+| RTR-3 | context-archive | Context Archive (lossless compaction + history replay MCP) | Proposed | §3 |
+| RTR-4 | telemetry | Live stream experience metrics (tok/s, TTFT vs. first-text, stall jitter) | Proposed | §4 |
+| RTR-5 | protocol | Codex `multi_agent_v1` namespace tool bridge | Proposed | §5 |
+| RTR-6 | search | Unified hosted web search bridge and pluggable search backends | Proposed | §6 |
+| RTR-7 | router | OpenRouter session-sticky cheapest-endpoint routing | Proposed | §7 |
 
 ## 0. Shipped baseline
 
@@ -74,3 +79,136 @@ the model's native protocol and carry the session ID for upstream affinity.
 Both plugins re-read the list every 60 seconds, so local models appear, and
 their context size changes, as servers load them. Set `ROUTER_REFRESH_SECONDS`
 to change the interval; `0` turns it off.
+
+## 3. Context Archive (lossless compaction + history replay MCP) (RTR-3)
+
+**Proposed.**
+
+An opt-in companion service (mirroring `[telemetry]` and `[design]`, with zero
+overhead and zero prompt storage when disabled) that prevents detail loss across
+long coding sessions when clients compact conversation history:
+
+- Intercepts client compaction triggers (Claude Code auto-compact prompts and
+  OpenAI Responses `/responses/compact` requests) and snapshots the full
+  pre-compaction conversation into a local SQLite store, chaining compaction
+  generations by session lineage.
+- Appends a compact handoff footer containing the `archive_id` (and generation
+  number) to the compacted summary so the continuing agent knows archived
+  history exists.
+- Exposes a local MCP tool (e.g. `history_ask(archive_id, question)`) that
+  replays a targeted question against the archived pre-compaction turns using a
+  configured cheap or long-context route in `routerd`, returning exact file
+  paths, stack traces, or earlier decisions on demand without re-injecting the
+  full transcript.
+
+## 4. Live stream experience metrics (RTR-4)
+
+**Proposed.**
+
+Extend [internal/telemetry](../internal/telemetry/recorder.go) and its embedded
+usage UI with metadata-only streaming quality signals (still storing no prompt
+or completion content):
+
+- **Live throughput:** Rolling 2-second output tokens/sec tracker across active
+  streams so the UI shows real-time generation speed per provider/model.
+- **Split first-token latency:** Separate **time-to-first-signal** (first
+  reasoning delta or tool-call start) from **time-to-first-visible-text** so
+  long-thinking models are measured accurately.
+- **Inter-event stall/jitter visibility:** Record `p95` and `max` inter-event
+  gaps per stream to surface silent throttling and stuttering upstreams alongside
+  existing `stream_stalled` failure classification.
+
+## 5. Codex `multi_agent_v1` namespace tool bridge (RTR-5)
+
+**Proposed.**
+
+Extend the tool-plan translation layer alongside the existing Codex
+`type: "custom"` `apply_patch` emulation
+([toolplan_responses_custom.go](../internal/protocol/toolplan_responses_custom.go),
+[toolplan_chat_emu.go](../internal/protocol/toolplan_chat_emu.go)) so newer
+Codex CLI/App multi-agent requests work on non-OpenAI destinations under `lossy`
+compatibility:
+
+- Flatten `type: "namespace", name: "multi_agent_v1"` tool declarations
+  (`spawn_agent`, `wait_agent`, `send_input`, `resume_agent`, `close_agent`)
+  into standard `multi_agent_v1_<tool>` function tools on egress.
+- Translate corresponding `tool_choice` targets and conversation history items
+  outbound, and remap streamed and non-streamed tool calls/outputs back to the
+  client's expected namespace shape on ingress.
+- Record the rewrite as a diagnosed translation loss so `strict` routes remain
+  unaffected.
+
+## 6. Unified hosted web search bridge and pluggable search backends (RTR-6)
+
+**Proposed.**
+
+Generalize the current opt-in SearXNG replacement
+([responses_search.go](../internal/server/responses_search.go),
+[searxng.go](../internal/searxng/searxng.go))—which currently only supports
+single-tool `web_search_preview` on `lossy` Responses-to-Chat routes—into a
+unified hosted web search layer across ingress dialects and backends.
+
+### Protocol scope
+
+- Bridge hosted search tools across **Anthropic `/v1/messages`**
+  (`web_search_*` server tools), **OpenAI Responses** (`web_search` /
+  `web_search_preview`), and **Gemini** (`google_search`) when routing to a
+  model or dialect without native hosted search.
+- Relax the single-tool restriction so coding agents that send workspace tools
+  (`Bash`, `Read`, `Edit`, MCP tools, etc.) alongside hosted `web_search` can
+  execute search turns transparently while passing client tools through
+  untouched.
+- Optionally expose the same configured search backends through a local MCP
+  endpoint for harnesses that prefer explicit tool calls over hosted-tool
+  interception.
+
+### Unified search backend model
+
+Replace the SearXNG-only assumption under `[search.backends.<name>]` with a
+pluggable `SearchBackend` interface keyed by `type`, supporting ordered fallback
+chains (for example `brave -> searxng` or `model -> searxng`) and normalized
+result records (`title`, `url`, `snippet`, optional `markdown`/`content`
+extracts, and source citations):
+
+| Backend `type` | Examples / mechanism | Self-hostable? | Trade-offs |
+| --- | --- | --- | --- |
+| `model` | Delegate search sub-calls to a search-capable route already in `router.toml` (e.g. Gemini Flash with `google_search` grounding or Perplexity Sonar), mirroring `[vision_fallback]`'s `descriptor_model` | Uses existing router upstreams | Zero new accounts or containers; stays 100% inside `routerd`'s trusted-provider boundary; returns synthesized context plus verified grounding URLs in one sub-call; adds ~1–3s latency and a small model call. |
+| `tavily` / `exa` | Managed LLM-focused search APIs | No (proprietary web/embedding indexes; free tiers available) | Highest out-of-the-box quality for agents: returns clean Markdown page extracts, relevance ranking, and `include_domains`/`exclude_domains` filters; requires API key and paid tiers at scale. |
+| `brave` / `serper` | Managed SERP APIs | No (proprietary index / Google SERP infrastructure; free/cheap tiers) | Fast and reliable without scraper rate-limiting; mostly SERP snippets unless paired with agent `WebFetch` or a sidecar fetcher. |
+| `searxng` | Local SearXNG instance (`?format=json`) | Yes (single container) | Free, private, zero API keys; aggregates multiple engines, but returns thin SERP snippets only and is subject to upstream engine rate limits/blocks. Best paired with agent `WebFetch`, a sidecar extractor, or used as a fallback. |
+| `sidecar` | Standalone local HTTP search+extraction service (`POST /search` → normalized JSON with optional Markdown extracts), backed by SearXNG + a Go readability/Markdown fetcher, Crawl4AI, or self-hosted Firecrawl + SearXNG | Yes | Delivers Tavily-like Markdown extracts 100% locally while keeping `routerd` isolated from untrusted web traffic. |
+
+### Security and process boundary
+
+`routerd` itself must **not** fetch arbitrary result URLs or parse untrusted
+web HTML in-process:
+
+- `routerd` holds upstream credentials and shares loopback reachability with
+  local services (`cliproxyapi`, `bifrost`, `llama.cpp`, `telemetry`, `design`);
+  arbitrary URL fetching and redirect following create an SSRF surface right
+  next to those assets.
+- Untrusted HTML/DOM parsing, slow tarpits, pathological pages, and JS-rendering
+  workarounds introduce memory/GC spikes and scraper maintenance creep into the
+  inference hot path.
+- All `routerd` search backends therefore speak **only** to explicitly
+  configured, trusted endpoints (an upstream provider route, a configured search
+  API, or a dedicated loopback sidecar) using bounded JSON responses, strict
+  timeouts, and no redirects. Page fetching and HTML-to-Markdown extraction live
+  either in an isolated sidecar or in the client agent's own `WebFetch` tool.
+
+## 7. OpenRouter session-sticky cheapest-endpoint routing (RTR-7)
+
+**Proposed.**
+
+An opt-in cost optimizer for OpenRouter routes:
+
+- Periodically fetches per-model `/endpoints` metadata (prompt, completion, and
+  cache-read pricing, 5-minute uptime, implicit prompt-caching support, and
+  supported parameters) into a short-TTL cache.
+- Scores candidate upstream providers by estimated effective cost under a
+  configurable assumed cache-hit rate and minimum uptime/savings thresholds,
+  filtering out providers that lack required parameters or appear on a
+  denylist.
+- Injects OpenRouter `provider.order` and **pins the selected provider per
+  session** so multi-turn coding sessions get cheaper endpoints without
+  thrashing prompt caches across providers mid-session.
