@@ -859,7 +859,7 @@ Configure unified SQLite usage telemetry and the optional embedded dot-matrix mo
 | `snapshot_interval_seconds` | Periodic target health/quota snapshot interval (`0` disables background snapshots; default `300`). |
 | `currency` | Display currency code (`USD`, `EUR`, `GBP`, `INR`, `JPY`, `CNY`, `CAD`, `AUD`, `CHF`, `KRW`, `SGD`; default `USD`). |
 | `backup_dir` | Optional directory for `VACUUM INTO` SQLite backups (defaults to `<db_path dir>/backups`). |
-| `backup_interval_hours` | Automatic periodic backup interval in hours (`0` = manual backups only; default `0`). |
+| `backup_interval_hours` | Make a backup once the newest one is this many hours old (`0` = manual backups only; default `0`). Restarts do not reset the interval: an overdue backup runs about a minute after startup. |
 | `backup_keep` | Number of most recent backup files retained during rotation (default `7`). |
 | `pricing_sync_url` | Optional OpenRouter-compatible pricing catalog URL (`"openrouter"` expands to `https://openrouter.ai/api/v1/models`; default disabled). |
 | `pricing_sync_interval_hours` | Periodic pricing catalog refresh interval in hours when `pricing_sync_url` is set (default `24`). |
