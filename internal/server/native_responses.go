@@ -182,6 +182,7 @@ func (s *Server) dispatchResponsesPrepared(w http.ResponseWriter, r *http.Reques
 // explicit Responses-shape 404. There is no conversation store and no
 // subresource verbs in this build.
 func (s *Server) handleResponsesSubresource(w http.ResponseWriter, r *http.Request) {
+	s.logUnsupportedEndpoint(r, 404)
 	s.writeIngressError(w, config.DialectOpenAIResponses, protocol.RouterError{Status: 404,
 		Code: "not_found", Msg: "Not implemented in this build: no Responses subresources"})
 }

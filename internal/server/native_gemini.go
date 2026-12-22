@@ -121,6 +121,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 			status = code
 			return
 		}
+		s.logUnsupportedEndpoint(r, 404)
 		fail(404, protocol.RouterError{Status: 404, Code: "unknown_route",
 			Msg: "Unknown route or unsupported Gemini method; generateContent and streamGenerateContent are supported"})
 		return
@@ -131,16 +132,19 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	}
 	call, ok := parseGeminiPath(r.URL.EscapedPath())
 	if !ok {
+		s.logUnsupportedEndpoint(r, 404)
 		fail(404, protocol.RouterError{Status: 404, Code: "unknown_route",
 			Msg: "Unknown route or unsupported Gemini method; generateContent and streamGenerateContent are supported"})
 		return
 	}
 	if call.method != "generateContent" && call.method != "streamGenerateContent" {
 		if knownUnsupportedGeminiMethods[call.method] {
+			s.logUnsupportedEndpoint(r, 501)
 			fail(501, protocol.RouterError{Status: 501, Code: "unimplemented_method",
 				Msg: "Method " + call.method + " is not implemented by this router; generateContent and streamGenerateContent are supported"})
 			return
 		}
+		s.logUnsupportedEndpoint(r, 404)
 		fail(404, protocol.RouterError{Status: 404, Code: "unknown_route",
 			Msg: "Unknown route or unsupported Gemini method; generateContent and streamGenerateContent are supported"})
 		return

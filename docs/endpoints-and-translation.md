@@ -29,6 +29,21 @@ Gemini JSON-array stream completion waits for the closing bracket. SSE streams r
 | `GET /diagnostics/explain`, `POST /diagnostics/explain` | Authenticated read-only route and capability explanation (`RTR-1`): evaluates configured `[[routing.rules]]`, `[aliases]`, route resolution, native vs. translated mode, and effective capabilities with provenance sources against one pinned snapshot without credentials or request data in the output. |
 | Any other path | Returns HTTP 404 in the closest ingress error shape. Gemini-like paths use the `google.rpc.Status` shape. |
 
+## Not supported by design
+
+The router intentionally omits the following API surfaces and returns explicit errors rather than proxying or approximating them:
+
+- **Embeddings**: `POST /v1/embeddings` returns HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`). Gemini `:embedContent`, `:batchEmbedContents`, and `:asyncBatchEmbedContent` return HTTP 501 (`unimplemented_method`, `google.rpc.Status` via `handleGemini`).
+- **Images**: `/v1/images/generations` and `/v1/images/edits` (and other `/v1/images/*` paths) return HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`).
+- **Audio**: `/v1/audio/speech`, `/v1/audio/transcriptions`, and `/v1/audio/translations` (and other `/v1/audio/*` paths) return HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`).
+- **Files**: `/v1/files` (and `/v1/files/*`) return HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`).
+- **Batches**: `/v1/batches` returns HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`). `/v1/messages/batches` (and `/messages/batches`) returns HTTP 404 (`not_found_error`, Anthropic error envelope via `handleMessagesSubresource`). Gemini `:batchGenerateContent` returns HTTP 501 (`unimplemented_method`, `google.rpc.Status` via `handleGemini`).
+- **Fine-tuning**: `/v1/fine_tuning/jobs` (and other `/v1/fine_tuning/*` paths) return HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`).
+- **Moderations**: `/v1/moderations` returns HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`).
+- **Gemini Live (`bidiGenerateContent`)**: `POST` to `/{version|""}/{models|tunedModels}/{name}:bidiGenerateContent` returns HTTP 501 (`unimplemented_method`, `google.rpc.Status` via `handleGemini`).
+- **Vertex AI endpoints**: Vertex AI project/publisher routes (such as `/v1/projects/.../locations/.../publishers/google/models/...`) are not registered and return HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`); unrecognized `/v1beta/...` paths return HTTP 404 (`model_not_found`, `google.rpc.Status` via `nativeNotFound`).
+- **Stored Responses conversations**: The router keeps no conversation store. Subresource paths under `/v1/responses/` and `/responses/` (such as `GET /v1/responses/{id}`, `POST /v1/responses/compact`, `/cancel`, and `/input_items`) return HTTP 404 (`not_found`, OpenAI/Responses error envelope via `handleResponsesSubresource`), and `/v1/conversations` returns HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`). On `POST /v1/responses`, stateful fields (`previous_response_id`, `conversation`, `prompt`, `background`) pass through untouched on native routes and are refused with HTTP 400 (`unsupported_responses_state`) on translated routes.
+
 ## Ingress dispatch
 
 When `[[routing.rules]]` are configured, route resolution evaluates enabled rules in config order first against the requested model scope and request properties (across all four generation ingresses and `count_tokens`). The first matching rule selects its target route name (resolved via `Snapshot.Resolve`) and emits `X-Model-Router-Route: <rule-name>` on the response without mutating request bodies beyond the normal model-alias rewrite. When no rule matches (or no rules are configured), route resolution applies the router-level [`[aliases]`](configuration.md#model-aliases) table for the request's ingress endpoint, then the `global` alias table, then normal route resolution. An alias or rule target resolves to its target route, so the selected dialect, passthrough, and capability facts are the target's.

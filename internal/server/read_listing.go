@@ -500,6 +500,7 @@ func (s *Server) serveGeminiGetDispatch(w http.ResponseWriter, r *http.Request) 
 	escaped := r.URL.EscapedPath()
 	kind, name, isList, ok := parseGeminiGetPath(escaped)
 	if !ok {
+		s.logUnsupportedEndpoint(r, 404)
 		s.writeGeminiError(w, protocol.RouterError{Status: 404, Code: "unknown_route",
 			Msg: "Unknown route or unsupported Gemini method; generateContent and streamGenerateContent are supported"})
 		return true, 404

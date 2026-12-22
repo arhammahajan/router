@@ -180,5 +180,6 @@ func (s *Server) dispatchMessagesPrepared(w http.ResponseWriter, r *http.Request
 // the exact count_tokens routes, which win by longest mux match) with an
 // explicit Anthropic-shape 404.
 func (s *Server) handleMessagesSubresource(w http.ResponseWriter, r *http.Request) {
+	s.logUnsupportedEndpoint(r, 404)
 	s.writeAnthropicError(w, 404, "not_found_error", "Not implemented in this build")
 }
