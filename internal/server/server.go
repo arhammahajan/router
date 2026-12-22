@@ -195,6 +195,10 @@ func isGenerationEndpoint(r *http.Request) (string, bool) {
 		(call.method == "generateContent" || call.method == "streamGenerateContent") {
 		return call.name, true
 	}
+	if call, ok := parseCodeAssistPath(r.URL.EscapedPath()); ok &&
+		(call.method == "generateContent" || call.method == "streamGenerateContent") {
+		return "", true
+	}
 	return "", false
 }
 
@@ -209,6 +213,7 @@ func overloadIngress(path string) string {
 	if strings.HasPrefix(path, "/v1beta/") ||
 		strings.HasPrefix(path, "/v1/models/") || strings.HasPrefix(path, "/v1/tunedModels/") ||
 		strings.HasPrefix(path, "/models/") || strings.HasPrefix(path, "/tunedModels/") ||
+		strings.HasPrefix(path, "/v1internal:") || strings.HasPrefix(path, "/ca/") ||
 		path == "/v1beta/models" || path == "/v1beta/tunedModels" ||
 		path == "/v1/tunedModels" || path == "/tunedModels" {
 		return config.DialectGemini
