@@ -349,6 +349,34 @@ func (w *Worker) loop(ctx context.Context) {
 	}
 }
 
+// changeSettle is how long a change source must stay quiet before
+// RefreshOnChange acts, so a burst of changes costs one refresh.
+const changeSettle = 250 * time.Millisecond
+
+// RefreshOnChange refreshes the catalog after each signal from changes, once
+// signals pause. It works with periodic refresh disabled, and returns when ctx
+// ends or the worker stops.
+func (w *Worker) RefreshOnChange(ctx context.Context, changes <-chan struct{}) {
+	timer := time.NewTimer(changeSettle)
+	timer.Stop()
+	defer timer.Stop()
+	for {
+		select {
+		case <-w.stopCh:
+			return
+		case <-ctx.Done():
+			return
+		case <-changes:
+			timer.Reset(changeSettle)
+		case <-timer.C:
+			// The running attempt may have listed models before this change.
+			if !w.RefreshOnce(ctx) {
+				timer.Reset(changeSettle)
+			}
+		}
+	}
+}
+
 // waitDelay is the minimal wait seam: the published next_attempt minus
 // now, the interval when unpublished, never negative. Hermetic tests
 // assert the published deadline without sleeping through it.

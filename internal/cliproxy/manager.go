@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,6 +19,11 @@ import (
 
 // defaultStartupGrace bounds the wait for the embedded proxy's model endpoint.
 const defaultStartupGrace = 30 * time.Second
+
+// defaultModelGrace bounds the further wait for the configured models. It is
+// short because a model can be missing for good, such as after its account
+// expired, and must not keep the other routes down.
+const defaultModelGrace = 10 * time.Second
 
 // service is the minimal SDK Service surface this package supervises.
 // *sdkcliproxy.Service satisfies it; fakes stand in for tests.
@@ -160,6 +166,13 @@ func WithStartupGrace(d time.Duration) Option {
 	}
 }
 
+// WithModels names the upstream models Start waits for. The proxy opens its
+// port before it loads account files and plugins, and refuses their models
+// with 400 until then.
+func WithModels(models []string) Option {
+	return func(m *Manager) { m.models = models }
+}
+
 // Manager supervises at most one CLIProxyAPI lifecycle. The zero value is
 // not usable; build with New. Start is single-shot; Shutdown is idempotent.
 // Wait and Shutdown may both observe the Run result: it is recorded once
@@ -169,6 +182,11 @@ type Manager struct {
 	build    buildWithAuthFunc
 	grace    time.Duration
 	ready    func(context.Context) error
+
+	models     []string // upstream models Start waits for
+	modelGrace time.Duration
+	servable   func(model string) bool
+	changed    chan struct{} // see ModelChanges
 
 	mu          sync.Mutex
 	started     bool
@@ -186,7 +204,8 @@ type Manager struct {
 // New returns a Manager for s. Validation runs at Start so misconfiguration
 // surfaces with the rest of server startup, not at construction.
 func New(s Settings, opts ...Option) *Manager {
-	m := &Manager{settings: s, grace: defaultStartupGrace}
+	m := &Manager{settings: s, grace: defaultStartupGrace, modelGrace: defaultModelGrace,
+		changed: make(chan struct{}, 1)}
 	m.build = func(configPath string) (service, *coreauth.Manager, error) {
 		return buildSDKServiceWithAuth(configPath, m.emitUsageAttribution)
 	}
@@ -194,6 +213,7 @@ func New(s Settings, opts ...Option) *Manager {
 		o(m)
 	}
 	m.ready = m.probeReady
+	m.servable = m.modelServable
 	return m
 }
 
@@ -265,8 +285,8 @@ func (m *Manager) runningCoreManager() *coreauth.Manager {
 
 // Start validates the settings and, in Embedded mode only, builds the SDK
 // Service and begins supervising it. Build failures return synchronously.
-// Start waits for the authenticated model endpoint and reports early Run
-// failures. Disabled and External modes validate only and return nil:
+// Start waits for the authenticated model endpoint, then briefly for the
+// models named by WithModels, and reports early Run failures. Disabled and External modes validate only and return nil:
 // no process is managed and a separately running proxy (if any) is left
 // alone. The service stops when ctx is cancelled or Shutdown is called.
 func (m *Manager) Start(ctx context.Context) error {
@@ -315,6 +335,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.runCancel = cancel
 	m.finished = finished
 	m.mu.Unlock()
+	sdkcliproxy.SetGlobalModelRegistryHook(modelHook{m.changed})
 	go func() {
 		err := svc.Run(runCtx)
 		m.mu.Lock()
@@ -327,6 +348,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	var lastProbeErr error
+	var modelDeadline time.Time // set once the endpoint answers
 	for {
 		select {
 		case <-finished:
@@ -353,16 +375,31 @@ func (m *Manager) Start(ctx context.Context) error {
 			}
 			return fmt.Errorf("cliproxy: embedded service not ready at %s: %w", m.probeURL(), startupCtx.Err())
 		case <-tick.C:
-			if err := m.ready(startupCtx); err == nil {
-				select {
-				case <-finished:
+			if modelDeadline.IsZero() {
+				if err := m.ready(startupCtx); err != nil {
+					if startupCtx.Err() == nil || lastProbeErr == nil {
+						lastProbeErr = err
+					}
 					continue
-				default:
-					return nil
 				}
-			} else if startupCtx.Err() == nil || lastProbeErr == nil {
-				lastProbeErr = err
+				modelDeadline = time.Now().Add(m.modelGrace)
+				// The endpoint is up: only the model wait bounds startup now.
+				startupCtx = ctx
 			}
+			missing := m.missingModels()
+			if len(missing) > 0 && time.Now().Before(modelDeadline) {
+				continue
+			}
+			select {
+			case <-finished:
+				continue
+			default:
+			}
+			if len(missing) > 0 {
+				log.Printf("cliproxy: starting without configured models the proxy has not loaded after %s: %s",
+					m.modelGrace, strings.Join(missing, ", "))
+			}
+			return nil
 		}
 	}
 }
