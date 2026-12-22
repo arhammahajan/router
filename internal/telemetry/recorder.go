@@ -120,7 +120,7 @@ func (r *Recorder) Record(rec RequestRecord) {
 	if rec.AccountID == "" {
 		rec.AccountID = rec.Provider
 	}
-	if r.attributor != nil && (rec.AccountID == "" || rec.AccountID == rec.Provider) {
+	if rec.Provider != "" && r.attributor != nil && (rec.AccountID == "" || rec.AccountID == rec.Provider) {
 		if attrID, ok := r.attributor.ClaimForRecord(rec.ID, rec.Provider, rec.Model, rec.RequestedModel, time.UnixMilli(rec.TS)); ok {
 			rec.AccountID = attrID
 		}

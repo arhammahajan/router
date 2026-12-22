@@ -179,13 +179,15 @@ func Aggregate(entries []Entry, now time.Time, days int) Summary {
 			d.add(e)
 			s.Days = append(s.Days, d)
 		}
-		if i, ok := modelIdx[e.Model]; ok {
-			s.Models[i].add(e)
-		} else {
-			modelIdx[e.Model] = len(s.Models)
-			m := ModelRollup{Model: e.Model}
-			m.add(e)
-			s.Models = append(s.Models, m)
+		if e.Model != "" {
+			if i, ok := modelIdx[e.Model]; ok {
+				s.Models[i].add(e)
+			} else {
+				modelIdx[e.Model] = len(s.Models)
+				m := ModelRollup{Model: e.Model}
+				m.add(e)
+				s.Models = append(s.Models, m)
+			}
 		}
 		if e.Provider != "" {
 			if i, ok := provIdx[e.Provider]; ok {

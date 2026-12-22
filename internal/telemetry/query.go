@@ -923,7 +923,15 @@ func buildUsageSeries(recs []RequestRecord, startMS, endMS int64, days int) Usag
 		cost   float64
 	}
 	byModel := map[string]*mStat{}
+	var otherTok, otherReq int64
+	var otherCost float64
 	for _, r := range recs {
+		if r.Model == "" {
+			otherTok += r.TotalTokens()
+			otherReq++
+			otherCost += r.CostUSD
+			continue
+		}
 		st, ok := byModel[r.Model]
 		if !ok {
 			st = &mStat{}
@@ -952,8 +960,6 @@ func buildUsageSeries(recs []RequestRecord, startMS, endMS int64, days int) Usag
 			legend = append(legend, UsageSeriesLegend{Key: m, Tokens: st.tokens, Requests: st.reqs, CostUSD: st.cost})
 		}
 	}
-	var otherTok, otherReq int64
-	var otherCost float64
 	for i := 4; i < len(ranked); i++ {
 		st := byModel[ranked[i]]
 		otherTok += st.tokens
@@ -1172,6 +1178,9 @@ func buildProviderShare(recs []RequestRecord, targets []TargetSummary) []Provide
 		}
 	}
 	for _, r := range recs {
+		if r.Provider == "" {
+			continue
+		}
 		a := get(r.Provider)
 		if a.kind == "" {
 			a.kind = r.ProviderKind
@@ -1238,12 +1247,18 @@ func buildBreakdown(recs []RequestRecord, groupBy string) []BreakdownRow {
 		var key, sub string
 		switch groupBy {
 		case "provider":
+			if r.Provider == "" {
+				continue
+			}
 			key = r.Provider
 			sub = strings.ToUpper(r.ProviderKind)
 		case "account":
 			key = r.AccountID
 			if key == "" {
 				key = r.Provider
+			}
+			if key == "" {
+				continue
 			}
 			sub = strings.ToUpper(r.Provider)
 		case "api_key":
@@ -1256,6 +1271,9 @@ func buildBreakdown(recs []RequestRecord, groupBy string) []BreakdownRow {
 			}
 			sub = r.APIKeyID
 		default:
+			if r.Model == "" {
+				continue
+			}
 			key = r.Model
 			sub = strings.ToUpper(r.Provider)
 		}
@@ -1527,7 +1545,20 @@ func buildErrorsByCause(recs []RequestRecord) []ErrorCauseRow {
 		a.count++
 		ctxLabel := r.Provider
 		if r.Model != "" {
-			ctxLabel = r.Provider + " · " + r.Model
+			if ctxLabel != "" {
+				ctxLabel += " · " + r.Model
+			} else {
+				ctxLabel = r.Model
+			}
+		}
+		if ctxLabel == "" {
+			if r.RequestedModel != "" {
+				ctxLabel = "router · " + r.RequestedModel
+			} else if r.Ingress != "" {
+				ctxLabel = "router · " + r.Ingress
+			} else {
+				ctxLabel = "router"
+			}
 		}
 		a.contexts[ctxLabel]++
 	}
