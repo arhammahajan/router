@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -277,7 +278,7 @@ func run(args []string) int {
 	defer signal.Stop(ch)
 	sigCtx, sigStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer sigStop()
-	clipMgr := cliproxy.New(clipSettings(cfg))
+	clipMgr := cliproxy.New(clipSettings(cfg), cliproxy.WithModels(clipModels(cfg)))
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -452,6 +453,11 @@ func run(args []string) int {
 	// refresh_seconds is 0 (Start is itself a no-op then).
 	if catWorker != nil {
 		catWorker.Start(sigCtx)
+		// The embedded proxy loads accounts and plugins on its own schedule;
+		// follow it instead of waiting for the next periodic refresh.
+		if clipMgr.Mode() == cliproxy.Embedded {
+			go catWorker.RefreshOnChange(sigCtx, clipMgr.ModelChanges())
+		}
 	}
 	if llamaWorker != nil {
 		llamaWorker.Start(sigCtx)
@@ -543,6 +549,18 @@ func clipSettings(cfg *config.Config) cliproxy.Settings {
 		return cliproxy.Settings{}
 	}
 	return cliproxy.FromFields(cfg.CLIProxyAPI.BaseURL, cfg.CLIProxyAPI.APIKey, cfg.CLIProxyAPI.ConfigPath)
+}
+
+// clipModels lists the upstream models that enabled named routes expect from
+// the proxy.
+func clipModels(cfg *config.Config) []string {
+	var out []string
+	for _, m := range cfg.Models {
+		if m.Provider == config.CLIProxyAPIProviderName && !m.Disabled && !slices.Contains(out, m.Upstream) {
+			out = append(out, m.Upstream)
+		}
+	}
+	return out
 }
 
 // bifrostSettings maps optional config to the embedded Bifrost SDK lifecycle.

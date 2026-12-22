@@ -208,3 +208,52 @@ func TestConcurrentRefreshAndPublishRace(t *testing.T) {
 	wg.Wait()
 	w.Stop()
 }
+
+// A change source refreshes the catalog even with periodic refresh disabled,
+// a burst costs one attempt, and a change during an attempt is not lost.
+func TestRefreshOnChange(t *testing.T) {
+	var hits atomic.Int64
+	gate := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			<-gate
+		}
+		_, _ = w.Write([]byte(`[{"id": "m1"}]`))
+	}))
+	defer srv.Close()
+	cfg, providers := workerCfg(t, srv.URL)
+	cfg.Catalog.RefreshSeconds = 0
+	w := NewCatalogWorker(cfg.Catalog, providers, router.NewRegistry(cfg))
+	changes := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() { defer close(done); w.RefreshOnChange(context.Background(), changes) }()
+
+	first := make(chan struct{})
+	go func() { defer close(first); w.RefreshOnce(context.Background()) }()
+	waitHits := func(n int64) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); hits.Load() < n; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("attempts = %d, want %d", hits.Load(), n)
+			}
+		}
+	}
+	waitHits(1)
+	for range 10 {
+		changes <- struct{}{} // arrives while the first attempt holds the lock
+	}
+	time.Sleep(changeSettle + 50*time.Millisecond)
+	close(gate)
+	<-first
+	waitHits(2)
+	time.Sleep(changeSettle + 100*time.Millisecond)
+	if n := hits.Load(); n != 2 {
+		t.Fatalf("attempts = %d, want one refresh for the burst", n)
+	}
+	w.Stop()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RefreshOnChange outlived the worker")
+	}
+}

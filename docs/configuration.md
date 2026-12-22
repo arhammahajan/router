@@ -152,7 +152,12 @@ access key and `plugins.configs.opencode-go-cliproxyapi` setup with secrets
 from env), then start model-router with the wrapper config. Embedded mode:
 set `config_path` and model-router starts the SDK service itself. The proxy
 `base_url` must match the YAML listener and include `/v1`. Startup waits up
-to 30 seconds for the authenticated model endpoint before discovery.
+to 30 seconds for the authenticated model endpoint. It then waits up to 10
+seconds for the models that enabled `[[models]]` routes name, because the proxy
+opens its port before it loads accounts and plugins. After that the router logs
+the models still missing and starts without them.
+In embedded mode the router also refreshes discovery whenever the proxy adds or
+removes models, even with `refresh_seconds = 0`.
 `--check-readiness` queries the configured proxy endpoint without starting
 an embedded listener. Run the service before using an online readiness check.
 
