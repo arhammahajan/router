@@ -6,7 +6,8 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 
 ## Open
 
-None.
+- **KB-33 (low, router): an oversized native response gets a Chat-shaped error on every ingress.** `copyNativeBody` calls `writeChatError` when the upstream body exceeds `max_body_bytes`, so Anthropic, Gemini and Code Assist clients receive an OpenAI error object with the 502. Found by reading the code during RTR-8.
+- **KB-34 (low, router): some response writers treat an interim 1xx status as final.** `WriteHeader` in `visionLossResponseWriter`, `attemptResponseWriter` and `responseCapture` would record a 1xx and ignore or misreport the real status. No path is known to send a 1xx through them today. Found by reading the code during RTR-8.
 
 ## Upstream limitations (not router bugs)
 

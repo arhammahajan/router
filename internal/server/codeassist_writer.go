@@ -470,157 +470,17 @@ func parseSSEEvent(raw []byte) (data []byte, hasData bool, otherFields []byte) {
 	return data, hasData, otherFields
 }
 
-func isJSONSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
-}
-
-func trimJSONSpace(b []byte) []byte {
-	start := 0
-	for start < len(b) && isJSONSpace(b[start]) {
-		start++
-	}
-	end := len(b)
-	for end > start && isJSONSpace(b[end-1]) {
-		end--
-	}
-	return b[start:end]
-}
-
+// shouldWrapJSON returns b without surrounding whitespace when it is a JSON
+// object to wrap. Error objects are not: the client reads them unwrapped.
 func shouldWrapJSON(b []byte) ([]byte, bool) {
-	trimmed := trimJSONSpace(b)
-	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(b, &obj) != nil || obj == nil {
 		return nil, false
 	}
-	if !json.Valid(trimmed) {
+	_, isError := obj["error"]
+	_, hasCandidates := obj["candidates"]
+	if isError && !hasCandidates {
 		return nil, false
 	}
-	if isTopLevelErrorWithoutCandidates(trimmed) {
-		return nil, false
-	}
-	return trimmed, true
-}
-
-// isTopLevelErrorWithoutCandidates reports whether a valid JSON object has a
-// top-level "error" key and no top-level "candidates" key. Scanning top-level
-// members directly avoids copying large candidate payloads.
-func isTopLevelErrorWithoutCandidates(obj []byte) bool {
-	hasError := false
-	hasCandidates := false
-	i := 1
-	n := len(obj)
-	for i < n {
-		for i < n && isJSONSpace(obj[i]) {
-			i++
-		}
-		if i >= n || obj[i] == '}' {
-			break
-		}
-		if obj[i] != '"' {
-			return false
-		}
-		keyStart := i
-		keyEnd, hasEscape := scanJSONString(obj, i)
-		if keyEnd < 0 {
-			return false
-		}
-		rawKey := obj[keyStart+1 : keyEnd]
-		if !hasEscape {
-			if bytes.Equal(rawKey, []byte("error")) {
-				hasError = true
-			} else if bytes.Equal(rawKey, []byte("candidates")) {
-				hasCandidates = true
-			}
-		} else {
-			var decoded string
-			if json.Unmarshal(obj[keyStart:keyEnd+1], &decoded) == nil {
-				if decoded == "error" {
-					hasError = true
-				} else if decoded == "candidates" {
-					hasCandidates = true
-				}
-			}
-		}
-		if hasError && hasCandidates {
-			return false
-		}
-		i = keyEnd + 1
-		for i < n && isJSONSpace(obj[i]) {
-			i++
-		}
-		if i >= n || obj[i] != ':' {
-			return false
-		}
-		i++
-		for i < n && isJSONSpace(obj[i]) {
-			i++
-		}
-		i = skipJSONValue(obj, i)
-		if i < 0 {
-			return false
-		}
-		for i < n && isJSONSpace(obj[i]) {
-			i++
-		}
-		if i < n && obj[i] == ',' {
-			i++
-			continue
-		}
-		break
-	}
-	return hasError && !hasCandidates
-}
-
-func scanJSONString(b []byte, start int) (int, bool) {
-	hasEscape := false
-	for i := start + 1; i < len(b); i++ {
-		if b[i] == '\\' {
-			hasEscape = true
-			i++
-			continue
-		}
-		if b[i] == '"' {
-			return i, hasEscape
-		}
-	}
-	return -1, false
-}
-
-func skipJSONValue(b []byte, start int) int {
-	if start >= len(b) {
-		return -1
-	}
-	switch b[start] {
-	case '"':
-		end, _ := scanJSONString(b, start)
-		if end < 0 {
-			return -1
-		}
-		return end + 1
-	case '{', '[':
-		depth := 0
-		for i := start; i < len(b); i++ {
-			switch b[i] {
-			case '"':
-				end, _ := scanJSONString(b, i)
-				if end < 0 {
-					return -1
-				}
-				i = end
-			case '{', '[':
-				depth++
-			case '}', ']':
-				depth--
-				if depth == 0 {
-					return i + 1
-				}
-			}
-		}
-		return -1
-	default:
-		i := start
-		for i < len(b) && b[i] != ',' && b[i] != '}' && b[i] != ']' && !isJSONSpace(b[i]) {
-			i++
-		}
-		return i
-	}
+	return bytes.TrimSpace(b), true
 }
