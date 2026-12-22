@@ -220,7 +220,23 @@ func normalizeUnsupportedPath(escapedPath string) string {
 	}
 
 	for i := 0; i < limit; i++ {
-		seg := normalizeUnsupportedSegment(nonEmpty[i], isGeminiResource && i == len(nonEmpty)-1)
+		var seg string
+		switch {
+		case nonEmpty[0] == "ca" && i == 0:
+			seg = "ca"
+		case nonEmpty[0] == "ca" && i == 1:
+			// Never log a /ca/{key} segment, even if it matches an allowlisted word.
+			seg = "{id}"
+		case (i == 0 || (nonEmpty[0] == "ca" && i == 2)) && strings.HasPrefix(nonEmpty[i], "v1internal:"):
+			method := nonEmpty[i][len("v1internal:"):]
+			if isAllowedGeminiMethod(method) {
+				seg = "v1internal:" + method
+			} else {
+				seg = "v1internal:{id}"
+			}
+		default:
+			seg = normalizeUnsupportedSegment(nonEmpty[i], isGeminiResource && i == len(nonEmpty)-1)
+		}
 		// Reserve space for "/..." when more segments remain or we might truncate.
 		need := 1 + len(seg)
 		maxLen := maxUnsupportedPathLen
