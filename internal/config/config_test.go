@@ -1002,3 +1002,62 @@ func TestServerStreamKeepaliveInterval(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerationQueueTimeoutValidation(t *testing.T) {
+	t.Setenv("TEST_UP_KEY_M2", "dummy")
+
+	// Default is 30 seconds.
+	cfg, err := Load(writeCfg(t, minimal))
+	if err != nil {
+		t.Fatalf("load minimal: %v", err)
+	}
+	if cfg.Server.GenerationQueueTimeout != DefaultGenerationQueueTimeout {
+		t.Fatalf("default generation_queue_timeout = %v, want %v", cfg.Server.GenerationQueueTimeout, DefaultGenerationQueueTimeout)
+	}
+	if cfg.Server.GenerationQueueTimeout != 30 {
+		t.Fatalf("DefaultGenerationQueueTimeout = %v, want 30", cfg.Server.GenerationQueueTimeout)
+	}
+
+	// Valid values: 0, 0.0, int, float, max bound.
+	valid := []struct {
+		raw  string
+		want float64
+	}{
+		{"0", 0},
+		{"0.0", 0},
+		{"15", 15},
+		{"2.5", 2.5},
+		{"9223372036", 9223372036},
+	}
+	for _, tc := range valid {
+		body := strings.Replace(minimal, "allow_dynamic_routes = false",
+			"allow_dynamic_routes = false\ngeneration_queue_timeout = "+tc.raw, 1)
+		c, err := Load(writeCfg(t, body))
+		if err != nil {
+			t.Fatalf("generation_queue_timeout = %s should succeed: %v", tc.raw, err)
+		}
+		if c.Server.GenerationQueueTimeout != tc.want {
+			t.Fatalf("generation_queue_timeout = %s -> %v, want %v", tc.raw, c.Server.GenerationQueueTimeout, tc.want)
+		}
+	}
+
+	// Invalid values: negative, NaN, Inf, -Inf, out-of-range, non-numeric.
+	invalid := []string{
+		"-1",
+		"-0.01",
+		"nan",
+		"inf",
+		"-inf",
+		"9223372037",
+		`"30"`,
+		"true",
+		"[]",
+	}
+	for _, raw := range invalid {
+		body := strings.Replace(minimal, "allow_dynamic_routes = false",
+			"allow_dynamic_routes = false\ngeneration_queue_timeout = "+raw, 1)
+		if _, err := Load(writeCfg(t, body)); err == nil {
+			t.Fatalf("expected rejection for generation_queue_timeout = %s", raw)
+		}
+	}
+}

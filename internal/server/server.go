@@ -50,6 +50,9 @@ type Server struct {
 	// visionCache is the bounded per-Server LRU cache for opt-in lossy
 	// vision fallback image descriptions; nil when disabled or cache_size == 0.
 	visionCache *visionDescriptionCache
+	// onQueueWait is an optional test hook invoked right before blocking on
+	// the generation queue (nil in production).
+	onQueueWait func()
 }
 
 // New builds a Server from validated config. It performs no I/O: it
@@ -611,8 +614,9 @@ func (s *Server) writeAnthropicError(w http.ResponseWriter, status int, typ, msg
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	status := 0
+	var wait queueWait
 	defer func() {
-		log.Printf("route=chat status=%d duration_ms=%d", status, time.Since(start).Milliseconds())
+		logRouteDuration("chat", status, time.Since(start).Milliseconds(), wait)
 	}()
 	// Absolute upstream deadline starts here so preparation (read/decode/
 	// encode) counts against the same budget as attempts, backoff and stream
@@ -630,29 +634,20 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		s.writeChatError(w, protocol.RouterError{Status: 401, Code: protocol.CodeUnauthorized, Msg: "Invalid API key"})
 		return
 	}
-	// Generation slot: no waiting queue; overload is an immediate 503.
-	// The slot is held for the whole request and released on every exit,
-	// including cancellation and deadline expiry.
-	select {
-	case s.gens <- struct{}{}:
-		defer func() { <-s.gens }()
-	case <-ctx.Done():
-		status = 504
-		s.writeChatError(w, protocol.RouterError{Status: 504, Code: "request_deadline_exceeded",
-			Msg: "Overall upstream request deadline exceeded; generation may have been accepted and billed."})
-		return
-	default:
-		status = 503
-		s.writeChatError(w, protocol.RouterError{Status: 503, Code: protocol.CodeOverloaded,
-			Msg: "Server is overloaded, try again later"})
+	// Generation slot: take immediately when free; otherwise wait up to
+	// generation_queue_timeout (after reading the bounded body so client
+	// disconnects are detected) within the absolute request deadline.
+	adm := s.acquireGenerationAndReadBody(ctx, w, r)
+	wait = adm.wait
+	if adm.release != nil {
+		defer adm.release()
+	}
+	if adm.err != nil {
+		status = adm.err.Status
+		s.writeChatError(w, *adm.err)
 		return
 	}
-	body, rerr := s.readBody(w, r)
-	if rerr != nil {
-		status = rerr.Status
-		s.writeChatError(w, *rerr)
-		return
-	}
+	body := adm.body
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(body, &probe); err != nil {
 		status = 400

@@ -3,7 +3,6 @@ package server
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"time"
 
@@ -24,10 +23,13 @@ import (
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	status := 0
+	var wait queueWait
 	defer func() {
-		log.Printf("route=anthropic status=%d duration_ms=%d", status, time.Since(start).Milliseconds())
+		logRouteDuration("anthropic", status, time.Since(start).Milliseconds(), wait)
 	}()
-	p, code := s.startPreamble(w, r, config.DialectAnthropic, true)
+	var p *preamble
+	var code int
+	p, code, wait = s.startPreamble(w, r, config.DialectAnthropic, true)
 	if p == nil {
 		status = code
 		return
