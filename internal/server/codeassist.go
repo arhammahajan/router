@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
@@ -19,13 +20,7 @@ import (
 
 var (
 	codeAssistCredentialHeaders = []string{"Authorization", "X-Api-Key", "Api-Key", "X-Goog-Api-Key"}
-	// Mirrors defaultNativeSourceOrder in internal/router/session.go so we
-	// never shadow a session header the client already provided.
-	codeAssistSessionHeaders = []string{
-		"x-claude-code-session-id", "session-id", "session_id", "thread-id",
-		"conversation_id", "x-session-id", "x-mavis-session-id",
-	}
-	codeAssistLevelSuffixes = []struct {
+	codeAssistLevelSuffixes     = []struct {
 		suffix string
 		level  string
 	}{
@@ -285,7 +280,7 @@ func (s *Server) handleCodeAssistGenerate(w http.ResponseWriter, req *http.Reque
 	target.ContentLength = int64(len(out))
 
 	cw := newCodeAssistWriter(w, newCodeAssistTraceID())
-	defer cw.Close()
+	defer s.closeCodeAssistWriter(cw)
 	s.handleGemini(cw, target)
 }
 
@@ -385,7 +380,7 @@ func (s *Server) cleanCodeAssistRequest(
 			dirty = true
 		}
 	}
-	if sessionCandidate != "" && !hasRecognisedSessionHeader(req.Header) && validCodeAssistSessionValue(sessionCandidate) {
+	if sessionCandidate != "" && !router.HasSessionHeader(req.Header) && router.ValidSessionValue(sessionCandidate) {
 		req.Header.Set("X-Session-Id", sessionCandidate)
 	}
 
@@ -423,40 +418,6 @@ func (s *Server) cleanCodeAssistRequest(
 		return "", nil, err
 	}
 	return model, out, nil
-}
-
-func hasRecognisedSessionHeader(h http.Header) bool {
-	for k, vals := range h {
-		if len(vals) == 0 {
-			continue
-		}
-		for _, name := range codeAssistSessionHeaders {
-			if strings.EqualFold(k, name) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// validCodeAssistSessionValue matches router.validSessionValue:
-// 1-256 ASCII chars, [A-Za-z0-9][A-Za-z0-9._:/-]*.
-func validCodeAssistSessionValue(s string) bool {
-	if len(s) == 0 || len(s) > 256 {
-		return false
-	}
-	c := s[0]
-	if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		c = s[i]
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' ||
-			c == '.' || c == '_' || c == ':' || c == '/' || c == '-') {
-			return false
-		}
-	}
-	return true
 }
 
 // fixFunctionResponseRoles rewrites role to "user" on content entries whose
@@ -708,6 +669,17 @@ func isEmptyOrFalseThoughtsOnly(tc map[string]json.RawMessage) bool {
 // also escaping ":" so splitGeminiMethod always splits on the method separator.
 func escapeGeminiModel(model string) string {
 	return strings.ReplaceAll(url.PathEscape(model), ":", "%3A")
+}
+
+// closeCodeAssistWriter sends the buffered response. The handlers below have
+// already cleared their write deadline, so a stalled client needs a new one.
+func (s *Server) closeCodeAssistWriter(cw *codeAssistWriter) {
+	if timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second)); timeout > 0 {
+		rc := http.NewResponseController(cw)
+		_ = rc.SetWriteDeadline(time.Now().Add(timeout))
+		defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+	}
+	_ = cw.Close()
 }
 
 func newCodeAssistTraceID() string {

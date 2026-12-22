@@ -279,6 +279,7 @@ Answered locally; nothing is sent to Google.
 | Method | Response |
 | --- | --- |
 | `loadCodeAssist` | A fixed tier as `currentTier` and in `allowedTiers`, with `cloudaicompanionProject: "router-local"` |
+| `onboardUser` | A finished operation naming the same project (gemini-cli) |
 | `fetchAvailableModels` | Built from the current snapshot, see below |
 | `fetchUserInfo`, `fetchAdminControls`, `listExperiments`, `retrieveUserQuotaSummary`, `writeTrajectoryAcls`, `recordCodeAssistMetrics` | `{}` |
 
