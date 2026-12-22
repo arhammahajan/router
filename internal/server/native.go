@@ -75,6 +75,8 @@ var anthropicErrorTypes = map[int]string{
 func (s *Server) registerNativeRoutes() {
 	s.mux.HandleFunc("/v1/responses", s.handleResponses)
 	s.mux.HandleFunc("/responses", s.handleResponses)
+	s.mux.HandleFunc("/v1/responses/input_tokens", s.handleInputTokens)
+	s.mux.HandleFunc("/responses/input_tokens", s.handleInputTokens)
 	s.mux.HandleFunc("/v1/responses/", s.handleResponsesSubresource)
 	s.mux.HandleFunc("/responses/", s.handleResponsesSubresource)
 	s.mux.HandleFunc("/v1/messages", s.handleMessages)
@@ -93,6 +95,8 @@ func (s *Server) registerNativeRoutes() {
 	s.mux.HandleFunc("/v1/tunedModels/", s.handleGemini)
 	s.mux.HandleFunc("/models/", s.handleGemini)
 	s.mux.HandleFunc("/tunedModels/", s.handleGemini)
+	s.registerPassthroughRoutes()
+	s.registerVertexRoutes()
 }
 
 // nativeNotFound reports ingress-specific 404s for subresources and
@@ -209,6 +213,9 @@ func (s *Server) startPreamble(w http.ResponseWriter, r *http.Request, ingress s
 		if rerr != nil {
 			return fail(rerr.Status, *rerr)
 		}
+	}
+	if ingress == config.DialectOpenAIResponses {
+		body = s.responses.continueStored(r, body) // before rules size the prompt
 	}
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(body, &probe); err != nil {

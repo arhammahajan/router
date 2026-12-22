@@ -104,7 +104,8 @@ func (s *Server) serveGeminiToResponses(w http.ResponseWriter, r *http.Request, 
 			res.Stream.Close()
 		}
 	}()
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := relaxUpstream(p, dest, res, kept, lim)
+	defer loss.trailer(w)
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateResponsesJSONToGeminiWithPolicy(res.Body, call.name, lim, p.IsLossy())
 		if rerr != nil {
@@ -119,13 +120,11 @@ func (s *Server) serveGeminiToResponses(w http.ResponseWriter, r *http.Request, 
 		}
 		forwardRetryHints(w, res.Header)
 		w.Header().Set("Content-Type", "application/json")
-		if lossHeader != "" {
-			w.Header().Set("X-Model-Router-Loss", lossHeader)
-		}
+		loss.set(w)
 		s.writeJSON(w, 200, translated)
 		return 200
 	}
-	return s.copyGeminiToResponsesStream(w, r, res, call.name, alt == "sse", lossHeader, p.IsLossy())
+	return s.copyGeminiToResponsesStream(w, r, res, call.name, alt == "sse", loss, p.IsLossy())
 }
 
 // copyGeminiToResponsesStream translates an upstream Responses SSE stream
@@ -133,7 +132,7 @@ func (s *Server) serveGeminiToResponses(w http.ResponseWriter, r *http.Request, 
 // copy flow. The caller selects the Responses->Gemini translator from the
 // client framing; commitment, deadlines and truncation semantics live in
 // copyGeminiDownstream.
-func (s *Server) copyGeminiToResponsesStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, sse bool, lossHeader string, allowPrivateDrop bool) int {
+func (s *Server) copyGeminiToResponsesStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, sse bool, loss *lossReport, allowPrivateDrop bool) int {
 	lim := protocol.DefaultLimits()
 	var translate func(io.Reader, io.Writer, func()) *protocol.RouterError
 	if sse {
@@ -143,5 +142,5 @@ func (s *Server) copyGeminiToResponsesStream(w http.ResponseWriter, r *http.Requ
 		tr := &protocol.ResponsesToGeminiJSONArrayTranslator{PublicModel: publicModel, Limits: lim, AllowPrivateReasoningDrop: allowPrivateDrop}
 		translate = tr.Translate
 	}
-	return s.copyGeminiDownstream(w, r, res, sse, lossHeader, translate)
+	return s.copyGeminiDownstream(w, r, res, sse, loss, translate)
 }

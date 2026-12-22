@@ -246,36 +246,20 @@ func TestC2GImageRolePolicy(t *testing.T) {
 	}
 }
 
-func TestC2GImageOtherDestUnchanged(t *testing.T) {
-	// Anthropic and Responses destinations keep the existing reviewed loss.
+func TestChatImageBridgesToEveryDestination(t *testing.T) {
 	raw := `{"model":"m","messages":[{"role":"user","content":[
 		{"type":"text","text":"hi"},
 		{"type":"image_url","image_url":{"url":"data:image/png;base64,eA=="}}]}]}`
-	g, losses, rerr := DecodeChatRequest([]byte(raw), DefaultLimits())
-	if rerr != nil {
-		t.Fatalf("anthropic dest must loss, not 400: %v", rerr.Msg)
-	}
-	if len(losses) == 0 || len(g.Messages[0].Blocks) != 0 {
-		t.Fatalf("anthropic dest must not bridge: %v %+v", losses, g.Messages)
-	}
-	g2, losses2, rerr := DecodeChatForResponses([]byte(raw), DefaultLimits())
-	if rerr != nil {
-		t.Fatalf("responses dest must loss, not 400: %v", rerr.Msg)
-	}
-	if len(losses2) == 0 || len(g2.Messages[0].Blocks) != 0 {
-		t.Fatalf("responses dest must not bridge: %v %+v", losses2, g2.Messages)
-	}
-	// Malformed data URLs stay 400 on the Gemini destination but keep the
-	// existing reviewed loss on the other Chat destinations (native paths).
-	bad := `{"model":"m","messages":[{"role":"user","content":[
-		{"type":"image_url","image_url":{"url":"data:image/png;base64,not base64!!"}}]}]}`
-	if _, _, rerr := DecodeChatForGemini([]byte(bad), DefaultLimits()); rerr == nil || rerr.Status != 400 {
-		t.Fatalf("gemini malformed must be 400, got %v", rerr)
-	}
-	if _, losses, rerr := DecodeChatRequest([]byte(bad), DefaultLimits()); rerr != nil || len(losses) == 0 {
-		t.Fatalf("anthropic malformed keeps the reviewed loss, got %v %v", rerr, losses)
-	}
-	if _, losses, rerr := DecodeChatForResponses([]byte(bad), DefaultLimits()); rerr != nil || len(losses) == 0 {
-		t.Fatalf("responses malformed keeps the reviewed loss, got %v %v", rerr, losses)
+	bad := strings.Replace(raw, "eA==", "not base64!!", 1)
+	for name, decode := range map[string]func([]byte, Limits) (*Generation, []Loss, *RouterError){
+		"anthropic": DecodeChatRequest, "responses": DecodeChatForResponses, "gemini": DecodeChatForGemini,
+	} {
+		g, losses, rerr := decode([]byte(raw), DefaultLimits())
+		if rerr != nil || len(losses) != 0 || len(g.Messages[0].Blocks) != 2 {
+			t.Fatalf("%s: image must bridge exactly: %v %v", name, rerr, losses)
+		}
+		if _, _, rerr := decode([]byte(bad), DefaultLimits()); rerr == nil || rerr.Status != 400 {
+			t.Fatalf("%s: malformed image must be 400, got %v", name, rerr)
+		}
 	}
 }

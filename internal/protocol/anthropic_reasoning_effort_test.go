@@ -493,10 +493,10 @@ func TestAnthropicDecodeChatTemperatureAboveOne(t *testing.T) {
 }
 
 func TestAnthropicDecodeChatConflictAndDefaultedIntent(t *testing.T) {
-	// Chat reasoning_effort + extra_body.thinking fails pre-I/O in both modes.
+	// Chat reasoning_effort wins over extra_body.thinking.
 	raw := `{"model":"m","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"medium","extra_body":{"thinking":{"type":"enabled","budget_tokens":1024}}}`
-	if _, _, rerr := DecodeChatRequest([]byte(raw), DefaultLimits()); rerr == nil || rerr.Status != 400 || rerr.Code != CodeInvalidGeneration {
-		t.Fatalf("effort + extra_body.thinking must 400: %v", rerr)
+	if g, losses, rerr := DecodeChatRequest([]byte(raw), DefaultLimits()); rerr != nil || g.Reasoning.Origin() != "reasoning_effort" || len(losses) != 1 {
+		t.Fatalf("effort must win over extra_body.thinking: %v %v", losses, rerr)
 	}
 
 	// Simulating route-defaulted effort set on typed Generation before PlanEffort.

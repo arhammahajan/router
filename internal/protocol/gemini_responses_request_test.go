@@ -140,7 +140,7 @@ func TestGeminiForResponsesMalformed(t *testing.T) {
 // Chat-worded losses are reworded for Responses; Chat behavior is exact.
 func TestGeminiForResponsesLossWording(t *testing.T) {
 	raw := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],
-		"generationConfig":{"seed":1,"thinkingConfig":{"thinkingBudget":100}}}`)
+		"generationConfig":{"topK":1,"thinkingConfig":{"thinkingBudget":100}}}`)
 	_, rlosses, rerr := DecodeGeminiForResponses(raw, "m", false, DefaultLimits())
 	if rerr != nil {
 		t.Fatalf("decode: %v", rerr)

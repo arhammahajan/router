@@ -338,7 +338,7 @@ func TestOffRevOutputConfigCoexist(t *testing.T) {
 	if status != 200 || !strings.Contains(hdr.Get("X-Model-Router-Loss"), "output_config") {
 		t.Fatalf("lossy output_config header: %d %q", status, hdr.Get("X-Model-Router-Loss"))
 	}
-	if strings.Contains(hdr.Get("X-Model-Router-Loss"), "thinking") {
+	if strings.Contains(hdr.Get("X-Model-Router-Loss"), `"field":"thinking"`) {
 		t.Fatalf("disabled not a loss alongside output_config: %q", hdr.Get("X-Model-Router-Loss"))
 	}
 	if got := offRevWire(t, h); got["reasoning_effort"] != "none" {

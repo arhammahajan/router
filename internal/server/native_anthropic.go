@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/arhammahajan/router/internal/config"
@@ -178,10 +179,13 @@ func (s *Server) dispatchMessagesPrepared(w http.ResponseWriter, r *http.Request
 	return s.serveNativeForward(w, r, prov, upstreamBody, wantStream, true, url, config.DialectAnthropic, dest, sess, lossHeader)
 }
 
-// handleMessagesSubresource answers paths under /v1/messages/* (other than
-// the exact count_tokens routes, which win by longest mux match) with an
-// explicit Anthropic-shape 404.
+// handleMessagesSubresource relays the Message Batches API and answers every
+// other path below /v1/messages/ with a 404 in the Anthropic shape.
 func (s *Server) handleMessagesSubresource(w http.ResponseWriter, r *http.Request) {
+	if rest, ok := resourcePath(r.URL.EscapedPath()); ok && (rest == "messages/batches" || strings.HasPrefix(rest, "messages/batches/")) {
+		s.relayAccount(w, r, transport.FamilyAnthropic)
+		return
+	}
 	s.logUnsupportedEndpoint(r, 404)
 	s.writeAnthropicError(w, 404, "not_found_error", "Not implemented in this build")
 }

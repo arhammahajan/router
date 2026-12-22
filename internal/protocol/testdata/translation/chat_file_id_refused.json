@@ -1,0 +1,19 @@
+{
+  "source": "chat",
+  "request": {
+    "model": "m",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "file",
+            "file": {
+              "file_id": "file_1"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

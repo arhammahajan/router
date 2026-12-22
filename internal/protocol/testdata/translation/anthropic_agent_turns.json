@@ -1,0 +1,139 @@
+{
+  "source": "anthropic",
+  "request": {
+    "model": "m",
+    "max_tokens": 64,
+    "tools": [
+      {
+        "name": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": "start"
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "private",
+            "signature": "sig"
+          },
+          {
+            "type": "text",
+            "text": "Looking."
+          },
+          {
+            "type": "tool_use",
+            "id": "t1",
+            "name": "read",
+            "input": {
+              "path": "t1"
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "t2",
+            "name": "read",
+            "input": {
+              "path": "t2"
+            }
+          },
+          {
+            "type": "text",
+            "text": "Both at once."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Before."
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "t1",
+            "content": "one"
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "t2",
+            "content": [
+              {
+                "type": "text",
+                "text": "two"
+              },
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgo="
+                }
+              }
+            ],
+            "is_error": true
+          },
+          {
+            "type": "text",
+            "text": "<reminder>"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "redacted_thinking",
+            "data": "zz"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "server_tool_use",
+            "id": "s1",
+            "name": "web_search",
+            "input": {}
+          },
+          {
+            "type": "web_search_tool_result",
+            "tool_use_id": "s1",
+            "content": []
+          },
+          {
+            "type": "text",
+            "text": "Done.",
+            "citations": [
+              {
+                "type": "char_location",
+                "cited_text": "x"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "thanks"
+      }
+    ]
+  }
+}

@@ -57,6 +57,7 @@ const (
 	DefaultMaxConnections         = 32
 	DefaultMaxGenerations         = 8
 	DefaultGenerationQueueTimeout = 30.0
+	DefaultResponseStoreMaxBytes  = 64 * 1024 * 1024
 	DefaultHeaderReadTimeout      = 10.0
 	DefaultBodyReadTimeout        = 30.0
 	DefaultWriteTimeout           = 30.0
@@ -91,7 +92,9 @@ type Server struct {
 	BodyReadTimeout         float64
 	WriteTimeout            float64
 	StreamKeepaliveInterval float64 // seconds; 0 = disabled
-	BearerSessionCompat     bool    // opt-in bearer-session compatibility (requires zero effective API keys)
+	ResponseStoreTTL        float64 // seconds; 0 = no store for translated Responses
+	ResponseStoreMaxBytes   int64
+	BearerSessionCompat     bool // opt-in bearer-session compatibility (requires zero effective API keys)
 }
 
 // Retry holds the [retry] table.
@@ -379,6 +382,7 @@ func buildConfig(doc map[string]any, configDir string) (*Config, error) {
 		AllowDynamicRoutes: true, MaxBodyBytes: DefaultMaxBodyBytes,
 		MaxConnections: DefaultMaxConnections, MaxGenerations: DefaultMaxGenerations,
 		GenerationQueueTimeout: DefaultGenerationQueueTimeout,
+		ResponseStoreMaxBytes:  DefaultResponseStoreMaxBytes,
 		HeaderReadTimeout:      DefaultHeaderReadTimeout, BodyReadTimeout: DefaultBodyReadTimeout,
 		WriteTimeout: DefaultWriteTimeout,
 	}
@@ -628,14 +632,15 @@ var serverKeys = map[string]bool{
 	"generation_queue_timeout": true,
 	"header_read_timeout":      true, "body_read_timeout": true, "write_timeout": true,
 	"stream_keepalive_interval": true,
-	"allow_dynamic_routes":      true, "bearer_session_compat": true,
+	"response_store_ttl":        true, "response_store_max_bytes": true,
+	"allow_dynamic_routes": true, "bearer_session_compat": true,
 }
 
 func fillServer(srv *Server, t map[string]any) error {
 	if err := rejectUnknown(t, serverKeys, "server",
 		" (supported: host, port, auth_mode, api_keys, allow_dynamic_routes, "+
 			"max_body_bytes, max_connections, max_generations, generation_queue_timeout, header/body/write timeouts, "+
-			"stream_keepalive_interval, bearer_session_compat)"); err != nil {
+			"stream_keepalive_interval, response_store_ttl, response_store_max_bytes, bearer_session_compat)"); err != nil {
 		return err
 	}
 	if v, ok := t["host"]; ok {
@@ -769,6 +774,20 @@ func fillServer(srv *Server, t map[string]any) error {
 			return err
 		}
 		srv.StreamKeepaliveInterval = n
+	}
+	if v, ok := t["response_store_ttl"]; ok {
+		n, err := provider.FiniteNonNegative(v, "server", "response_store_ttl")
+		if err != nil {
+			return err
+		}
+		srv.ResponseStoreTTL = n
+	}
+	if v, ok := t["response_store_max_bytes"]; ok {
+		n, ok := asInt(v)
+		if !ok || n < 1 {
+			return fmt.Errorf("server: 'response_store_max_bytes' must be a positive integer")
+		}
+		srv.ResponseStoreMaxBytes = int64(n)
 	}
 	if v, ok := t["allow_dynamic_routes"]; ok {
 		b, ok := asBool(v)

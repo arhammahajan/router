@@ -102,7 +102,8 @@ func (s *Server) serveResponsesToGemini(w http.ResponseWriter, r *http.Request, 
 			res.Stream.Close()
 		}
 	}()
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := relaxUpstream(p, dest, res, kept, lim)
+	defer loss.trailer(w)
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateGeminiJSONToResponsesWithPlanAndPolicy(res.Body, model.Name, lim, gen.ToolPlan, p.IsLossy())
 		if rerr != nil {
@@ -122,13 +123,11 @@ func (s *Server) serveResponsesToGemini(w http.ResponseWriter, r *http.Request, 
 		}
 		forwardRetryHints(w, res.Header)
 		w.Header().Set("Content-Type", "application/json")
-		if lossHeader != "" {
-			w.Header().Set("X-Model-Router-Loss", lossHeader)
-		}
+		loss.set(w)
 		s.writeJSON(w, 200, enriched)
 		return 200
 	}
-	return s.copyResponsesToGeminiStream(w, r, res, model.Name, lossHeader, gen, p.IsLossy())
+	return s.copyResponsesToGeminiStream(w, r, res, model.Name, loss, gen, p.IsLossy())
 }
 
 // copyResponsesToGeminiStream translates an upstream Gemini stream into
@@ -147,7 +146,7 @@ func (s *Server) serveResponsesToGemini(w http.ResponseWriter, r *http.Request, 
 // raw body) on lifecycle frames and on the post-commit failure fallback.
 // Post-commit failures keep 200 with a single response.failed event and no
 // fabricated response.completed.
-func (s *Server) copyResponsesToGeminiStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel, lossHeader string, gen *protocol.Generation, lossyDrops bool) int {
+func (s *Server) copyResponsesToGeminiStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, loss *lossReport, gen *protocol.Generation, lossyDrops bool) int {
 	media := upstreamMediaType(res.Header.Get("Content-Type"))
 	lim := protocol.DefaultLimits()
 	toolsRaw, choiceRaw := responsesRequestEcho(gen)
@@ -160,7 +159,7 @@ func (s *Server) copyResponsesToGeminiStream(w http.ResponseWriter, r *http.Requ
 	}
 	committer := &responsesStreamCommitter{
 		w: w, rc: rc, timeout: timeout,
-		lossHeader: lossHeader, retryHeader: res.Header,
+		loss: loss, retryHeader: res.Header,
 		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}

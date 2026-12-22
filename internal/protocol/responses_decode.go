@@ -130,16 +130,15 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 				return nil, nil, rerr
 			}
 		case "metadata":
-			if !isNull(top[key]) {
-				return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-					Msg: "OpenAI metadata requires a same-protocol route"}
+			if rerr := loseOpenAIMetadata(top[key], loseDrop); rerr != nil {
+				return nil, nil, rerr
 			}
 		case "reasoning":
 			if isNull(top[key]) {
 				continue // explicit null means absent.
 			}
 			if dest == responsesDestGemini || dest == responsesDestAnthropic {
-				if rerr := decodeResponsesReasoningEffortOnly(top[key], &g.Reasoning); rerr != nil {
+				if rerr := decodeResponsesReasoningEffortOnly(top[key], &g.Reasoning, loseDrop); rerr != nil {
 					return nil, nil, rerr
 				}
 				continue
@@ -159,6 +158,15 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 							Msg: "'prompt_cache_key' must be a string"}
 					}
 					g.PromptCacheKey = s
+					continue
+				}
+				if key == "text" {
+					if rerr := validateResponsesLossField(key, top[key], func(string, string) {}); rerr != nil {
+						return nil, nil, rerr
+					}
+					if rerr := g.carryResponsesText(top[key], dest.content(), lose, lim); rerr != nil {
+						return nil, nil, rerr
+					}
 					continue
 				}
 				if rerr := validateResponsesLossField(key, top[key], loseDrop); rerr != nil {
@@ -292,12 +300,15 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 						Msg: fmt.Sprintf("'input[%d]' must be an input item object", i)}
 				}
-				m, rerr := decodeResponsesInputItem(i, item, lose, lim, nsPlan, customResults)
+				m, rerr := decodeResponsesInputItem(i, item, lose, lim, nsPlan, customResults, dest.content())
 				if rerr != nil {
 					return nil, nil, rerr
 				}
-				g.Messages = append(g.Messages, *m)
+				if m != nil {
+					g.Messages = append(g.Messages, *m)
+				}
 			}
+			g.Messages = joinAssistantItems(g.Messages, lose)
 		}
 	}
 	if len(g.Messages) == 0 {
@@ -585,9 +596,8 @@ func responsesNullableObject(raw json.RawMessage) (map[string]json.RawMessage, b
 // booleans and other types are malformed in both modes, and unknown nested
 // members are closed-shape errors in both modes (mirroring Python
 // _closed_generation_object, which requires exact str types and rejects
-// unknown keys before plan_reasoning). Codex's automatic summary request
-// becomes a diagnosed loss. Explicit summary formats and generate_summary
-// require a Responses destination. Effort plans independently.
+// unknown keys before plan_reasoning). Summary controls become diagnosed
+// losses. Effort plans independently.
 func decodeResponsesReasoningForChat(raw json.RawMessage, out *ReasoningIntent, loseDrop func(string, string)) *RouterError {
 	obj, isObj := responsesNullableObject(raw)
 	if !isObj {
@@ -626,9 +636,8 @@ func decodeResponsesReasoningForChat(raw json.RawMessage, out *ReasoningIntent, 
 			hasGenerateSummary = true
 		}
 	}
-	if (summary != "" && summary != "auto") || hasGenerateSummary {
-		return &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: "Responses reasoning requires a same-protocol route"}
+	if hasGenerateSummary {
+		loseDrop("reasoning.generate_summary", "reasoning summary controls have no Chat mapping")
 	}
 	if effort != nil {
 		intent, ok := NewResponsesEffort(*effort)
@@ -638,8 +647,8 @@ func decodeResponsesReasoningForChat(raw json.RawMessage, out *ReasoningIntent, 
 		}
 		*out = intent
 	}
-	if summary == "auto" {
-		loseDrop("reasoning.summary", "automatic reasoning summaries have no Chat mapping")
+	if summary != "" {
+		loseDrop("reasoning.summary", "reasoning summaries have no Chat mapping")
 	}
 	return nil
 }
@@ -649,11 +658,11 @@ func decodeResponsesReasoningForChat(raw json.RawMessage, out *ReasoningIntent, 
 // Null and empty objects are handled by the caller contract (absent). The
 // shape mirrors decodeResponsesReasoningForChat: known nested members must be
 // non-empty strings, unknown nested members are closed-shape 400s in both
-// modes, and well-formed summary/generate_summary controls have no bridge
-// mapping and are refused pre-I/O in both modes even when effort is present.
+// modes, and well-formed summary/generate_summary controls are diagnosed
+// losses.
 // A well-formed effort becomes the closed Responses-origin intent; otherwise
 // the intent stays absent.
-func decodeResponsesReasoningEffortOnly(raw json.RawMessage, out *ReasoningIntent) *RouterError {
+func decodeResponsesReasoningEffortOnly(raw json.RawMessage, out *ReasoningIntent, loseDrop func(string, string)) *RouterError {
 	obj, isObj := responsesNullableObject(raw)
 	if !isObj {
 		return &RouterError{Status: 400, Code: CodeInvalidRequest,
@@ -690,9 +699,11 @@ func decodeResponsesReasoningEffortOnly(raw json.RawMessage, out *ReasoningInten
 			hasGenerateSummary = true
 		}
 	}
-	if hasSummary || hasGenerateSummary {
-		return &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: "Responses reasoning requires a same-protocol route"}
+	if hasSummary {
+		loseDrop("reasoning.summary", "reasoning summary controls have no equivalent on this destination")
+	}
+	if hasGenerateSummary {
+		loseDrop("reasoning.generate_summary", "reasoning summary controls have no equivalent on this destination")
 	}
 	if effort != nil {
 		intent, ok := NewResponsesEffort(*effort)
@@ -1032,92 +1043,218 @@ func validateResponsesLossField(key string, raw json.RawMessage, lose func(strin
 	}
 }
 
-// responsesOrderedText extracts ordered text from a string or an array of
-// input content parts. Unknown part types and malformed members are 400s in
-// both modes; image parts are diagnosed losses; file parts are refused.
-func responsesOrderedText(prefix string, raw json.RawMessage, lose func(string, string, bool), isAssistant bool) (string, *RouterError) {
+// decodeResponsesContent decodes message content: a string or an array of
+// content parts. Unknown part types and malformed members are 400s in both
+// modes. Media is carried on user messages and is a diagnosed loss elsewhere.
+func decodeResponsesContent(prefix string, raw json.RawMessage, lose loseFunc, role Role, lim Limits, dest contentDest) (contentBuilder, *RouterError) {
+	var out contentBuilder
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, nil
+		out.add(textBlock(s))
+		return out, nil
 	}
 	var parts []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &parts); err != nil {
-		return "", &RouterError{Status: 400, Code: CodeInvalidRequest,
-			Msg: prefix + ".content' must be a string or an array of content parts"}
+		return out, invalidContent("'%s.content' must be a string or an array of content parts", prefix)
 	}
-	var sb strings.Builder
 	for pi, p := range parts {
+		pp := indexed(prefix+".content", pi)
 		if p == nil {
-			return "", &RouterError{Status: 400, Code: CodeInvalidRequest,
-				Msg: prefix + ".content' must contain content part objects"}
+			return out, invalidContent("'%s.content' must contain content part objects", prefix)
 		}
-		pp := fmt.Sprintf("%s.content[%d]", prefix, pi)
 		var typ string
 		if rawT, ok := p["type"]; ok && !isNull(rawT) {
 			_ = json.Unmarshal(rawT, &typ)
 		}
-		switch typ {
-		case "input_text":
-			for k := range p {
-				switch k {
-				case "type", "text":
-				default:
-					return "", &RouterError{Status: 400, Code: CodeInvalidGeneration,
-						Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", pp+"."+k)}
-				}
+		if role == RoleAssistant && (typ == "output_text" || typ == "refusal") {
+			text, rerr := decodeResponsesOutputPart(pp, typ, p, lose)
+			if rerr != nil {
+				return out, rerr
 			}
-			var text string
-			if rawT, ok := p["text"]; !ok || isNull(rawT) || json.Unmarshal(rawT, &text) != nil {
-				return "", &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: pp + ".text' must be a string"}
+			out.add(textBlock(text))
+			continue
+		}
+		block, rerr := decodeResponsesInputPart(pp, typ, p, lose, lim)
+		if rerr != nil {
+			return out, rerr
+		}
+		if block == nil {
+			continue
+		}
+		if block.Kind != ContentKindText {
+			path := pp + "." + typ
+			if role != RoleUser {
+				lose(path, "only user messages and tool results carry media on this destination", false)
+				continue
 			}
-			sb.WriteString(text)
-		case "output_text":
-			if !isAssistant {
-				return "", &RouterError{Status: 400, Code: CodeInvalidGeneration,
-					Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", pp+".type")}
+			if block = bridgeContentBlock(dest, path, *block, lose); block == nil {
+				continue
 			}
-			for k := range p {
-				switch k {
-				case "type", "text", "annotations", "logprobs":
-				default:
-					return "", &RouterError{Status: 400, Code: CodeInvalidGeneration,
-						Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", pp+"."+k)}
-				}
+		}
+		out.add(*block)
+	}
+	return out, nil
+}
+
+// decodeResponsesOutputPart reads one assistant history part. Citations and
+// log probabilities are diagnosed losses; the text survives.
+func decodeResponsesOutputPart(pp, typ string, p map[string]json.RawMessage, lose loseFunc) (string, *RouterError) {
+	member := "text"
+	if typ == "refusal" {
+		member = "refusal"
+	}
+	if rerr := closedMembers(pp, p, "type", member, "annotations", "logprobs"); rerr != nil {
+		return "", rerr
+	}
+	var text string
+	if raw, ok := p[member]; !ok || isNull(raw) || json.Unmarshal(raw, &text) != nil {
+		return "", invalidContent("'%s.%s' must be a string", pp, member)
+	}
+	for _, k := range []string{"annotations", "logprobs"} {
+		if raw, ok := p[k]; ok && !isNull(raw) {
+			var arr []json.RawMessage
+			if json.Unmarshal(raw, &arr) != nil {
+				return "", invalidContent("'%s.%s' must be an array", pp, k)
 			}
-			var text string
-			if rawT, ok := p["text"]; !ok || isNull(rawT) || json.Unmarshal(rawT, &text) != nil {
-				return "", &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: pp + ".text' must be a string"}
+			if len(arr) > 0 {
+				lose(pp+"."+k, "output metadata has no equivalent on this destination", false)
 			}
-			for _, k := range []string{"annotations", "logprobs"} {
-				if rawV, ok := p[k]; ok && !isNull(rawV) {
-					var arr []json.RawMessage
-					if err := json.Unmarshal(rawV, &arr); err != nil || arr == nil {
-						return "", &RouterError{Status: 400, Code: CodeInvalidRequest,
-							Msg: pp + "." + k + "' must be an array"}
-					}
-					if len(arr) > 0 {
-						return "", &RouterError{Status: 400, Code: CodeInvalidGeneration,
-							Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", pp+"."+k)}
-					}
-				}
-			}
-			sb.WriteString(text)
-		case "input_image":
-			if rerr := validateResponsesImagePart(pp, p); rerr != nil {
-				return "", rerr
-			}
-			lose(pp+"."+typ, "no reviewed bridge mapping", false)
-		case "input_file":
-			return "", &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("%s file inputs require a same-protocol route", pp)}
-		default:
-			return "", &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", pp+".type")}
 		}
 	}
-	return sb.String(), nil
+	return text, nil
+}
+
+// decodeResponsesInputPart decodes one input_text, input_image or input_file
+// part. A nil block was already diagnosed as a loss.
+func decodeResponsesInputPart(pp, typ string, p map[string]json.RawMessage, lose loseFunc, lim Limits) (*ContentBlock, *RouterError) {
+	path := pp + "." + typ
+	if raw, ok := p["prompt_cache_breakpoint"]; ok {
+		if !isNull(raw) {
+			if _, rerr := contentObject(pp, p, "prompt_cache_breakpoint"); rerr != nil {
+				return nil, rerr
+			}
+			lose(pp+".prompt_cache_breakpoint", "no reviewed bridge mapping", false)
+		}
+		delete(p, "prompt_cache_breakpoint")
+	}
+	var block *ContentBlock
+	switch typ {
+	case "input_text":
+		if rerr := closedMembers(pp, p, "type", "text"); rerr != nil {
+			return nil, rerr
+		}
+		var text string
+		if raw, ok := p["text"]; !ok || isNull(raw) || json.Unmarshal(raw, &text) != nil {
+			return nil, invalidContent("'%s.text' must be a string", pp)
+		}
+		b := textBlock(text)
+		return &b, nil
+	case "input_image":
+		if rerr := validateResponsesImagePart("'"+pp, p); rerr != nil {
+			return nil, rerr
+		}
+		ref, _ := optionalString(pp, p, "image_url")
+		if ref == "" {
+			lose(path, "provider-held files cannot be read by another provider", false)
+			return nil, nil
+		}
+		var rerr *RouterError
+		if block, rerr = urlOrDataBlock(pp+".image_url", ref, ContentKindImage, lim); rerr != nil {
+			return nil, rerr
+		}
+		if block != nil {
+			block.Image.Detail, _ = optionalString(pp, p, "detail")
+		}
+	case "input_file":
+		if rerr := closedMembers(pp, p, "type", "detail", "file_data", "file_id", "file_url", "filename"); rerr != nil {
+			return nil, rerr
+		}
+		if detail, rerr := optionalString(pp, p, "detail"); rerr != nil {
+			return nil, rerr
+		} else if detail != "" && detail != "auto" {
+			lose(path+".detail", "file detail has no equivalent on this destination", false)
+		}
+		var rerr *RouterError
+		if block, rerr = decodeOpenAIFile(pp, p, lose, lim); rerr != nil {
+			return nil, rerr
+		}
+	default:
+		return nil, unknownContentField(pp + ".type")
+	}
+	if block == nil {
+		lose(path, "media type has no established equivalent on this destination", false)
+	}
+	return block, nil
+}
+
+// decodeResponsesToolOutput decodes a function or custom call output. A
+// string or a single text part is exact, several text parts are concatenated
+// as an approximation, and media travels as ordered blocks.
+func decodeResponsesToolOutput(prefix string, raw json.RawMessage, lose loseFunc, lim Limits, dest contentDest) (string, []ContentBlock, *RouterError) {
+	if len(raw) == 0 || isNull(raw) {
+		return "", nil, nil
+	}
+	var out contentBuilder
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		out.add(textBlock(s))
+	} else {
+		var parts []map[string]json.RawMessage
+		if json.Unmarshal(raw, &parts) != nil {
+			return "", nil, invalidContent("'%s.output' must be a string or an array of content parts", prefix)
+		}
+		for pi, p := range parts {
+			if p == nil {
+				return "", nil, invalidContent("'%s.output' must contain content part objects", prefix)
+			}
+			pp := indexed(prefix+".output", pi)
+			var typ string
+			if rawT, ok := p["type"]; ok && !isNull(rawT) {
+				_ = json.Unmarshal(rawT, &typ)
+			}
+			block, rerr := decodeResponsesInputPart(pp, typ, p, lose, lim)
+			if rerr != nil {
+				return "", nil, rerr
+			}
+			if block != nil && block.Kind != ContentKindText {
+				block = bridgeResultBlock(dest, pp+"."+typ, *block, lose)
+			}
+			if block != nil {
+				out.add(*block)
+			}
+		}
+		if !out.hasMedia && len(out.blocks) > 1 {
+			lose(prefix+".output", "tool result parts are concatenated to text", true)
+		}
+	}
+	text := out.text()
+	if len(text) > lim.MaxArgsChars {
+		return "", nil, invalidContent("'%s.output' exceeds the size bound", prefix)
+	}
+	return text, out.media(), nil
+}
+
+// checkResponsesReasoningItem validates a history reasoning item and omits
+// it: summaries and encrypted state belong to the provider that wrote them.
+func checkResponsesReasoningItem(prefix string, obj map[string]json.RawMessage, lose loseFunc) *RouterError {
+	if rerr := closedMembers(prefix, obj, "type", "id", "summary", "content", "encrypted_content", "status", "format"); rerr != nil {
+		return rerr
+	}
+	for _, k := range []string{"id", "encrypted_content", "status"} {
+		if _, rerr := optionalString(prefix, obj, k); rerr != nil {
+			return rerr
+		}
+	}
+	for _, k := range []string{"summary", "content"} {
+		if raw, ok := obj[k]; ok && !isNull(raw) {
+			var arr []map[string]json.RawMessage
+			if json.Unmarshal(raw, &arr) != nil {
+				return invalidContent("'%s.%s' must be an array", prefix, k)
+			}
+		}
+	}
+	lose(prefix+".reasoning", "private reasoning cannot be replayed to another provider", false)
+	return nil
 }
 
 // validateResponsesImagePart checks the reviewed image wrapper shape: at
@@ -1158,10 +1295,12 @@ func validateResponsesImagePart(prefix string, p map[string]json.RawMessage) *Ro
 }
 
 // decodeResponsesInputItem decodes one ordered `input` array element into
-// exactly one IR message, preserving the caller's item order. Namespaced
+// at most one IR message, preserving the caller's item order; joinAssistantItems
+// then folds them into turns. Private reasoning and hosted-tool history yield
+// no message and a diagnosed loss. Namespaced
 // function_call history flattens through the request plan; custom history
 // decodes to typed freeform calls with emulated bindings.
-func decodeResponsesInputItem(i int, raw json.RawMessage, lose func(string, string, bool), lim Limits, plan *ToolPlan, customResults map[string]bool) (*Message, *RouterError) {
+func decodeResponsesInputItem(i int, raw json.RawMessage, lose func(string, string, bool), lim Limits, plan *ToolPlan, customResults map[string]bool, dest contentDest) (*Message, *RouterError) {
 	prefix := fmt.Sprintf("input[%d]", i)
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
@@ -1177,15 +1316,22 @@ func decodeResponsesInputItem(i int, raw json.RawMessage, lose func(string, stri
 	}
 	switch typ {
 	case "", "message":
-		return decodeResponsesMessageItem(prefix, obj, lose)
+		return decodeResponsesMessageItem(prefix, obj, lose, lim, dest)
 	case "function_call":
-		return decodeResponsesFunctionCall(prefix, obj, lim, plan)
+		return decodeResponsesFunctionCall(prefix, obj, lose, lim, plan)
 	case "function_call_output":
-		return decodeResponsesFunctionCallOutput(prefix, obj, lose, lim)
+		return decodeResponsesFunctionCallOutput(prefix, obj, lose, lim, dest)
 	case "custom_tool_call":
 		return decodeResponsesCustomCall(prefix, obj, lose, lim, plan)
 	case "custom_tool_call_output":
-		return decodeResponsesCustomCallOutput(prefix, obj, lose, lim, plan, customResults)
+		return decodeResponsesCustomCallOutput(prefix, obj, lose, lim, plan, customResults, dest)
+	case "reasoning":
+		return nil, checkResponsesReasoningItem(prefix, obj, lose)
+	case "web_search_call", "file_search_call", "code_interpreter_call", "image_generation_call",
+		"mcp_call", "mcp_list_tools", "mcp_approval_request", "mcp_approval_response",
+		"tool_search_call", "tool_search_output", "compaction":
+		lose(prefix, "hosted tool history has no equivalent on this destination", false)
+		return nil, nil
 	default:
 		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
 			Msg: fmt.Sprintf("'%s' block type %q requires a same-protocol route", prefix, typ)}
@@ -1193,7 +1339,7 @@ func decodeResponsesInputItem(i int, raw json.RawMessage, lose func(string, stri
 }
 
 // decodeResponsesMessageItem decodes a text message input.
-func decodeResponsesMessageItem(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool)) (*Message, *RouterError) {
+func decodeResponsesMessageItem(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest contentDest) (*Message, *RouterError) {
 	for k := range obj {
 		switch k {
 		case "type", "role", "content", "status", "phase", "id":
@@ -1256,11 +1402,12 @@ func decodeResponsesMessageItem(prefix string, obj map[string]json.RawMessage, l
 		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 			Msg: fmt.Sprintf("'%s.content' is required", prefix)}
 	}
-	text, rerr := responsesOrderedText("'"+prefix+"'", rawC, lose, m.Role == RoleAssistant)
+	content, rerr := decodeResponsesContent(prefix, rawC, lose, m.Role, lim, dest)
 	if rerr != nil {
 		return nil, rerr
 	}
-	if text != "" {
+	m.Blocks = content.media()
+	if text := content.text(); text != "" {
 		m.Texts = append(m.Texts, TextContent{Text: text})
 	}
 	return m, nil
@@ -1283,7 +1430,7 @@ func decodeResponsesHistoryCallID(prefix string, raw json.RawMessage, lim Limits
 	return id, nil
 }
 
-func decodeResponsesFunctionCall(prefix string, obj map[string]json.RawMessage, lim Limits, plan *ToolPlan) (*Message, *RouterError) {
+func decodeResponsesFunctionCall(prefix string, obj map[string]json.RawMessage, lose loseFunc, lim Limits, plan *ToolPlan) (*Message, *RouterError) {
 	for k := range obj {
 		switch k {
 		case "type", "id", "call_id", "name", "arguments", "status", "namespace", "caller":
@@ -1337,9 +1484,8 @@ func decodeResponsesFunctionCall(prefix string, obj map[string]json.RawMessage, 
 		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 			Msg: fmt.Sprintf("'%s.name' %s", prefix, err.Error())}
 	}
-	if rawCaller, ok := obj["caller"]; ok && !isNull(rawCaller) {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("'%s.caller' programmatic invocation requires a same-protocol route", prefix)}
+	if rerr := checkToolCaller(prefix+".caller", obj["caller"], lose); rerr != nil {
+		return nil, rerr
 	}
 	if rawS, ok := obj["status"]; ok && !isNull(rawS) {
 		var s string
@@ -1357,10 +1503,8 @@ func decodeResponsesFunctionCall(prefix string, obj map[string]json.RawMessage, 
 }
 
 // decodeResponsesFunctionCallOutput decodes one function_call_output item
-// into a tool message carrying one result. String output is exact; an array
-// of text parts is concatenated in order as an approximation; any other
-// output shape requires a same-protocol route.
-func decodeResponsesFunctionCallOutput(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits) (*Message, *RouterError) {
+// into a tool message carrying one result (see decodeResponsesToolOutput).
+func decodeResponsesFunctionCallOutput(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest contentDest) (*Message, *RouterError) {
 	for k := range obj {
 		switch k {
 		case "type", "id", "call_id", "output", "status", "name", "namespace", "caller":
@@ -1395,51 +1539,14 @@ func decodeResponsesFunctionCallOutput(prefix string, obj map[string]json.RawMes
 			}
 		}
 	}
-	if rawCaller, ok := obj["caller"]; ok && !isNull(rawCaller) {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("'%s.caller' programmatic invocation requires a same-protocol route", prefix)}
+	if rerr := checkToolCaller(prefix+".caller", obj["caller"], lose); rerr != nil {
+		return nil, rerr
 	}
-	content := ""
-	if rawOut, ok := obj["output"]; ok && !isNull(rawOut) {
-		var s string
-		if err := json.Unmarshal(rawOut, &s); err == nil {
-			content = s
-		} else {
-			var parts []map[string]json.RawMessage
-			if err := json.Unmarshal(rawOut, &parts); err != nil {
-				return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: fmt.Sprintf("'%s.output' must be a string or an array of text parts", prefix)}
-			}
-			var sb strings.Builder
-			for pi, p := range parts {
-				if p == nil {
-					return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-						Msg: fmt.Sprintf("'%s.output' must contain content part objects", prefix)}
-				}
-				var typ string
-				if rawT, ok := p["type"]; ok && !isNull(rawT) {
-					_ = json.Unmarshal(rawT, &typ)
-				}
-				if typ != "input_text" {
-					return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-						Msg: fmt.Sprintf("'%s.output[%d]' block type %q requires a same-protocol route", prefix, pi, typ)}
-				}
-				var text string
-				if rawT, ok := p["text"]; !ok || isNull(rawT) || json.Unmarshal(rawT, &text) != nil {
-					return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-						Msg: fmt.Sprintf("'%s.output[%d].text' must be a string", prefix, pi)}
-				}
-				sb.WriteString(text)
-			}
-			content = sb.String()
-			lose(prefix+".output", "tool result parts are concatenated to text", true)
-		}
+	content, media, rerr := decodeResponsesToolOutput(prefix, obj["output"], lose, lim, dest)
+	if rerr != nil {
+		return nil, rerr
 	}
-	if len(content) > lim.MaxArgsChars {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-			Msg: fmt.Sprintf("'%s.output' exceeds the size bound", prefix)}
-	}
-	return &Message{Role: RoleTool, Results: []ToolResult{{CallID: callID, Content: content}}}, nil
+	return &Message{Role: RoleTool, Results: []ToolResult{{CallID: callID, Content: content, Blocks: media}}}, nil
 }
 
 // decodeResponsesArguments validates a JSON-stringified tool argument value:
@@ -1544,14 +1651,9 @@ func decodeResponsesToolForDest(prefix string, item map[string]json.RawMessage, 
 		}
 		schema = append(json.RawMessage(nil), compact.Bytes()...)
 	}
-	// Strict retention differs only for explicit true: Responses omits strict
-	// attempts strict normalization, Chat omits strict stays nonstrict, and
-	// Anthropic has no reviewed strict guarantees. Omitted/null is therefore
-	// a diagnosed loss for all three destinations, never silently equated.
-	// Explicit false is exact for all three. Explicit true is retained for
-	// Chat, refused for Anthropic, and diagnosed as a loss for Gemini where
-	// FunctionDeclarations carry no strict guarantee — rather than silently
-	// weakened.
+	// Responses attempts strict normalization when strict is left out, which
+	// no other dialect does, so omitted/null is a diagnosed loss everywhere.
+	// Explicit values go through carryStrictTool.
 	// Sources: function-calling strict mode; migrate-to-responses §5.
 	var strictPtr *bool
 	if rawS, ok := item["strict"]; !ok || isNull(rawS) {
@@ -1562,17 +1664,11 @@ func decodeResponsesToolForDest(prefix string, item map[string]json.RawMessage, 
 			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 				Msg: fmt.Sprintf("'%s.strict' must be bool", prefix)}
 		}
-		if b && dest == responsesDestAnthropic {
-			return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("'%s.strict' true requires a same-protocol route; Anthropic strict guarantees are not reviewed", prefix)}
-		}
-		if b && dest == responsesDestGemini {
-			lose(prefix+".strict", "Gemini FunctionDeclarations carry no strict schema guarantee", false)
-		}
-		v := b
-		strictPtr = &v
+		strictPtr = &b
 	}
-	return &ToolDef{Name: name, Description: desc, Schema: schema, Strict: strictPtr}, nil
+	def := &ToolDef{Name: name, Description: desc, Schema: schema, Strict: strictPtr}
+	carryStrictTool(def, prefix+".strict", dest.content(), true, lose)
+	return def, nil
 }
 
 // decodeResponsesToolChoice validates the tool_choice control. The string

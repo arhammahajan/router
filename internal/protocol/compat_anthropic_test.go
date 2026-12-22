@@ -30,10 +30,10 @@ func TestCompatEffortOrigin(t *testing.T) {
 	if _, ok := NewCompatEffort(""); ok {
 		t.Fatalf("empty must be rejected")
 	}
-	// The Gemini level constructor must never express published xhigh/max:
-	// compat keeps its own constructor for those literals.
-	if _, ok := NewGeminiLevel("xhigh"); ok {
-		t.Fatalf("GeminiLevel must not accept xhigh")
+	// The Gemini level constructor must never express published max:
+	// compat keeps its own constructor for that literal.
+	if _, ok := NewGeminiLevel("max"); ok {
+		t.Fatalf("GeminiLevel must not accept max")
 	}
 }
 

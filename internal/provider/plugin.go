@@ -93,7 +93,13 @@ type Spec struct {
 	APIKey            string // resolved, stripped at use; "" means unauthenticated
 	AuthHeader        string
 	CountTokens       *bool
-	Headers           map[string]string
+	// AccountAPIs opens account-level resources of this provider (files,
+	// batches, stored responses, ...) to router clients. Default false: those
+	// calls are not tied to one model and can read what other clients stored.
+	AccountAPIs bool
+	// NativeResponses is set on local servers whose own /v1/responses is used.
+	NativeResponses bool
+	Headers         map[string]string
 	// TranslatedHeaders is the merged legacy litellm_kwargs.headers <
 	// extra_headers subset, applied to translated traffic only. Nil when
 	// unconfigured.
@@ -252,6 +258,7 @@ type LocalServer struct {
 	ProbeTimeout             float64 // discovery probe timeout (default 2.0)
 	RefreshSeconds           float64 // discovery refresh cadence (default 30.0)
 	Kind                     string  // KindLlamaCpp, KindStrata, KindBasalt, or KindLlamaSwap
+	NativeResponses          bool    // send Responses requests to the server's own /v1/responses
 	Prefix                   string
 	ExposeAliases            bool
 	ProbeLoadedProps         bool // llama_swap: enrich loaded models once per load from /upstream/<model>/props
@@ -282,6 +289,8 @@ type CLIProxySpec struct {
 	FirstByteTimeout         float64
 	AnthropicBeta            string
 	AnthropicBetaAllow       []string
+	CountTokens              *bool
+	AccountAPIs              bool
 	PromptCacheHints         bool
 	StripClaudeBillingHeader *bool
 	RequestParams            requestparams.Config
@@ -316,6 +325,8 @@ func (c *CLIProxySpec) Provider() *Spec {
 		AnthropicBetaAllow:       CopyStrings(c.AnthropicBetaAllow),
 		Lossy:                    c.Lossy,
 		PromptCacheHints:         c.PromptCacheHints,
+		CountTokens:              CopyBoolPtr(c.CountTokens),
+		AccountAPIs:              c.AccountAPIs,
 		StripClaudeBillingHeader: CopyBoolPtr(c.StripClaudeBillingHeader),
 		LitellmProvider:          "openai",
 		CompatibilityRaw:         c.CompatibilityRaw,
@@ -340,6 +351,8 @@ type BifrostSpec struct {
 	FirstByteTimeout         float64
 	AnthropicBeta            string
 	AnthropicBetaAllow       []string
+	CountTokens              *bool
+	AccountAPIs              bool
 	PromptCacheHints         bool
 	StripClaudeBillingHeader *bool
 	RequestParams            requestparams.Config
@@ -374,6 +387,8 @@ func (b *BifrostSpec) Provider() *Spec {
 		AnthropicBetaAllow:       CopyStrings(b.AnthropicBetaAllow),
 		Lossy:                    b.Lossy,
 		PromptCacheHints:         b.PromptCacheHints,
+		CountTokens:              CopyBoolPtr(b.CountTokens),
+		AccountAPIs:              b.AccountAPIs,
 		StripClaudeBillingHeader: CopyBoolPtr(b.StripClaudeBillingHeader),
 		LitellmProvider:          "openai",
 		CompatibilityRaw:         b.CompatibilityRaw,

@@ -87,6 +87,10 @@ func EncodeAnthropicRequestWithOptions(g *Generation, planned PlannedEffort, ups
 	if len(g.Stop) > 0 {
 		body["stop_sequences"] = g.Stop
 	}
+	outputConfig := map[string]any{}
+	if g.Format != nil {
+		outputConfig["format"] = map[string]any{"type": "json_schema", "schema": g.Format.Schema}
+	}
 	switch planned.Kind() {
 	case EffortAbsent:
 	case EffortOff:
@@ -97,7 +101,7 @@ func EncodeAnthropicRequestWithOptions(g *Generation, planned PlannedEffort, ups
 			return nil, PromptCacheHintNone, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
 		}
 		body["thinking"] = map[string]any{"type": "adaptive"}
-		body["output_config"] = map[string]any{"effort": level}
+		outputConfig["effort"] = level
 	case EffortBudget:
 		budget, ok := planned.Budget()
 		if !ok || budget < AnthropicMinThinkingBudget || budget >= int64(maxTokens) {
@@ -109,6 +113,9 @@ func EncodeAnthropicRequestWithOptions(g *Generation, planned PlannedEffort, ups
 		}
 	default:
 		return nil, PromptCacheHintNone, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+	}
+	if len(outputConfig) > 0 {
+		body["output_config"] = outputConfig
 	}
 	var tools []any
 	if len(g.Tools) > 0 {
@@ -126,6 +133,9 @@ func EncodeAnthropicRequestWithOptions(g *Generation, planned PlannedEffort, ups
 				continue
 			}
 			entry := map[string]any{"name": t.Name, "input_schema": json.RawMessage(t.Schema)}
+			if t.Strict != nil && *t.Strict {
+				entry["strict"] = true
+			}
 			if t.Description != "" {
 				entry["description"] = t.Description
 			}
@@ -224,29 +234,9 @@ func encodeAnthropicMessages(msgs []Message) ([]any, []any, *RouterError) {
 		case RoleUser:
 			var blocks []any
 			if len(m.Blocks) > 0 {
-				for _, b := range m.Blocks {
-					var entry map[string]any
-					switch b.Kind {
-					case ContentKindText:
-						entry = map[string]any{"type": "text", "text": b.Text}
-					case ContentKindImage:
-						entry = map[string]any{"type": "image", "source": map[string]any{
-							"type": "base64", "media_type": b.Image.MIME, "data": b.Image.Data,
-						}}
-					case ContentKindFile:
-						entry = map[string]any{"type": "document", "source": map[string]any{
-							"type": "base64", "media_type": b.File.MIME, "data": b.File.Data,
-						}}
-						if b.File.Filename != "" {
-							entry["title"] = b.File.Filename
-						}
-					default:
-						return nil, nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "Unsupported media for Anthropic encoding"}
-					}
-					if b.CacheControl != nil {
-						entry["cache_control"] = b.CacheControl.wireMap()
-					}
-					blocks = append(blocks, entry)
+				blocks, rerr := anthropicContentBlocks(m.Blocks)
+				if rerr != nil {
+					return nil, nil, rerr
 				}
 				flush("user", blocks)
 				continue
@@ -320,6 +310,13 @@ func encodeAnthropicMessages(msgs []Message) ([]any, []any, *RouterError) {
 				entry := map[string]any{
 					"type": "tool_result", "tool_use_id": r.CallID,
 					"content": r.Content,
+				}
+				if len(r.Blocks) > 0 {
+					content, rerr := anthropicContentBlocks(r.Blocks)
+					if rerr != nil {
+						return nil, nil, rerr
+					}
+					entry["content"] = content
 				}
 				if r.IsError {
 					entry["is_error"] = true

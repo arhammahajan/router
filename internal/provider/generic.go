@@ -20,7 +20,7 @@ var genericAllowedKeys = map[string]bool{
 	"stream_idle_timeout": true, "first_byte_timeout": true,
 	"anthropic_beta": true, "anthropic_beta_allow": true,
 	"compatibility": true, "drop_params": true, "auth_header": true,
-	"count_tokens": true, "litellm_provider": true, "litellm_kwargs": true,
+	"count_tokens": true, "account_apis": true, "litellm_provider": true, "litellm_kwargs": true,
 	"session_header": true, "session_source_headers": true,
 	"session_prompt_cache_key": true, "session_body_prompt_cache_key": true,
 	"session_missing": true, "prompt_cache_hints": true,
@@ -102,16 +102,11 @@ func (*GenericPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ str
 		p.Lossy = true
 	}
 
-	if v, ok := raw["count_tokens"]; ok {
-		b, ok := AsBool(v)
-		if !ok {
-			return nil, fmt.Errorf("%s: 'count_tokens' must be boolean", where)
-		}
-		if b && p.DefaultDialect != DialectAnthropic && p.DefaultDialect != DialectOpenAIResponses && p.DefaultDialect != DialectGemini {
-			return nil, fmt.Errorf("%s: 'count_tokens' can only be enabled for anthropic, openai-responses, or gemini dialects", where)
-		}
-		p.CountTokens = &b
+	countTokens, accountAPIs, err := parseEndpointPolicy(raw, where)
+	if err != nil {
+		return nil, err
 	}
+	p.CountTokens, p.AccountAPIs = countTokens, accountAPIs
 	if err := fillLitellmProvider(p, raw, where); err != nil {
 		return nil, err
 	}

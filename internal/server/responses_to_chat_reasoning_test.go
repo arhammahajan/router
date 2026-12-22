@@ -329,27 +329,6 @@ func TestRevMalformedBothModesPreIO(t *testing.T) {
 	}
 }
 
-func TestRevSummariesRetainRefusalBothModes(t *testing.T) {
-	for _, model := range []string{"bridge-resp", "bridge-resp-lossy"} {
-		for _, frag := range []string{
-			`"reasoning":{"summary":"detailed"}`,
-			`"reasoning":{"generate_summary":"auto"}`,
-			`"reasoning":{"effort":"medium","summary":"detailed"}`,
-		} {
-			h := newRevHarness(t, revBridgeCfg(t, ""))
-			before := revCalls(h)
-			status, _, _ := postRev(t, h.router.URL+"/v1/responses",
-				`{"model":"`+model+`","input":"Hi",`+frag+`}`)
-			if status != 400 {
-				t.Fatalf("summary %s %s must retain refusal, got %d", model, frag, status)
-			}
-			if got := revCalls(h); got != before {
-				t.Fatalf("summary refusal must not touch upstream")
-			}
-		}
-	}
-}
-
 func TestRevMetadataRouterIgnoredAliasAndDialect(t *testing.T) {
 	cfg := revBridgeCfg(t, `
 [[models]]

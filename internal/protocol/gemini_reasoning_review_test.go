@@ -266,17 +266,6 @@ func TestRevGemMalformedValueFree(t *testing.T) {
 			t.Fatalf("responses %q must 400 pre-loss: %v %v", th, rerr, losses)
 		}
 	}
-	// XHIGH is malformed for every translated destination, value-free.
-	for _, th := range []string{`"thinkingLevel":"XHIGH"`} {
-		_, _, rerr := revGemChat(t, th)
-		if rerr == nil || rerr.Status != 400 || strings.Contains(rerr.Msg, "XHIGH") {
-			t.Fatalf("chat XHIGH must 400 value-free: %v", rerr)
-		}
-		_, _, rerr = revGemResp(t, th)
-		if rerr == nil || rerr.Status != 400 {
-			t.Fatalf("responses XHIGH must 400: %v", rerr)
-		}
-	}
 }
 
 func TestRevGemConstructorInvariants(t *testing.T) {
@@ -286,7 +275,7 @@ func TestRevGemConstructorInvariants(t *testing.T) {
 	if _, ok := NewGeminiBudget(-2); ok {
 		t.Fatalf("negative must never construct")
 	}
-	for _, lvl := range []string{"none", "xhigh", "XHIGH", "LOW", " low", "low ", "", "max"} {
+	for _, lvl := range []string{"none", "XHIGH", "LOW", " low", "low ", "", "max"} {
 		if _, ok := NewGeminiLevel(lvl); ok {
 			t.Fatalf("level constructor admitted %q", lvl)
 		}

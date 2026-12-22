@@ -86,6 +86,8 @@ import (
 // Completions SSE. Use one per generation with NewSSEFrameReader, a
 // source StreamDecoder, and TranslateStream.
 type ChatEventEncoder struct {
+	// lossy is set by a ResponseStart decoded under the lossy policy.
+	lossy        bool
 	publicModel  string
 	includeUsage bool
 	lim          Limits
@@ -196,6 +198,13 @@ func chatEncodeWriteFailed() *EncodeError {
 func (e *ChatEventEncoder) Encode(w io.Writer, flush func(), ev ResponseEvent) *EncodeError {
 	if e.writeFailed || e.aborted {
 		return chatEncodeWriteFailed()
+	}
+	if start, ok := ev.(ResponseStart); ok && start.Lossy {
+		e.lossy = true
+		e.source = start.Source
+	}
+	if e.lossy {
+		ev = fitEvent(ev, e.source, DialectChat)
 	}
 	switch v := ev.(type) {
 	case ResponseStart:
@@ -620,6 +629,8 @@ func (e *ChatEventEncoder) encodeCompletion(w io.Writer, flush func(), v Complet
 		ModelOrigin:       e.modelOrigin,
 		RouterMintedCalls: e.minted,
 	}
+	summary.Lossy = e.lossy
+	summary = fitResponse(summary, DialectChat)
 	if rerr := CheckRepresentable(summary, DialectChat); rerr != nil {
 		return &EncodeError{Err: rerr, WriteFailed: false}
 	}

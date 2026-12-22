@@ -178,6 +178,14 @@ func TestEncodeGeminiCountTokensRequest(t *testing.T) {
 	}
 }
 
+func countAsAnthropic(via Dialect, raw []byte) ([]byte, *RouterError) {
+	n, rerr := ParseTokenCount(via, raw)
+	if rerr != nil {
+		return nil, rerr
+	}
+	return RenderTokenCount(DialectAnthropic, n), nil
+}
+
 func TestTranslateResponsesCountTokensJSON(t *testing.T) {
 	good := []struct {
 		in, want string
@@ -187,7 +195,7 @@ func TestTranslateResponsesCountTokensJSON(t *testing.T) {
 		{`{"input_tokens":19}`, `{"input_tokens":19}`},
 	}
 	for _, tc := range good {
-		got, rerr := TranslateResponsesCountTokensJSON([]byte(tc.in))
+		got, rerr := countAsAnthropic(DialectResponses, []byte(tc.in))
 		if rerr != nil || string(got) != tc.want {
 			t.Fatalf("TranslateResponsesCountTokensJSON(%s) = (%s, %v), want %s", tc.in, got, rerr, tc.want)
 		}
@@ -210,7 +218,7 @@ func TestTranslateResponsesCountTokensJSON(t *testing.T) {
 		`not json`,
 	}
 	for _, in := range bad {
-		if got, rerr := TranslateResponsesCountTokensJSON([]byte(in)); rerr == nil || rerr.Status != 502 {
+		if got, rerr := countAsAnthropic(DialectResponses, []byte(in)); rerr == nil || rerr.Status != 502 {
 			t.Fatalf("TranslateResponsesCountTokensJSON(%s) = (%s, %v), want 502", in, got, rerr)
 		}
 	}
@@ -225,7 +233,7 @@ func TestTranslateGeminiCountTokensJSON(t *testing.T) {
 		{`{"totalTokens":250,"cachedContentTokenCount":100,"promptTokensDetails":[{"modality":"TEXT","tokenCount":250}]}`, `{"input_tokens":250}`},
 	}
 	for _, tc := range good {
-		got, rerr := TranslateGeminiCountTokensJSON([]byte(tc.in))
+		got, rerr := countAsAnthropic(DialectGemini, []byte(tc.in))
 		if rerr != nil || string(got) != tc.want {
 			t.Fatalf("TranslateGeminiCountTokensJSON(%s) = (%s, %v), want %s", tc.in, got, rerr, tc.want)
 		}
@@ -246,7 +254,7 @@ func TestTranslateGeminiCountTokensJSON(t *testing.T) {
 		`not json`,
 	}
 	for _, in := range bad {
-		if got, rerr := TranslateGeminiCountTokensJSON([]byte(in)); rerr == nil || rerr.Status != 502 {
+		if got, rerr := countAsAnthropic(DialectGemini, []byte(in)); rerr == nil || rerr.Status != 502 {
 			t.Fatalf("TranslateGeminiCountTokensJSON(%s) = (%s, %v), want 502", in, got, rerr)
 		}
 	}

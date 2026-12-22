@@ -331,6 +331,12 @@ func (s *Snapshot) Resolve(name string) (*config.Model, *config.Provider, Resolv
 	return nil, nil, NotFound
 }
 
+// Provider returns a copy of one active provider.
+func (s *Snapshot) Provider(name string) (*config.Provider, bool) {
+	p, ok := s.providers[name]
+	return copyProvider(p), ok
+}
+
 // UsableCount reports usable effective named keys including aliases:
 // enabled explicit routes plus reachable llama canonicals plus catalog
 // entries. Dynamic-only configurations count as zero: readiness requires

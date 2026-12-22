@@ -335,17 +335,22 @@ func countMessages(c *byteCounter, msgs []Message) {
 		for _, tc := range m.Texts {
 			c.n += len(tc.Text) + 16
 		}
-		for _, b := range m.Blocks {
-			c.n += len(b.Kind) + len(b.Text) + len(b.Image.MIME) + len(b.Image.Data) +
-				len(b.Audio.Format) + len(b.Audio.Data) + len(b.File.MIME) + len(b.File.Data) +
-				len(b.File.Filename) + 24
-		}
+		countBlocks(c, m.Blocks)
 		for _, tc := range m.ToolCalls {
 			c.n += len(tc.ID) + len(tc.Name) + len(tc.Arguments) + len(tc.CustomInput) + 24
 		}
 		for _, tr := range m.Results {
 			c.n += len(tr.CallID) + len(tr.Content) + 24
+			countBlocks(c, tr.Blocks)
 		}
+	}
+}
+
+func countBlocks(c *byteCounter, blocks []ContentBlock) {
+	for _, b := range blocks {
+		c.n += len(b.Kind) + len(b.Text) + len(b.Image.MIME) + len(b.Image.Data) + len(b.Image.URL) +
+			len(b.Audio.Format) + len(b.Audio.Data) + len(b.File.MIME) + len(b.File.Data) +
+			len(b.File.Filename) + len(b.File.URL) + 24
 	}
 }
 
@@ -412,18 +417,7 @@ func writeHashMessages(h hash.Hash, msgs []Message) {
 		for _, tc := range m.Texts {
 			writeHashString(h, tc.Text)
 		}
-		writeHashLen(h, len(m.Blocks))
-		for _, b := range m.Blocks {
-			writeHashString(h, string(b.Kind))
-			writeHashString(h, b.Text)
-			writeHashString(h, b.Image.MIME)
-			writeHashString(h, b.Image.Data)
-			writeHashString(h, b.Audio.Format)
-			writeHashString(h, b.Audio.Data)
-			writeHashString(h, b.File.MIME)
-			writeHashString(h, b.File.Data)
-			writeHashString(h, b.File.Filename)
-		}
+		writeHashBlocks(h, m.Blocks)
 		writeHashLen(h, len(m.ToolCalls))
 		for _, tc := range m.ToolCalls {
 			writeHashString(h, tc.ID)
@@ -437,6 +431,17 @@ func writeHashMessages(h hash.Hash, msgs []Message) {
 			writeHashString(h, tr.CallID)
 			writeHashString(h, tr.Content)
 			writeHashBool(h, tr.IsError)
+			writeHashBlocks(h, tr.Blocks)
+		}
+	}
+}
+
+func writeHashBlocks(h hash.Hash, blocks []ContentBlock) {
+	writeHashLen(h, len(blocks))
+	for _, b := range blocks {
+		for _, s := range []string{string(b.Kind), b.Text, b.Image.MIME, b.Image.Data, b.Image.URL, b.Image.Detail,
+			b.Audio.Format, b.Audio.Data, b.File.MIME, b.File.Data, b.File.Filename, b.File.URL} {
+			writeHashString(h, s)
 		}
 	}
 }

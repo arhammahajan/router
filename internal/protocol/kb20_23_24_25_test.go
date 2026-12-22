@@ -54,8 +54,6 @@ func TestKB20ResponsesAssistantOutputText(t *testing.T) {
 			body string
 			code string
 		}{
-			{"nonempty_annotations", `{"model":"m","input":[{"role":"assistant","content":[{"type":"output_text","text":"hi","annotations":[{"type":"url_citation"}]}]}]}`, CodeInvalidGeneration},
-			{"nonempty_logprobs", `{"model":"m","input":[{"role":"assistant","content":[{"type":"output_text","text":"hi","logprobs":[{}]}]}]}`, CodeInvalidGeneration},
 			{"malformed_annotations", `{"model":"m","input":[{"role":"assistant","content":[{"type":"output_text","text":"hi","annotations":"bad"}]}]}`, CodeInvalidRequest},
 			{"malformed_logprobs", `{"model":"m","input":[{"role":"assistant","content":[{"type":"output_text","text":"hi","logprobs":123}]}]}`, CodeInvalidRequest},
 			{"unknown_key", `{"model":"m","input":[{"role":"assistant","content":[{"type":"output_text","text":"hi","extra":1}]}]}`, CodeInvalidGeneration},
@@ -202,6 +200,7 @@ func TestKB25GeminiThinkingLevelCaseInsensitive(t *testing.T) {
 			"medium":  "medium",
 			"high":    "high",
 			"High":    "high",
+			"XHIGH":   "xhigh",
 		} {
 			g, _, rerr := dec.fn([]byte(gemBody(`"thinkingLevel":"` + rawLvl + `"`)))
 			if rerr != nil {
@@ -216,8 +215,7 @@ func TestKB25GeminiThinkingLevelCaseInsensitive(t *testing.T) {
 		if rerr != nil || gUnspec.Reasoning.IsPresent() {
 			t.Fatalf("%s lowercase unspecified: got (%+v, %v)", dec.name, gUnspec.Reasoning, rerr)
 		}
-		// XHIGH remains rejected in every case.
-		for _, bad := range []string{"XHIGH", "xhigh", "XHigh", "higher", "high ", ""} {
+		for _, bad := range []string{"higher", "high ", ""} {
 			if _, _, rerr := dec.fn([]byte(gemBody(`"thinkingLevel":"` + bad + `"`))); rerr == nil || rerr.Status != 400 {
 				t.Fatalf("%s level %q must fail 400, got %v", dec.name, bad, rerr)
 			}

@@ -30,6 +30,8 @@ import (
 
 // ResponsesEventEncoder encodes semantic events into Responses SSE.
 type ResponsesEventEncoder struct {
+	// lossy is set by a ResponseStart decoded under the lossy policy.
+	lossy       bool
 	publicModel string
 	lim         Limits
 
@@ -136,6 +138,13 @@ func (e *ResponsesEventEncoder) Committed() bool { return e.committed }
 func (e *ResponsesEventEncoder) Encode(w io.Writer, flush func(), ev ResponseEvent) *EncodeError {
 	if e.writeFailed {
 		return &EncodeError{Err: &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Downstream write failed"}, WriteFailed: true}
+	}
+	if start, ok := ev.(ResponseStart); ok && start.Lossy {
+		e.lossy = true
+		e.source = start.Source
+	}
+	if e.lossy {
+		ev = fitEvent(ev, e.source, DialectResponses)
 	}
 	switch v := ev.(type) {
 	case ResponseStart:
@@ -518,10 +527,12 @@ func (e *ResponsesEventEncoder) encodeCompletion(w io.Writer, flush func(), v Co
 	if rerr != nil {
 		return &EncodeError{Err: rerr, WriteFailed: false}
 	}
+	resp.Lossy = e.lossy
+	resp = fitResponse(resp, DialectResponses)
 	if rerr := CheckRepresentable(resp, DialectResponses); rerr != nil {
 		return &EncodeError{Err: rerr, WriteFailed: false}
 	}
-	status, incompleteReason, rerr := responsesResponseStatus(v.Finish)
+	status, incompleteReason, rerr := responsesResponseStatus(resp.Finish)
 	if rerr != nil {
 		return &EncodeError{Err: rerr, WriteFailed: false}
 	}

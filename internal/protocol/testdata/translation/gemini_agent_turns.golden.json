@@ -1,0 +1,331 @@
+{
+  "anthropic": {
+    "request": {
+      "max_tokens": 4096,
+      "messages": [
+        {
+          "content": [
+            {
+              "text": "start",
+              "type": "text"
+            },
+            {
+              "source": {
+                "data": "JVBERi0xLjQK",
+                "media_type": "application/pdf",
+                "type": "base64"
+              },
+              "type": "document"
+            },
+            {
+              "source": {
+                "type": "url",
+                "url": "https://example.com/a.png"
+              },
+              "type": "image"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": [
+            {
+              "text": "Looking.",
+              "type": "text"
+            },
+            {
+              "text": "\n\nBoth.",
+              "type": "text"
+            },
+            {
+              "id": "c1",
+              "input": {
+                "path": "c1"
+              },
+              "name": "read",
+              "type": "tool_use"
+            },
+            {
+              "id": "c2",
+              "input": {
+                "path": "c2"
+              },
+              "name": "read",
+              "type": "tool_use"
+            }
+          ],
+          "role": "assistant"
+        },
+        {
+          "content": [
+            {
+              "content": "{\"output\":\"c1\"}",
+              "tool_use_id": "c1",
+              "type": "tool_result"
+            },
+            {
+              "content": [
+                {
+                  "text": "{\"output\":\"c2\"}",
+                  "type": "text"
+                },
+                {
+                  "source": {
+                    "data": "iVBORw0KGgo=",
+                    "media_type": "image/png",
+                    "type": "base64"
+                  },
+                  "type": "image"
+                }
+              ],
+              "tool_use_id": "c2",
+              "type": "tool_result"
+            },
+            {
+              "text": "Before.After.",
+              "type": "text"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "model": "up",
+      "stream": false,
+      "tool_choice": {
+        "type": "auto"
+      },
+      "tools": [
+        {
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "name": "read"
+        }
+      ]
+    },
+    "losses": [
+      "approximated contents[1].parts[5]: assistant text after a tool call moves before the call",
+      "approximated contents[2].parts[1]: function responses move before the content that preceded them",
+      "approximated contents[2].parts[2]: function responses move before the content that preceded them",
+      "dropped contents[0].parts[3].fileData: media input has no reviewed bridge mapping",
+      "dropped contents[1].parts[0].thought: thought summaries are provider-private reasoning state",
+      "dropped contents[1].parts[1].executableCode: hosted tool history has no equivalent on this destination"
+    ]
+  },
+  "chat": {
+    "request": {
+      "messages": [
+        {
+          "content": [
+            {
+              "text": "start",
+              "type": "text"
+            },
+            {
+              "file": {
+                "file_data": "data:application/pdf;base64,JVBERi0xLjQK",
+                "filename": "document.pdf"
+              },
+              "type": "file"
+            },
+            {
+              "image_url": {
+                "url": "https://example.com/a.png"
+              },
+              "type": "image_url"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": "Looking.\n\nBoth.",
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "function": {
+                "arguments": "{\"path\":\"c1\"}",
+                "name": "read"
+              },
+              "id": "c1",
+              "type": "function"
+            },
+            {
+              "function": {
+                "arguments": "{\"path\":\"c2\"}",
+                "name": "read"
+              },
+              "id": "c2",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "{\"output\":\"c1\"}",
+          "role": "tool",
+          "tool_call_id": "c1"
+        },
+        {
+          "content": "{\"output\":\"c2\"}",
+          "role": "tool",
+          "tool_call_id": "c2"
+        },
+        {
+          "content": [
+            {
+              "text": "[Media returned by tool call c2]",
+              "type": "text"
+            },
+            {
+              "image_url": {
+                "url": "data:image/png;base64,iVBORw0KGgo="
+              },
+              "type": "image_url"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": "Before.After.",
+          "role": "user"
+        }
+      ],
+      "model": "up",
+      "stream": false,
+      "tools": [
+        {
+          "function": {
+            "name": "read",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          },
+          "type": "function"
+        }
+      ]
+    },
+    "losses": [
+      "approximated contents[1].parts[5]: assistant text after a tool call moves before the call",
+      "approximated contents[2].parts[1]: function responses move before the content that preceded them",
+      "approximated contents[2].parts[2].functionResponse.parts[0]: tool result media follows the tool result as user content",
+      "approximated contents[2].parts[2]: function responses move before the content that preceded them",
+      "dropped contents[0].parts[3].fileData: media input has no reviewed bridge mapping",
+      "dropped contents[1].parts[0].thought: thought summaries are provider-private reasoning state",
+      "dropped contents[1].parts[1].executableCode: hosted tool history has no equivalent on this destination"
+    ]
+  },
+  "responses": {
+    "request": {
+      "input": [
+        {
+          "content": [
+            {
+              "text": "start",
+              "type": "input_text"
+            },
+            {
+              "file_data": "data:application/pdf;base64,JVBERi0xLjQK",
+              "filename": "document.pdf",
+              "type": "input_file"
+            },
+            {
+              "detail": "auto",
+              "image_url": "https://example.com/a.png",
+              "type": "input_image"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": "Looking.\n\nBoth.",
+          "role": "assistant"
+        },
+        {
+          "arguments": "{\"path\":\"c1\"}",
+          "call_id": "c1",
+          "name": "read",
+          "type": "function_call"
+        },
+        {
+          "arguments": "{\"path\":\"c2\"}",
+          "call_id": "c2",
+          "name": "read",
+          "type": "function_call"
+        },
+        {
+          "call_id": "c1",
+          "output": "{\"output\":\"c1\"}",
+          "type": "function_call_output"
+        },
+        {
+          "call_id": "c2",
+          "output": [
+            {
+              "text": "{\"output\":\"c2\"}",
+              "type": "input_text"
+            },
+            {
+              "detail": "auto",
+              "image_url": "data:image/png;base64,iVBORw0KGgo=",
+              "type": "input_image"
+            }
+          ],
+          "type": "function_call_output"
+        },
+        {
+          "content": [
+            {
+              "text": "Before.After.",
+              "type": "input_text"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "model": "up",
+      "store": false,
+      "stream": false,
+      "tools": [
+        {
+          "name": "read",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "strict": false,
+          "type": "function"
+        }
+      ]
+    },
+    "losses": [
+      "approximated contents[1].parts[5]: assistant text after a tool call moves before the call",
+      "approximated contents[2].parts[1]: function responses move before the content that preceded them",
+      "approximated contents[2].parts[2]: function responses move before the content that preceded them",
+      "dropped contents[0].parts[3].fileData: media input has no reviewed bridge mapping",
+      "dropped contents[1].parts[0].thought: thought summaries are provider-private reasoning state",
+      "dropped contents[1].parts[1].executableCode: hosted tool history has no equivalent on this destination"
+    ]
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "source": "gemini",
+  "request": {
+    "tools": [
+      {
+        "functionDeclarations": [
+          {
+            "name": "read",
+            "parametersJsonSchema": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "start"
+          },
+          {
+            "inlineData": {
+              "mimeType": "application/pdf",
+              "data": "JVBERi0xLjQK"
+            }
+          },
+          {
+            "fileData": {
+              "mimeType": "image/png",
+              "fileUri": "https://example.com/a.png"
+            }
+          },
+          {
+            "fileData": {
+              "mimeType": "video/mp4",
+              "fileUri": "https://generativelanguage.googleapis.com/v1beta/files/x"
+            }
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "text": "private",
+            "thought": true
+          },
+          {
+            "executableCode": {
+              "language": "PYTHON",
+              "code": "1"
+            }
+          },
+          {
+            "text": "Looking."
+          },
+          {
+            "functionCall": {
+              "id": "c1",
+              "name": "read",
+              "args": {
+                "path": "c1"
+              }
+            }
+          },
+          {
+            "functionCall": {
+              "id": "c2",
+              "name": "read",
+              "args": {
+                "path": "c2"
+              }
+            }
+          },
+          {
+            "text": "Both."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Before."
+          },
+          {
+            "functionResponse": {
+              "id": "c1",
+              "name": "read",
+              "response": {
+                "output": "c1"
+              }
+            }
+          },
+          {
+            "functionResponse": {
+              "id": "c2",
+              "name": "read",
+              "response": {
+                "output": "c2"
+              },
+              "parts": [
+                {
+                  "inlineData": {
+                    "mimeType": "image/png",
+                    "data": "iVBORw0KGgo="
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "text": "After."
+          }
+        ]
+      }
+    ]
+  }
+}

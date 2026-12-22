@@ -1,0 +1,345 @@
+{
+  "chat": {
+    "request": {
+      "max_tokens": 64,
+      "messages": [
+        {
+          "content": "start",
+          "role": "user"
+        },
+        {
+          "content": "Looking.\n\nBoth at once.",
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "function": {
+                "arguments": "{\"path\":\"t1\"}",
+                "name": "read"
+              },
+              "id": "t1",
+              "type": "function"
+            },
+            {
+              "function": {
+                "arguments": "{\"path\":\"t2\"}",
+                "name": "read"
+              },
+              "id": "t2",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "one",
+          "role": "tool",
+          "tool_call_id": "t1"
+        },
+        {
+          "content": "two",
+          "role": "tool",
+          "tool_call_id": "t2"
+        },
+        {
+          "content": [
+            {
+              "text": "[Media returned by tool call t2]",
+              "type": "text"
+            },
+            {
+              "image_url": {
+                "url": "data:image/png;base64,iVBORw0KGgo="
+              },
+              "type": "image_url"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": "Before.\u003creminder\u003e",
+          "role": "user"
+        },
+        {
+          "content": "Done.",
+          "role": "assistant"
+        },
+        {
+          "content": "thanks",
+          "role": "user"
+        }
+      ],
+      "model": "up",
+      "stream": false,
+      "tools": [
+        {
+          "function": {
+            "name": "read",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          },
+          "type": "function"
+        }
+      ]
+    },
+    "losses": [
+      "approximated messages[1].content[4]: assistant text after a tool call moves before the call",
+      "approximated messages[2].content[1]: tool results move before the content that preceded them",
+      "approximated messages[2].content[2].content[1]: tool result media follows the tool result as user content",
+      "approximated messages[2].content[2]: tool results move before the content that preceded them",
+      "dropped messages[1].content[0].thinking: private reasoning cannot be replayed to another provider",
+      "dropped messages[2].content[2].is_error: OpenAI tool results carry no error marker",
+      "dropped messages[3].content[0].redacted_thinking: private reasoning cannot be replayed to another provider",
+      "dropped messages[4].content[0].server_tool_use: hosted tool history has no equivalent on this destination",
+      "dropped messages[4].content[1].web_search_tool_result: hosted tool history has no equivalent on this destination",
+      "dropped messages[4].content[2].citations: citations have no equivalent on this destination"
+    ]
+  },
+  "gemini": {
+    "request": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "start"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "text": "Looking.\n\nBoth at once."
+            },
+            {
+              "functionCall": {
+                "args": {
+                  "path": "t1"
+                },
+                "id": "t1",
+                "name": "read"
+              }
+            },
+            {
+              "functionCall": {
+                "args": {
+                  "path": "t2"
+                },
+                "id": "t2",
+                "name": "read"
+              }
+            }
+          ],
+          "role": "model"
+        },
+        {
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "t1",
+                "name": "read",
+                "response": {
+                  "output": "one"
+                }
+              }
+            },
+            {
+              "functionResponse": {
+                "id": "t2",
+                "name": "read",
+                "response": {
+                  "error": "two"
+                }
+              }
+            },
+            {
+              "text": "[Media returned by tool call t2]"
+            },
+            {
+              "inlineData": {
+                "data": "iVBORw0KGgo=",
+                "mimeType": "image/png"
+              }
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "text": "Before.\u003creminder\u003e"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "text": "Done."
+            }
+          ],
+          "role": "model"
+        },
+        {
+          "parts": [
+            {
+              "text": "thanks"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "generationConfig": {
+        "maxOutputTokens": 64
+      },
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "name": "read",
+              "parametersJsonSchema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "losses": [
+      "approximated messages[1].content[4]: assistant text after a tool call moves before the call",
+      "approximated messages[2].content[1]: tool results move before the content that preceded them",
+      "approximated messages[2].content[2].content[1]: tool result media follows the tool result as user content",
+      "approximated messages[2].content[2]: tool results move before the content that preceded them",
+      "dropped messages[1].content[0].thinking: private reasoning cannot be replayed to another provider",
+      "dropped messages[3].content[0].redacted_thinking: private reasoning cannot be replayed to another provider",
+      "dropped messages[4].content[0].server_tool_use: hosted tool history has no equivalent on this destination",
+      "dropped messages[4].content[1].web_search_tool_result: hosted tool history has no equivalent on this destination",
+      "dropped messages[4].content[2].citations: citations have no equivalent on this destination"
+    ]
+  },
+  "responses": {
+    "request": {
+      "input": [
+        {
+          "content": [
+            {
+              "text": "start",
+              "type": "input_text"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": "Looking.\n\nBoth at once.",
+          "role": "assistant"
+        },
+        {
+          "arguments": "{\"path\":\"t1\"}",
+          "call_id": "t1",
+          "name": "read",
+          "type": "function_call"
+        },
+        {
+          "arguments": "{\"path\":\"t2\"}",
+          "call_id": "t2",
+          "name": "read",
+          "type": "function_call"
+        },
+        {
+          "call_id": "t1",
+          "output": "one",
+          "type": "function_call_output"
+        },
+        {
+          "call_id": "t2",
+          "output": [
+            {
+              "text": "two",
+              "type": "input_text"
+            },
+            {
+              "detail": "auto",
+              "image_url": "data:image/png;base64,iVBORw0KGgo=",
+              "type": "input_image"
+            }
+          ],
+          "type": "function_call_output"
+        },
+        {
+          "content": [
+            {
+              "text": "Before.",
+              "type": "input_text"
+            },
+            {
+              "text": "\u003creminder\u003e",
+              "type": "input_text"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": "Done.",
+          "role": "assistant"
+        },
+        {
+          "content": [
+            {
+              "text": "thanks",
+              "type": "input_text"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "max_output_tokens": 64,
+      "model": "up",
+      "store": false,
+      "stream": false,
+      "tools": [
+        {
+          "name": "read",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "strict": false,
+          "type": "function"
+        }
+      ]
+    },
+    "losses": [
+      "approximated messages[1].content[4]: assistant text after a tool call moves before the call",
+      "approximated messages[2].content[1]: tool results move before the content that preceded them",
+      "approximated messages[2].content[2]: tool results move before the content that preceded them",
+      "dropped messages[1].content[0].thinking: private reasoning cannot be replayed to another provider",
+      "dropped messages[2].content[2].is_error: OpenAI tool results carry no error marker",
+      "dropped messages[3].content[0].redacted_thinking: private reasoning cannot be replayed to another provider",
+      "dropped messages[4].content[0].server_tool_use: hosted tool history has no equivalent on this destination",
+      "dropped messages[4].content[1].web_search_tool_result: hosted tool history has no equivalent on this destination",
+      "dropped messages[4].content[2].citations: citations have no equivalent on this destination"
+    ]
+  }
+}

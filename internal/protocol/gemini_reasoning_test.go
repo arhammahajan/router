@@ -162,8 +162,6 @@ func TestGeminiThinkingMalformed(t *testing.T) {
 		`"thinkingLevel":123`,
 		`"thinkingLevel":true`,
 		`"thinkingLevel":""`,
-		`"thinkingLevel":"XHIGH"`,
-		`"thinkingLevel":"xhigh"`,
 		`"thinkingLevel":"HIGHER"`,
 		`"thinkingLevel":"high "`,
 		`"nope":1`,
@@ -260,10 +258,6 @@ func TestGeminiAnthropicThinkingUnchanged(t *testing.T) {
 	}
 	if lvl, ok := g.Reasoning.Level(); !ok || lvl != "low" || g.Reasoning.Origin() != "generationConfig.thinkingConfig.thinkingLevel" {
 		t.Fatalf("anthropic level intent: %+v", g.Reasoning)
-	}
-	// XHIGH is malformed for every translated destination, Anthropic included.
-	if _, _, rerr := DecodeGeminiForAnthropic([]byte(gemBody(`"thinkingLevel":"XHIGH"`)), "m", false, DefaultLimits()); rerr == nil || rerr.Status != 400 {
-		t.Fatalf("anthropic XHIGH must 400: %v", rerr)
 	}
 }
 

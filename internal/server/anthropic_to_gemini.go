@@ -103,7 +103,8 @@ func (s *Server) serveAnthropicToGemini(w http.ResponseWriter, r *http.Request, 
 			res.Stream.Close()
 		}
 	}()
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := relaxUpstream(p, dest, res, kept, lim)
+	defer loss.trailer(w)
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateGeminiJSONToAnthropicWithPolicy(res.Body, model.Name, lim, p.IsLossy())
 		if rerr != nil {
@@ -117,13 +118,11 @@ func (s *Server) serveAnthropicToGemini(w http.ResponseWriter, r *http.Request, 
 		}
 		forwardRetryHints(w, res.Header)
 		w.Header().Set("Content-Type", "application/json")
-		if lossHeader != "" {
-			w.Header().Set("X-Model-Router-Loss", lossHeader)
-		}
+		loss.set(w)
 		s.writeJSON(w, 200, translated)
 		return 200
 	}
-	return s.copyAnthropicToGeminiStream(w, r, res, model.Name, lossHeader, p.IsLossy())
+	return s.copyAnthropicToGeminiStream(w, r, res, model.Name, loss, p.IsLossy())
 }
 
 // copyAnthropicToGeminiStream translates an upstream Gemini stream into
@@ -142,7 +141,7 @@ func (s *Server) serveAnthropicToGemini(w http.ResponseWriter, r *http.Request, 
 // synthetic message_stop; the translator emits the error on the reviewed
 // paths and the boundary emits it once when missing, guarding against
 // model-text false positives via framed error detection.
-func (s *Server) copyAnthropicToGeminiStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel, lossHeader string, lossyDrops bool) int {
+func (s *Server) copyAnthropicToGeminiStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, loss *lossReport, lossyDrops bool) int {
 	media := upstreamMediaType(res.Header.Get("Content-Type"))
 	lim := protocol.DefaultLimits()
 	var translate func(io.Reader, io.Writer, func()) *protocol.RouterError
@@ -167,7 +166,7 @@ func (s *Server) copyAnthropicToGeminiStream(w http.ResponseWriter, r *http.Requ
 	}
 	committer := &anthropicStreamCommitter{
 		w: w, rc: rc, timeout: timeout,
-		lossHeader: lossHeader, retryHeader: res.Header,
+		loss: loss, retryHeader: res.Header,
 		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}

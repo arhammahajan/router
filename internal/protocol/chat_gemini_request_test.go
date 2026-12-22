@@ -174,13 +174,15 @@ func TestC2GLossPlan(t *testing.T) {
 		"tools":[{"type":"function","function":{"name":"f","strict":true}}],
 		"extra_body":{"top_k":40},"stream_options":{"include_obfuscation":true},
 		"frequency_penalty":0.5,"response_format":{"type":"json_object"}}`)
-	_ = g
+	if g.ExtraTopK == nil || g.FrequencyPenalty == nil || g.Format == nil {
+		t.Fatalf("portable settings must be carried: %+v", g)
+	}
 	fields := map[string]bool{}
 	for _, l := range losses {
 		fields[l.Field] = true
 	}
 	for _, want := range []string{"n", "store", "parallel_tool_calls", "tools[0].function.strict",
-		"extra_body.top_k", "stream_options.include_obfuscation", "frequency_penalty", "response_format"} {
+		"stream_options.include_obfuscation"} {
 		if !fields[want] {
 			t.Fatalf("missing loss %q in %v", want, losses)
 		}

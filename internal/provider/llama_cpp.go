@@ -23,7 +23,7 @@ var localFleetAllowedKeys = map[string]bool{
 	"compatibility": true, "servers": true, "ports": true,
 	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
 	"aliases": true, "context_fallback": true, "limit_overrides": true,
-	"prompt_cache_hints": true, "strip_claude_billing_header": true, "defaults": true, "force": true,
+	"prompt_cache_hints": true, "strip_claude_billing_header": true, "native_responses": true, "defaults": true, "force": true,
 }
 
 var localServerEntryKeys = map[string]bool{
@@ -43,7 +43,7 @@ var llamaSwapFleetAllowedKeys = map[string]bool{
 	"compatibility": true, "servers": true, "ports": true,
 	"refresh_seconds": true, "probe_timeout": true, "prefix": true,
 	"aliases": true, "context_fallback": true, "limit_overrides": true,
-	"prompt_cache_hints": true, "strip_claude_billing_header": true, "defaults": true, "force": true,
+	"prompt_cache_hints": true, "strip_claude_billing_header": true, "native_responses": true, "defaults": true, "force": true,
 }
 
 var llamaSwapServerEntryKeys = map[string]bool{
@@ -118,11 +118,11 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 	where := "providers." + common.Name
 	allowedKeys := localFleetAllowedKeys
 	allowedHint := " (supported: base_url, headers, auth_header, timeout, probe_timeout, refresh_seconds, " +
-		"anthropic_beta, anthropic_beta_allow, prompt_cache_hints, strip_claude_billing_header, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
+		"anthropic_beta, anthropic_beta_allow, prompt_cache_hints, strip_claude_billing_header, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, native_responses, credentials)"
 	if opts.isLlamaSwap {
 		allowedKeys = llamaSwapFleetAllowedKeys
 		allowedHint = " (supported: base_url, headers, auth_header, timeout, load_timeout, probe_loaded_props, telemetry_slots, probe_timeout, refresh_seconds, " +
-			"anthropic_beta, anthropic_beta_allow, prompt_cache_hints, strip_claude_billing_header, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, credentials)"
+			"anthropic_beta, anthropic_beta_allow, prompt_cache_hints, strip_claude_billing_header, defaults, force, servers, ports, prefix, aliases, compatibility, context_fallback, limit_overrides, native_responses, credentials)"
 	}
 	if err := RejectUnknown(raw, allowedKeys, where, allowedHint); err != nil {
 		return nil, err
@@ -219,6 +219,14 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 		prefix = s
 	}
 
+	nativeResponses := opts.kind == KindBasalt
+	if v, ok := raw["native_responses"]; ok {
+		b, ok := AsBool(v)
+		if !ok {
+			return nil, fmt.Errorf("%s: 'native_responses' must be boolean", where)
+		}
+		nativeResponses = b
+	}
 	expose := true
 	if v, ok := raw["aliases"]; ok {
 		b, ok := AsBool(v)
@@ -632,6 +640,7 @@ func parseLocalFleet(opts localFleetOpts, common CommonConfig, raw map[string]an
 			ProbeTimeout:             probeTimeout,
 			RefreshSeconds:           refresh,
 			Kind:                     opts.kind,
+			NativeResponses:          nativeResponses,
 			Prefix:                   prefix,
 			ExposeAliases:            expose,
 			ProbeLoadedProps:         e.probeLoadedProps,

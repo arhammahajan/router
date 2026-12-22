@@ -1,0 +1,229 @@
+{
+  "chat": {
+    "request": {
+      "max_tokens": 64,
+      "messages": [
+        {
+          "content": [
+            {
+              "text": "see",
+              "type": "text"
+            },
+            {
+              "image_url": {
+                "url": "data:image/png;base64,iVBORw0KGgo="
+              },
+              "type": "image_url"
+            },
+            {
+              "image_url": {
+                "url": "https://example.com/a.png"
+              },
+              "type": "image_url"
+            },
+            {
+              "text": "The spec",
+              "type": "text"
+            },
+            {
+              "file": {
+                "file_data": "data:application/pdf;base64,JVBERi0xLjQK",
+                "filename": "spec.pdf"
+              },
+              "type": "file"
+            },
+            {
+              "text": "notes.txt\n",
+              "type": "text"
+            },
+            {
+              "text": "note body",
+              "type": "text"
+            },
+            {
+              "text": "Hit\nhttps://example.com\nfound\n",
+              "type": "text"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "model": "up",
+      "stream": false,
+      "tools": [
+        {
+          "function": {
+            "name": "read",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          },
+          "type": "function"
+        }
+      ]
+    },
+    "losses": [
+      "approximated messages[0].content[3].context: document context becomes text before the document",
+      "approximated messages[0].content[5].source: text documents become plain text",
+      "approximated messages[0].content[6]: search results become plain text",
+      "dropped messages[0].content[4].source: remote files have no equivalent on this destination and are never fetched",
+      "dropped messages[0].content[5].citations: document citations have no equivalent on this destination"
+    ]
+  },
+  "gemini": {
+    "request": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "see"
+            },
+            {
+              "inlineData": {
+                "data": "iVBORw0KGgo=",
+                "mimeType": "image/png"
+              }
+            },
+            {
+              "text": "The spec"
+            },
+            {
+              "inlineData": {
+                "data": "JVBERi0xLjQK",
+                "mimeType": "application/pdf"
+              }
+            },
+            {
+              "text": "notes.txt\n"
+            },
+            {
+              "text": "note body"
+            },
+            {
+              "text": "Hit\nhttps://example.com\nfound\n"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "generationConfig": {
+        "maxOutputTokens": 64
+      },
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "name": "read",
+              "parametersJsonSchema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "losses": [
+      "approximated messages[0].content[3].context: document context becomes text before the document",
+      "approximated messages[0].content[5].source: text documents become plain text",
+      "approximated messages[0].content[6]: search results become plain text",
+      "dropped messages[0].content[2].source: remote images have no Gemini equivalent and are never fetched",
+      "dropped messages[0].content[3].source.filename: file names have no Gemini equivalent",
+      "dropped messages[0].content[4].source: remote files have no equivalent on this destination and are never fetched",
+      "dropped messages[0].content[5].citations: document citations have no equivalent on this destination"
+    ]
+  },
+  "responses": {
+    "request": {
+      "input": [
+        {
+          "content": [
+            {
+              "text": "see",
+              "type": "input_text"
+            },
+            {
+              "detail": "auto",
+              "image_url": "data:image/png;base64,iVBORw0KGgo=",
+              "type": "input_image"
+            },
+            {
+              "detail": "auto",
+              "image_url": "https://example.com/a.png",
+              "type": "input_image"
+            },
+            {
+              "text": "The spec",
+              "type": "input_text"
+            },
+            {
+              "file_data": "data:application/pdf;base64,JVBERi0xLjQK",
+              "filename": "spec.pdf",
+              "type": "input_file"
+            },
+            {
+              "file_url": "https://example.com/b.pdf",
+              "type": "input_file"
+            },
+            {
+              "text": "notes.txt\n",
+              "type": "input_text"
+            },
+            {
+              "text": "note body",
+              "type": "input_text"
+            },
+            {
+              "text": "Hit\nhttps://example.com\nfound\n",
+              "type": "input_text"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "max_output_tokens": 64,
+      "model": "up",
+      "store": false,
+      "stream": false,
+      "tools": [
+        {
+          "name": "read",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "strict": false,
+          "type": "function"
+        }
+      ]
+    },
+    "losses": [
+      "approximated messages[0].content[3].context: document context becomes text before the document",
+      "approximated messages[0].content[5].source: text documents become plain text",
+      "approximated messages[0].content[6]: search results become plain text",
+      "dropped messages[0].content[5].citations: document citations have no equivalent on this destination"
+    ]
+  }
+}

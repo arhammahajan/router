@@ -20,7 +20,11 @@ import (
 // protocol.NewRouteEffort so the destination's existing protocol.PlanEffort
 // planner handles capability gating and wire mapping for every destination.
 func ApplyGeneration(gen *protocol.Generation, losses *[]protocol.Loss, cfg Config, contract capability.Contract, destDialect string) ApplyReport {
-	if gen == nil || cfg.IsZero() {
+	if gen == nil {
+		return ApplyReport{}
+	}
+	dropUnsupported(gen, losses, contract)
+	if cfg.IsZero() {
 		return ApplyReport{}
 	}
 	var currentLosses []protocol.Loss
@@ -168,6 +172,41 @@ func pickString(def, force *string, clientPresent bool) (string, bool, bool) {
 		return *def, false, true
 	}
 	return "", false, false
+}
+
+// dropUnsupported removes translated settings the model is known not to
+// accept, so the upstream does not reject the whole request over them.
+func dropUnsupported(gen *protocol.Generation, losses *[]protocol.Loss, contract capability.Contract) {
+	unsupported := func(field string, paths ...string) bool {
+		for _, path := range paths {
+			if isCapabilityFalse(contract, path) {
+				appendLoss(losses, protocol.Loss{Field: field, Reason: "model capability is unsupported", Action: "dropped"})
+				return true
+			}
+		}
+		return false
+	}
+	if gen.Format != nil {
+		kind := "structured_output.json_schema"
+		if gen.Format.Schema == nil {
+			kind = "structured_output.json_object"
+		}
+		if unsupported("response_format", "structured_output.supported", kind) {
+			gen.Format = nil
+		}
+	}
+	if gen.ExtraTopK != nil && unsupported("top_k", "sampling.top_k.supported") {
+		gen.ExtraTopK = nil
+	}
+	if gen.Seed != nil && unsupported("seed", "sampling.seed.supported") {
+		gen.Seed = nil
+	}
+	if gen.PresencePenalty != nil && unsupported("presence_penalty", "sampling.presence_penalty.supported") {
+		gen.PresencePenalty = nil
+	}
+	if gen.FrequencyPenalty != nil && unsupported("frequency_penalty", "sampling.frequency_penalty.supported") {
+		gen.FrequencyPenalty = nil
+	}
 }
 
 func isCapabilityFalse(contract capability.Contract, path string) bool {

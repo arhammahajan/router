@@ -220,6 +220,7 @@ func DecodeGeminiResponseWithPolicy(raw []byte, lim Limits, allowDrop bool) (Res
 				return Response{}, rerr
 			}
 			resp.IDOrigin = idOrigin
+			resp.Lossy = allowDrop
 			resp.ModelOrigin = modelOrigin
 			return resp, nil
 		}
@@ -338,6 +339,7 @@ func DecodeGeminiResponseWithPolicy(raw []byte, lim Limits, allowDrop bool) (Res
 		return Response{}, rerr
 	}
 	resp.IDOrigin = idOrigin
+	resp.Lossy = allowDrop
 	resp.ModelOrigin = modelOrigin
 	resp.RouterMintedCalls = mintedCalls
 	return resp, nil

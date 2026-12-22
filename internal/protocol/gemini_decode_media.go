@@ -4,6 +4,7 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // gdecValidateInlineMedia validates user inlineData before loss policy or
@@ -66,4 +67,60 @@ func gdecValidateInlineMedia(path string, raw json.RawMessage, lim Limits) (bloc
 		return &ContentBlock{Kind: ContentKindFile, File: FileContent{MIME: mime, Data: data, Filename: filename}}, named, filenameFallback, nil
 	}
 	return nil, named, false, nil
+}
+
+// gdecRemoteFile reads a fileData part naming a public image or PDF URL. A
+// nil block is a reference only Gemini can read (Files API, Cloud Storage,
+// YouTube) or a type nothing here bridges.
+func gdecRemoteFile(path string, raw json.RawMessage) (*ContentBlock, *RouterError) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return nil, invalidContent("'%s' must be an object", path)
+	}
+	obj, rerr := gdecObject(m, map[string]bool{"mimeType": true, "fileUri": true, "fileURI": true, "displayName": true}, path)
+	if rerr != nil {
+		return nil, rerr
+	}
+	mime, rerr := optionalString(path, obj, "mimeType")
+	if rerr != nil {
+		return nil, rerr
+	}
+	ref, rerr := optionalString(path, obj, "fileUri")
+	if rerr != nil {
+		return nil, rerr
+	}
+	if ref == "" {
+		if ref, rerr = optionalString(path, obj, "fileURI"); rerr != nil {
+			return nil, rerr
+		}
+	}
+	if !isRemoteMediaURL(ref) || strings.Contains(ref, "generativelanguage.googleapis.com/") {
+		return nil, nil
+	}
+	switch mime = strings.ToLower(mime); {
+	case imageAllow[mime]:
+		return &ContentBlock{Kind: ContentKindImage, Image: ImageContent{URL: ref}}, nil
+	case mime == pdfMIME:
+		return &ContentBlock{Kind: ContentKindFile, File: FileContent{MIME: pdfMIME, URL: ref}}, nil
+	}
+	return nil, nil
+}
+
+// gdecFunctionResponseMedia validates one functionResponse part and returns
+// its media, or nil for a well-formed part nothing here bridges.
+func gdecFunctionResponseMedia(path string, raw json.RawMessage, lim Limits) (*ContentBlock, *RouterError) {
+	if rerr := gdecValidateFunctionResponsePart(path, raw); rerr != nil {
+		return nil, rerr
+	}
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &m)
+	part, rerr := gdecObject(m, gdecFunctionResponsePartKeys(), path)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if v, ok := part["fileData"]; ok && !isNull(v) {
+		return gdecRemoteFile(path+".fileData", v)
+	}
+	block, _, _, rerr := gdecValidateInlineMedia(path, part["inlineData"], lim)
+	return block, rerr
 }

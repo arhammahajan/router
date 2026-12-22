@@ -101,31 +101,6 @@ func TestRRDecodeMalformedBothModesPreIO(t *testing.T) {
 	}
 }
 
-func TestRRDecodeConflictPreIOBothModes(t *testing.T) {
-	raw := `{"model":"m","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"medium","extra_body":{"thinking":{"type":"enabled","budget_tokens":100}}}`
-	_, losses, rerr := DecodeChatForResponses([]byte(raw), DefaultLimits())
-	if rerr == nil || rerr.Status != 400 || rerr.Code != CodeInvalidGeneration {
-		t.Fatalf("conflict must 400 invalid_generation_parameter: %v losses=%v", rerr, losses)
-	}
-	if !strings.Contains(rerr.Msg, "reasoning_effort") {
-		t.Fatalf("conflict must name origin: %v", rerr.Msg)
-	}
-	// Thinking alone stays a diagnosed loss (not 400).
-	_, losses, rerr = DecodeChatForResponses([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"extra_body":{"thinking":{"type":"enabled","budget_tokens":100}}}`), DefaultLimits())
-	if rerr != nil {
-		t.Fatalf("thinking alone must not 400: %v", rerr)
-	}
-	found := false
-	for _, l := range losses {
-		if l.Field == "extra_body.thinking" && l.Action == "dropped" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("thinking alone must stay diagnosed loss: %v", losses)
-	}
-}
-
 func TestRRPlannerSupportedFalseNoneExact(t *testing.T) {
 	c := capability.Empty("openai-responses")
 	rrPutVal(t, &c, "reasoning.supported", capability.BoolValue(false))

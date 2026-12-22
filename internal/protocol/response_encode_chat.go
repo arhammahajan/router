@@ -43,6 +43,7 @@ import (
 // EncodeChatResponse renders a source-validated canonical Response as a
 // Chat Completions response for the public model name.
 func EncodeChatResponse(resp Response, publicModel string) ([]byte, *RouterError) {
+	resp = fitResponse(resp, DialectChat)
 	if rerr := CheckRepresentable(resp, DialectChat); rerr != nil {
 		return nil, rerr
 	}

@@ -444,7 +444,7 @@ func buildSnapshot(static *Snapshot, trusted map[string]*config.Provider, order 
 			return nil, errLlamaEntry("llama layer: unknown provider")
 		}
 		cp := copyProvider(p)
-		kind, resolvedRT, supported := resolveLocalProvider(p.Kind, snap.Runtime)
+		kind, resolvedRT, supported := resolveLocalProvider(p, snap.Runtime)
 		cp.Kind = kind
 		cp.SupportedDialects = supported
 		s.providers[name] = cp
@@ -682,23 +682,27 @@ func errLlamaEntry(msg string) error { return &catalogEntryError{msg} }
 // always bind their respective kinds even before live probe;
 // [providers.llama_cpp] servers bind KindUnobserved (openai-chat only) until a
 // live /props probe resolves them to KindLlamaCpp, KindStrata, or KindBasalt.
-func resolveLocalProvider(trustedKind string, rt capability.LocalRuntime) (string, capability.LocalRuntime, []string) {
-	if trustedKind == provider.KindStrata {
-		return provider.KindStrata, capability.RuntimeStrata, []string{config.DialectOpenAIChat, config.DialectAnthropic}
+func resolveLocalProvider(trusted *config.Provider, rt capability.LocalRuntime) (string, capability.LocalRuntime, []string) {
+	dialects := []string{config.DialectOpenAIChat, config.DialectAnthropic}
+	if trusted.NativeResponses {
+		dialects = []string{config.DialectOpenAIChat, config.DialectOpenAIResponses, config.DialectAnthropic}
 	}
-	if trustedKind == provider.KindBasalt {
-		return provider.KindBasalt, capability.RuntimeBasalt, []string{config.DialectOpenAIChat, config.DialectOpenAIResponses, config.DialectAnthropic}
-	}
-	if trustedKind == provider.KindLlamaSwap {
-		return provider.KindLlamaSwap, capability.RuntimeLlamaCpp, []string{config.DialectOpenAIChat, config.DialectAnthropic}
+	switch trusted.Kind {
+	case provider.KindStrata:
+		return provider.KindStrata, capability.RuntimeStrata, dialects
+	case provider.KindBasalt:
+		return provider.KindBasalt, capability.RuntimeBasalt, dialects
+	case provider.KindLlamaSwap:
+		return provider.KindLlamaSwap, capability.RuntimeLlamaCpp, dialects
 	}
 	switch rt {
 	case capability.RuntimeStrata:
-		return provider.KindStrata, capability.RuntimeStrata, []string{config.DialectOpenAIChat, config.DialectAnthropic}
+		return provider.KindStrata, capability.RuntimeStrata, dialects
 	case capability.RuntimeBasalt:
+		// A probed Basalt server is known to implement Responses.
 		return provider.KindBasalt, capability.RuntimeBasalt, []string{config.DialectOpenAIChat, config.DialectOpenAIResponses, config.DialectAnthropic}
 	case capability.RuntimeLlamaCpp:
-		return provider.KindLlamaCpp, capability.RuntimeLlamaCpp, []string{config.DialectOpenAIChat, config.DialectAnthropic}
+		return provider.KindLlamaCpp, capability.RuntimeLlamaCpp, dialects
 	default:
 		return provider.KindUnobserved, capability.RuntimeUnobserved, []string{config.DialectOpenAIChat}
 	}

@@ -77,7 +77,11 @@ func nonEmptyLines(s string) []string {
 
 func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 	const (
-		responses404 = `{"error":{"code":"not_found","message":"Not implemented in this build: no Responses subresources","param":null,"type":"invalid_request_error"}}`
+		noAccount    = "No provider offers this API through the router. Set account_apis = true on the provider that should."
+		responses404 = `{"error":{"code":"account_api_unavailable","message":"` + noAccount + `","param":null,"type":"invalid_request_error"}}`
+		batches404   = `{"error":{"message":"` + noAccount + `","type":"not_found_error"},"type":"error"}`
+		noModel404   = `{"error":{"code":"model_not_found","message":"Model \"absent\" is not served by this router","param":null,"type":"invalid_request_error"}}`
+		resource404  = `{"error":{"code":404,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"router","reason":"ACCOUNT_API_UNAVAILABLE"}],"message":"` + noAccount + `","status":"NOT_FOUND"}}`
 		anthropic404 = `{"error":{"message":"Not implemented in this build","type":"not_found_error"},"type":"error"}`
 		chat404      = `{"error":{"code":"not_found","message":"Not implemented in this build (milestone 2: Chat ingress only)","param":null,"type":"invalid_request_error"}}`
 		gemini404    = `{"error":{"code":404,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"router","reason":"MODEL_NOT_FOUND"}],"message":"Unknown route or unsupported Gemini method; generateContent and streamGenerateContent are supported","status":"NOT_FOUND"}}`
@@ -93,6 +97,7 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 		wantBody     string
 		wantLogLine  string
 		wantGeminiRt bool
+		body         string // default {"secret":"DO_NOT_LOG"}
 	}{
 		{
 			name:        "responses compact",
@@ -100,8 +105,9 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1/responses/compact",
 			ua:          "codex-cli/0.48.0 (linux)",
 			wantStatus:  404,
-			wantBody:    responses404,
+			wantBody:    noModel404,
 			wantLogLine: `unsupported_endpoint method=POST path=/v1/responses/compact status=404 client="codex-cli 0.48.0"`,
+			body:        `{"model":"absent","secret":"DO_NOT_LOG"}`,
 		},
 		{
 			name:        "responses id cancel",
@@ -127,7 +133,7 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1/messages/batches",
 			ua:          "claude-code/2.0",
 			wantStatus:  404,
-			wantBody:    anthropic404,
+			wantBody:    batches404,
 			wantLogLine: `unsupported_endpoint method=POST path=/v1/messages/batches status=404 client="claude-code 2.0"`,
 		},
 		{
@@ -145,8 +151,9 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1/embeddings",
 			ua:          "test-client/1.0",
 			wantStatus:  404,
-			wantBody:    chat404,
+			wantBody:    noModel404,
 			wantLogLine: `unsupported_endpoint method=POST path=/v1/embeddings status=404 client="test-client 1.0"`,
+			body:        `{"model":"absent","secret":"DO_NOT_LOG"}`,
 		},
 		{
 			name:        "images generations catch-all",
@@ -154,8 +161,9 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1/images/generations",
 			ua:          "test-client/1.0",
 			wantStatus:  404,
-			wantBody:    chat404,
+			wantBody:    noModel404,
 			wantLogLine: `unsupported_endpoint method=POST path=/v1/images/generations status=404 client="test-client 1.0"`,
+			body:        `{"model":"absent","secret":"DO_NOT_LOG"}`,
 		},
 		{
 			name:        "audio speech catch-all",
@@ -163,8 +171,9 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1/audio/speech",
 			ua:          "test-client/1.0",
 			wantStatus:  404,
-			wantBody:    chat404,
+			wantBody:    noModel404,
 			wantLogLine: `unsupported_endpoint method=POST path=/v1/audio/speech status=404 client="test-client 1.0"`,
+			body:        `{"model":"absent","secret":"DO_NOT_LOG"}`,
 		},
 		{
 			name:        "files catch-all",
@@ -172,7 +181,7 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1/files",
 			ua:          "test-client/1.0",
 			wantStatus:  404,
-			wantBody:    chat404,
+			wantBody:    responses404,
 			wantLogLine: `unsupported_endpoint method=POST path=/v1/files status=404 client="test-client 1.0"`,
 		},
 		{
@@ -181,7 +190,7 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1/batches",
 			ua:          "test-client/1.0",
 			wantStatus:  404,
-			wantBody:    chat404,
+			wantBody:    responses404,
 			wantLogLine: `unsupported_endpoint method=POST path=/v1/batches status=404 client="test-client 1.0"`,
 		},
 		{
@@ -190,7 +199,7 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1/fine_tuning/jobs",
 			ua:          "test-client/1.0",
 			wantStatus:  404,
-			wantBody:    chat404,
+			wantBody:    responses404,
 			wantLogLine: `unsupported_endpoint method=POST path=/v1/fine_tuning/jobs status=404 client="test-client 1.0"`,
 		},
 		{
@@ -199,8 +208,9 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1/moderations",
 			ua:          "test-client/1.0",
 			wantStatus:  404,
-			wantBody:    chat404,
+			wantBody:    noModel404,
 			wantLogLine: `unsupported_endpoint method=POST path=/v1/moderations status=404 client="test-client 1.0"`,
+			body:        `{"model":"absent","secret":"DO_NOT_LOG"}`,
 		},
 		{
 			name:        "conversations catch-all",
@@ -208,17 +218,17 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1/conversations",
 			ua:          "test-client/1.0",
 			wantStatus:  404,
-			wantBody:    chat404,
+			wantBody:    responses404,
 			wantLogLine: `unsupported_endpoint method=POST path=/v1/conversations status=404 client="test-client 1.0"`,
 		},
 		{
 			name:        "vertex ai catch-all",
 			method:      http.MethodPost,
-			target:      "/v1/projects/secret-proj/locations/us-central1/publishers/google/models/gemini-2.5:generateContent",
+			target:      "/v1/projects/secret-proj/locations/us-central1/publishers/meta/models/llama:predict",
 			ua:          "gcloud/1.0",
 			wantStatus:  404,
-			wantBody:    chat404,
-			wantLogLine: `unsupported_endpoint method=POST path=/v1/{id}/{id}/{id}/{id}/{id}/{id}/models/... status=404 client="gcloud 1.0"`,
+			wantBody:    `{"error":{"code":404,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"router","reason":"UNKNOWN_ROUTE"}],"message":"Unknown Vertex AI route; google and anthropic publisher models are supported","status":"NOT_FOUND"}}`,
+			wantLogLine: `unsupported_endpoint method=POST path=/v1/projects/{id}/locations/{id}/publishers/{id}/models/... status=404 client="gcloud 1.0"`,
 		},
 		{
 			name:        "nativeNotFound v1beta cachedContents",
@@ -226,7 +236,7 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:      "/v1beta/cachedContents/secret_id",
 			ua:          "google-genai/1.0",
 			wantStatus:  404,
-			wantBody:    gemini404,
+			wantBody:    resource404,
 			wantLogLine: `unsupported_endpoint method=GET path=/v1beta/cachedContents/{id} status=404 client="google-genai 1.0"`,
 		},
 		{
@@ -235,19 +245,19 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			target:       "/v1beta/models/gemini-2.5-flash:bidiGenerateContent?key=SECRETKEY",
 			ua:           "google-genai/1.0",
 			wantStatus:   501,
-			wantBody:     `{"error":{"code":501,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"router","reason":"UNIMPLEMENTED_METHOD"}],"message":"Method bidiGenerateContent is not implemented by this router; generateContent and streamGenerateContent are supported","status":"UNIMPLEMENTED"}}`,
+			wantBody:     `{"error":{"code":501,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"router","reason":"UNIMPLEMENTED_METHOD"}],"message":"bidiGenerateContent is a WebSocket method; connect to /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent","status":"UNIMPLEMENTED"}}`,
 			wantLogLine:  `unsupported_endpoint method=POST path=/v1beta/models/{id}:bidiGenerateContent status=501 client="google-genai 1.0"`,
 			wantGeminiRt: true,
 		},
 		{
-			name:         "gemini known unsupported 501 embedContent",
+			name:         "gemini embedContent without a route",
 			method:       http.MethodPost,
 			target:       "/v1beta/models/text-embedding-004:embedContent?key=SECRETKEY",
 			ua:           "google-genai/1.0",
-			wantStatus:   501,
-			wantBody:     `{"error":{"code":501,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"router","reason":"UNIMPLEMENTED_METHOD"}],"message":"Method embedContent is not implemented by this router; generateContent and streamGenerateContent are supported","status":"UNIMPLEMENTED"}}`,
-			wantLogLine:  `unsupported_endpoint method=POST path=/v1beta/models/{id}:embedContent status=501 client="google-genai 1.0"`,
-			wantGeminiRt: true,
+			wantStatus:   404,
+			wantBody:     `{"error":{"code":404,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"router","reason":"MODEL_NOT_FOUND"}],"message":"Model \"text-embedding-004\" is not served by this router","status":"NOT_FOUND"}}`,
+			wantLogLine:  `unsupported_endpoint method=POST path=/v1beta/models/{id}:embedContent status=404 client="google-genai 1.0"`,
+			wantGeminiRt: false,
 		},
 		{
 			name:         "gemini unknown method 404",
@@ -269,16 +279,6 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			wantLogLine:  `unsupported_endpoint method=POST path=/v1beta/models/{id} status=404 client="google-genai 1.0"`,
 			wantGeminiRt: true,
 		},
-		{
-			name:         "gemini GET unknown route 404 via serveGeminiGetDispatch",
-			method:       http.MethodGet,
-			target:       "/v1/models/gemini-2.5-flash",
-			ua:           "google-genai/1.0",
-			wantStatus:   404,
-			wantBody:     geminiUnk404,
-			wantLogLine:  `unsupported_endpoint method=GET path=/v1/models/{id} status=404 client="google-genai 1.0"`,
-			wantGeminiRt: true,
-		},
 	}
 
 	for _, tc := range cases {
@@ -286,7 +286,11 @@ func TestUnsupportedEndpointHandlersAndResponses(t *testing.T) {
 			s := newUnsupportedLogTestServer(t, "")
 			buf := captureLogOutput(t)
 
-			req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(`{"secret":"DO_NOT_LOG"}`))
+			body := tc.body
+			if body == "" {
+				body = `{"secret":"DO_NOT_LOG"}`
+			}
+			req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(body))
 			if tc.ua != "" {
 				req.Header.Set("User-Agent", tc.ua)
 			}

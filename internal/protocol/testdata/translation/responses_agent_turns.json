@@ -1,0 +1,139 @@
+{
+  "source": "responses",
+  "request": {
+    "model": "m",
+    "tools": [
+      {
+        "type": "function",
+        "name": "read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        "strict": false
+      }
+    ],
+    "reasoning": {
+      "effort": "low",
+      "summary": "auto"
+    },
+    "input": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "start"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/png;base64,iVBORw0KGgo=",
+            "detail": "low"
+          },
+          {
+            "type": "input_file",
+            "filename": "spec.pdf",
+            "file_data": "data:application/pdf;base64,JVBERi0xLjQK"
+          },
+          {
+            "type": "input_file",
+            "file_url": "https://example.com/b.pdf"
+          }
+        ]
+      },
+      {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [
+          {
+            "type": "summary_text",
+            "text": "private"
+          }
+        ],
+        "encrypted_content": "abc"
+      },
+      {
+        "type": "message",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "Looking.",
+            "annotations": [
+              {
+                "type": "url_citation",
+                "url": "https://example.com"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "id": "fc_c1",
+        "call_id": "c1",
+        "name": "read",
+        "arguments": "{\"path\": \"c1\"}"
+      },
+      {
+        "type": "function_call",
+        "id": "fc_c2",
+        "call_id": "c2",
+        "name": "read",
+        "arguments": "{\"path\": \"c2\"}",
+        "caller": {
+          "type": "direct"
+        }
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "c1",
+        "output": "one"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "c2",
+        "output": [
+          {
+            "type": "input_text",
+            "text": "two"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/png;base64,iVBORw0KGgo="
+          }
+        ]
+      },
+      {
+        "type": "web_search_call",
+        "id": "ws_1",
+        "status": "completed",
+        "action": {
+          "type": "search",
+          "query": "q"
+        }
+      },
+      {
+        "type": "message",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "refusal",
+            "refusal": "No."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "again"
+      }
+    ]
+  }
+}

@@ -289,11 +289,18 @@ func TestRRWireMalformedConflictBothModesPreIO(t *testing.T) {
 		before := rrCalls(h)
 		status, _, data := rrPost(t, h.router.URL+"/v1/chat/completions",
 			`{"model":"`+model+`","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"medium","extra_body":{"thinking":{"type":"enabled","budget_tokens":100}}}`)
-		if status != 400 || !strings.Contains(string(data), "reasoning_effort") {
-			t.Fatalf("conflict %s must 400 with origin, got %d %s", model, status, data)
+		// Effort wins; the thinking object is a diagnosed loss.
+		if model == "bridge-chat-lossy" {
+			if status != 200 {
+				t.Fatalf("lossy must keep the effort, got %d %s", status, data)
+			}
+			continue
+		}
+		if status != 400 || !strings.Contains(string(data), "extra_body.thinking") {
+			t.Fatalf("strict must refuse the thinking object, got %d %s", status, data)
 		}
 		if got := rrCalls(h); got != before {
-			t.Fatalf("conflict must not touch upstream")
+			t.Fatalf("a refusal must not touch upstream")
 		}
 	}
 }

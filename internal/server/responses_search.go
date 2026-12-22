@@ -63,7 +63,8 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 		return true, rerr.Status
 	}
 	observeRequestParams(r.Context(), report)
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := newLossReport(kept)
+	defer loss.trailer(w)
 	url, rerr := transport.GenerationEndpoint(p, dest)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
@@ -90,8 +91,12 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 	}
 	if res1.Stream != nil {
 		res1.Stream.Close()
+		res1.Stream = nil
 	}
-	resp1, rerr := protocol.DecodeChatResponse(res1.Body, lim)
+	if p.IsLossy() {
+		loss.relax(dest, res1, lim)
+	}
+	resp1, rerr := protocol.DecodeChatResponseWithPolicy(res1.Body, lim, p.IsLossy())
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return true, rerr.Status
@@ -110,7 +115,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 				// typed first answer via typed events through the
 				// existing lifecycle/Responses encoder. No fabricated
 				// upstream SSE and no second model call.
-				return true, s.streamSearchNoCall(w, r, resp1, model.Name, lossHeader, res1.Header)
+				return true, s.streamSearchNoCall(w, r, resp1, model.Name, loss, res1.Header)
 			}
 			translated, rerr := protocol.EncodeResponsesResponse(resp1, model.Name)
 			if rerr != nil {
@@ -124,9 +129,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 			}
 			forwardRetryHints(w, res1.Header)
 			w.Header().Set("Content-Type", "application/json")
-			if lossHeader != "" {
-				w.Header().Set("X-Model-Router-Loss", lossHeader)
-			}
+			loss.set(w)
 			s.writeJSON(w, 200, enriched)
 			return true, 200
 		}
@@ -219,12 +222,15 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 			return true, rerr.Status
 		}
 		defer res2.Stream.Close()
+		if p.IsLossy() {
+			loss.relax(dest, res2, lim)
+		}
 		enc := protocol.NewResponsesEventEncoder(model.Name, lim)
 		enc.SetSearchPrelude(trace, resp1.Usage, gen.MaxTokens)
-		return true, s.copyResponsesStream(w, r, res2, model.Name, lossHeader, searchSourceToolsRaw(), searchSourceChoiceRaw(),
+		return true, s.copyResponsesStream(w, r, res2, model.Name, loss, searchSourceToolsRaw(), searchSourceChoiceRaw(),
 			func(src io.Reader, dst io.Writer, flush func()) *protocol.RouterError {
 				frames := protocol.NewSSEFrameReader(src, lim)
-				dec := protocol.NewChatStreamDecoder(lim)
+				dec := protocol.NewChatStreamDecoderWithPolicy(lim, p.IsLossy())
 				dec.SetStripLlamaSwapLoadingState(p.Kind == provider.KindLlamaSwap)
 				return protocol.TranslateStream(frames, dec, enc, dst, flush, lim, protocol.DialectChat)
 			})
@@ -240,8 +246,12 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 	}
 	if res2.Stream != nil {
 		res2.Stream.Close()
+		res2.Stream = nil
 	}
-	resp2, rerr := protocol.DecodeChatResponse(res2.Body, lim)
+	if p.IsLossy() {
+		loss.relax(dest, res2, lim)
+	}
+	resp2, rerr := protocol.DecodeChatResponseWithPolicy(res2.Body, lim, p.IsLossy())
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return true, rerr.Status
@@ -273,9 +283,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 	}
 	forwardRetryHints(w, res2.Header)
 	w.Header().Set("Content-Type", "application/json")
-	if lossHeader != "" {
-		w.Header().Set("X-Model-Router-Loss", lossHeader)
-	}
+	loss.set(w)
 	s.writeJSON(w, 200, enriched)
 	return true, 200
 }
@@ -285,7 +293,7 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 // fabricated and no second model call runs. Commitment mirrors the
 // ordinary stream: pre-commit failures are HTTP errors, post-commit
 // failures emit one response.failed with no success.
-func (s *Server) streamSearchNoCall(w http.ResponseWriter, r *http.Request, resp protocol.Response, publicModel, lossHeader string, retryHeader http.Header) int {
+func (s *Server) streamSearchNoCall(w http.ResponseWriter, r *http.Request, resp protocol.Response, publicModel string, loss *lossReport, retryHeader http.Header) int {
 	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	rc := http.NewResponseController(w)
 	if timeout > 0 {
@@ -293,7 +301,7 @@ func (s *Server) streamSearchNoCall(w http.ResponseWriter, r *http.Request, resp
 	}
 	committer := &responsesStreamCommitter{
 		w: w, rc: rc, timeout: timeout,
-		lossHeader: lossHeader, retryHeader: retryHeader,
+		loss: loss, retryHeader: retryHeader,
 	}
 	lim := protocol.DefaultLimits()
 	toolsRaw, choiceRaw := searchSourceToolsRaw(), searchSourceChoiceRaw()

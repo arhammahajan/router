@@ -111,16 +111,6 @@ func TestGeminiDecodeRolesAndInterleaving(t *testing.T) {
 	}
 	expectGemini400(t, `{"contents":[{"role":"assistant","parts":[{"text":"hi"}]}]}`, false)
 	expectGemini400(t, `{"contents":[]}`, false)
-	// Mixed order inside one content is refused, not reordered.
-	expectGemini400(t, `{"contents":[
-		{"role":"model","parts":[
-			{"text":"a"},
-			{"functionCall":{"name":"f","args":{}}},
-			{"text":"b"}]},
-		{"role":"user","parts":[{"functionResponse":{"name":"f","response":{}}}]}]}`, false)
-	expectGemini400(t, `{"contents":[
-		{"role":"model","parts":[{"functionCall":{"name":"f","args":{}}}]},
-		{"role":"user","parts":[{"text":"t"},{"functionResponse":{"name":"f","response":{}}}]}]}`, false)
 }
 
 func TestGeminiDecodeFunctionRoundTrip(t *testing.T) {
@@ -227,7 +217,7 @@ func TestGeminiDecodeLosses(t *testing.T) {
 	for _, l := range losses {
 		fields[l.Field] = true
 	}
-	for _, want := range []string{"generationConfig.topK", "generationConfig.seed",
+	for _, want := range []string{"generationConfig.topK",
 		"generationConfig.candidateCount", "generationConfig.responseLogprobs",
 		"generationConfig.speechConfig",
 		"safetySettings", "labels", "serviceTier", "store",
@@ -264,4 +254,17 @@ func TestGeminiDecodeParametersJsonSchemaExact(t *testing.T) {
 	if !strings.Contains(string(wire), "9007199254740993") {
 		t.Fatalf("schema number lost: %s", wire)
 	}
+}
+
+func TestGeminiDecodeStreamedCallArgumentsFlag(t *testing.T) {
+	body := func(v string) string {
+		return `{"contents":[{"parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[{"name":"f"}]}],
+			"toolConfig":{"functionCallingConfig":{"mode":"AUTO","streamFunctionCallArguments":` + v + `}}}`
+	}
+	mustGeminiDecode(t, body("false"), true)
+	losses := mustGeminiDecodeLossy(t, body("true"))
+	if len(losses) != 1 || losses[0].Field != "toolConfig.functionCallingConfig.streamFunctionCallArguments" {
+		t.Fatalf("losses = %v", losses)
+	}
+	expectGemini400(t, body(`"yes"`), true)
 }

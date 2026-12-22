@@ -87,7 +87,8 @@ func (s *Server) serveChatToResponses(w http.ResponseWriter, r *http.Request, p 
 			res.Stream.Close()
 		}
 	}()
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := relaxUpstream(p, dest, res, kept, lim)
+	defer loss.trailer(w)
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateResponsesJSONToChatWithPlanAndPolicy(res.Body, model.Name, lim, gen.ToolPlan, p.IsLossy())
 		if rerr != nil {
@@ -97,13 +98,11 @@ func (s *Server) serveChatToResponses(w http.ResponseWriter, r *http.Request, p 
 		}
 		forwardRetryHints(w, res.Header)
 		w.Header().Set("Content-Type", "application/json")
-		if lossHeader != "" {
-			w.Header().Set("X-Model-Router-Loss", lossHeader)
-		}
+		loss.set(w)
 		s.writeJSON(w, 200, translated)
 		return 200
 	}
-	return s.copyChatToResponsesStream(w, r, res, model.Name, gen.StreamIncludeUsage, lossHeader, gen.ToolPlan, p.IsLossy())
+	return s.copyChatToResponsesStream(w, r, res, model.Name, gen.StreamIncludeUsage, loss, gen.ToolPlan, p.IsLossy())
 }
 
 // chatDownstreamCommitter is a minimal explicit lazy writer/commit wrapper
@@ -117,7 +116,7 @@ type chatDownstreamCommitter struct {
 	w           http.ResponseWriter
 	rc          *http.ResponseController
 	timeout     time.Duration
-	lossHeader  string
+	loss        *lossReport
 	retryHeader http.Header
 	probe       *telemetry.RequestProbe
 	committed   bool
@@ -135,9 +134,7 @@ func (c *chatDownstreamCommitter) Write(p []byte) (int, error) {
 	if !c.committed {
 		c.w.Header().Set("Content-Type", "text/event-stream")
 		c.w.Header().Set("Cache-Control", "no-cache")
-		if c.lossHeader != "" {
-			c.w.Header().Set("X-Model-Router-Loss", c.lossHeader)
-		}
+		c.loss.set(c.w)
 		forwardRetryHints(c.w, c.retryHeader)
 		c.w.WriteHeader(200)
 		c.committed = true
@@ -158,7 +155,7 @@ func (c *chatDownstreamCommitter) Write(p []byte) (int, error) {
 // writes. It never buffers the whole generation and never repairs/retries.
 // Post-commit failures terminate the stream without [DONE]; the translator
 // emits only reviewed Chat chunks, so the boundary adds no error frame.
-func (s *Server) copyChatToResponsesStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, includeUsage bool, lossHeader string, plan *protocol.ToolPlan, allowPrivateDrop bool) int {
+func (s *Server) copyChatToResponsesStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, includeUsage bool, loss *lossReport, plan *protocol.ToolPlan, allowPrivateDrop bool) int {
 	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	rc := http.NewResponseController(w)
 	// The write deadline always resets for keep-alive reuse.
@@ -167,7 +164,7 @@ func (s *Server) copyChatToResponsesStream(w http.ResponseWriter, r *http.Reques
 	}
 	committer := &chatDownstreamCommitter{
 		w: w, rc: rc, timeout: timeout,
-		lossHeader: lossHeader, retryHeader: res.Header,
+		loss: loss, retryHeader: res.Header,
 		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}

@@ -100,7 +100,8 @@ func (s *Server) serveResponsesTranslated(w http.ResponseWriter, r *http.Request
 			res.Stream.Close()
 		}
 	}()
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := relaxUpstream(p, dest, res, kept, lim)
+	defer loss.trailer(w)
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateChatJSONToResponsesWithPlanAndPolicy(res.Body, model.Name, lim, gen.ToolPlan, p.IsLossy())
 		if rerr != nil {
@@ -115,13 +116,11 @@ func (s *Server) serveResponsesTranslated(w http.ResponseWriter, r *http.Request
 		}
 		forwardRetryHints(w, res.Header)
 		w.Header().Set("Content-Type", "application/json")
-		if lossHeader != "" {
-			w.Header().Set("X-Model-Router-Loss", lossHeader)
-		}
+		loss.set(w)
 		s.writeJSON(w, 200, enriched)
 		return 200
 	}
-	return s.copyResponsesTranslatedStream(w, r, res, model.Name, lossHeader, gen, p.IsLossy(), p.Kind == provider.KindLlamaSwap)
+	return s.copyResponsesTranslatedStream(w, r, res, model.Name, loss, gen, p.IsLossy(), p.Kind == provider.KindLlamaSwap)
 }
 
 // responsesStreamCommitter is a minimal explicit lazy writer/commit wrapper
@@ -141,7 +140,7 @@ type responsesStreamCommitter struct {
 	w           http.ResponseWriter
 	rc          *http.ResponseController
 	timeout     time.Duration
-	lossHeader  string
+	loss        *lossReport
 	retryHeader http.Header
 	probe       *telemetry.RequestProbe
 	committed   bool
@@ -162,9 +161,7 @@ func (c *responsesStreamCommitter) Write(p []byte) (int, error) {
 	if !c.committed {
 		c.w.Header().Set("Content-Type", "text/event-stream")
 		c.w.Header().Set("Cache-Control", "no-cache")
-		if c.lossHeader != "" {
-			c.w.Header().Set("X-Model-Router-Loss", c.lossHeader)
-		}
+		c.loss.set(c.w)
 		forwardRetryHints(c.w, c.retryHeader)
 		c.w.WriteHeader(200)
 		c.committed = true
@@ -438,13 +435,13 @@ func enrichResponsesFrame(frame []byte, toolsRaw, choiceRaw json.RawMessage, max
 // copyResponsesTranslatedStream translates an upstream Chat SSE stream into
 // Responses SSE with commitment awareness and bounded downstream writes. It
 // never buffers the whole generation and never repairs/retries.
-func (s *Server) copyResponsesTranslatedStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel, lossHeader string, gen *protocol.Generation, allowPrivateDrop, stripLlamaSwapLoading bool) int {
+func (s *Server) copyResponsesTranslatedStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, loss *lossReport, gen *protocol.Generation, allowPrivateDrop, stripLlamaSwapLoading bool) int {
 	tr := &protocol.ChatToResponsesSSETranslator{PublicModel: publicModel, Limits: protocol.DefaultLimits(), Plan: gen.ToolPlan, AllowPrivateReasoningDrop: allowPrivateDrop, StripLlamaSwapLoadingState: stripLlamaSwapLoading}
 	toolsRaw, choiceRaw := responsesRequestEcho(gen)
-	return s.copyResponsesStream(w, r, res, publicModel, lossHeader, toolsRaw, choiceRaw, tr.Translate)
+	return s.copyResponsesStream(w, r, res, publicModel, loss, toolsRaw, choiceRaw, tr.Translate)
 }
 
-func (s *Server) copyResponsesStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel, lossHeader string, toolsRaw, choiceRaw json.RawMessage, translate func(io.Reader, io.Writer, func()) *protocol.RouterError) int {
+func (s *Server) copyResponsesStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, loss *lossReport, toolsRaw, choiceRaw json.RawMessage, translate func(io.Reader, io.Writer, func()) *protocol.RouterError) int {
 	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	rc := http.NewResponseController(w)
 	// The write deadline always resets for keep-alive reuse, including the
@@ -454,7 +451,7 @@ func (s *Server) copyResponsesStream(w http.ResponseWriter, r *http.Request, res
 	}
 	committer := &responsesStreamCommitter{
 		w: w, rc: rc, timeout: timeout,
-		lossHeader: lossHeader, retryHeader: res.Header,
+		loss: loss, retryHeader: res.Header,
 		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}

@@ -501,7 +501,8 @@ func (d *AnthropicStreamDecoder) handleStart(data string) ([]ResponseEvent, *Rou
 	}
 	d.started = true
 	return []ResponseEvent{ResponseStart{
-		ID: ResponseID(id), Model: model, Source: DialectAnthropic, InitialUsage: &initial,
+		Lossy: d.policy.AllowGatewayBillingDrop,
+		ID:    ResponseID(id), Model: model, Source: DialectAnthropic, InitialUsage: &initial,
 	}}, nil
 }
 

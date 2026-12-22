@@ -129,24 +129,6 @@ model = "x"
 	}
 }
 
-func TestCountTokensDialectGate(t *testing.T) {
-	body := `
-[server]
-auth_mode = "none"
-[providers.local]
-dialect = "openai-chat"
-base_url = "http://127.0.0.1:11434/v1"
-count_tokens = true
-[[models]]
-name = "m"
-provider = "local"
-model = "x"
-`
-	if _, err := Load(writeCfg(t, body)); err == nil {
-		t.Fatalf("expected count_tokens dialect rejection")
-	}
-}
-
 func TestExampleConfigLoads(t *testing.T) {
 	// The shipped example must load offline with dummy proxy credentials.
 	cfg, err := Load("../../config.example.toml")

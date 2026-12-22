@@ -66,6 +66,13 @@ var allowedUnsupportedPathSegments = map[string]bool{
 	"tunedModels":    true,
 	"cachedContents": true,
 	"interactions":   true,
+	"rerank":         true, "reranking": true, "variations": true,
+	"uploads": true, "upload": true, "download": true, "videos": true,
+	"containers": true, "evals": true, "skills": true, "sessions": true,
+	"client_secrets": true, "calls": true, "transcription_sessions": true,
+	"operations": true, "fileSearchStores": true, "ws": true,
+	"v1beta1": true, "projects": true, "locations": true, "publishers": true,
+	"google": true, "anthropic": true,
 }
 
 type unsupportedEndpointKey struct {
@@ -166,9 +173,14 @@ func normalizeUnsupportedMethod(method string) string {
 }
 
 func isAllowedGeminiMethod(method string) bool {
-	return knownUnsupportedGeminiMethods[method] ||
-		method == "generateContent" ||
-		method == "streamGenerateContent"
+	if _, relayed := geminiModelMethods[method]; relayed {
+		return true
+	}
+	switch method {
+	case "generateContent", "streamGenerateContent", "countTokens", "bidiGenerateContent":
+		return true
+	}
+	return false
 }
 
 // normalizeUnsupportedPath builds a safe, bounded path representation from
@@ -256,7 +268,7 @@ func normalizeUnsupportedSegment(seg string, allowGeminiMethod bool) string {
 			return normBase + ":{id}"
 		}
 	}
-	if allowedUnsupportedPathSegments[seg] || knownUnsupportedGeminiMethods[seg] {
+	if allowedUnsupportedPathSegments[seg] {
 		return seg
 	}
 	return "{id}"

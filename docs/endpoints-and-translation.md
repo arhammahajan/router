@@ -15,13 +15,14 @@ Gemini JSON-array stream completion waits for the closing bracket. SSE streams r
 | Endpoint | Behavior |
 | --- | --- |
 | `POST /v1/chat/completions`, `POST /chat/completions` | Accepts OpenAI Chat ingress. Routes natively when the upstream dialect matches, or translates to Anthropic, Responses, or Gemini according to ingress dispatch. |
-| `POST /v1/responses`, `POST /responses` | Accepts OpenAI Responses ingress. Routes as native passthrough with stateful-field passthrough and no conversation store, or translates to Chat, Anthropic, or Gemini. Other paths under `/v1/responses/` return HTTP 404 in the Responses error shape. |
-| `POST /v1/messages`, `POST /messages` | Accepts Anthropic ingress. Routes as native passthrough, or translates to Chat, Responses, or Gemini. Other paths under `/v1/messages/` return HTTP 404 in the Anthropic error shape. |
-| `POST /v1/messages/count_tokens`, `POST /messages/count_tokens` | Proxies Anthropic token-count requests natively on Anthropic routes, or translates them to OpenAI Responses (`/responses/input_tokens`) or Gemini (`:countTokens` with `generateContentRequest`) when both the route destination and provider `count_tokens` policy allow counting. Does not acquire a generation slot. Uses the provider's `strict`/`lossy` compatibility setting on translated routes, validates responses up to 64 KiB, and returns HTTP 400 with `count_tokens_unsupported` when disabled or targeting `openai-chat`. |
-| `POST /v1beta/models/{name}:generateContent`, `POST /v1beta/models/{name}:streamGenerateContent`, and the `/v1/`, versionless `/models/`, and `tunedModels` forms | Accepts Gemini ingress. Routes natively or translates to Chat, Responses, or Anthropic according to ingress dispatch. Reads the model and method from the URL, accepts only `?alt=sse`, `?alt=json`, and auth-only `?key=` query parameters, and rejects `model` and `stream` in the request body. Unknown methods return HTTP 404, and known unsupported methods return HTTP 501. Downstream framing follows the requested `alt` parameter. It sends `text/event-stream` for `alt=sse` and an incremental JSON array otherwise. Native passthrough preserves the upstream content type for both JSON-array and SSE streams. |
-| `GET /v1/models`, `GET /models` | Returns the header-authenticated canonical model list. Includes trusted `metadata.router` fields and preserves unrelated metadata. Omits aliases and disabled routes. Query keys do not authenticate this endpoint. |
+| `POST /v1/responses`, `POST /responses` | Accepts OpenAI Responses ingress. Routes as native passthrough, or translates to Chat, Anthropic, or Gemini. `previous_response_id` works on translated routes when the [response store](#stored-responses) is on. |
+| `POST /v1/messages`, `POST /messages` | Accepts Anthropic ingress. Routes as native passthrough, or translates to Chat, Responses, or Gemini. |
+| `POST /v1/messages/count_tokens`, `POST /v1/responses/input_tokens`, `POST /v1beta/models/{name}:countTokens` | Counts input tokens for any ingress, natively or translated. See [Token counting](#token-counting). |
+| `POST /v1beta/models/{name}:generateContent`, `POST /v1beta/models/{name}:streamGenerateContent`, and the `/v1/`, versionless `/models/`, and `tunedModels` forms | Accepts Gemini ingress. Routes natively or translates to Chat, Responses, or Anthropic according to ingress dispatch. Reads the model and method from the URL, accepts only `?alt=sse`, `?alt=json`, and auth-only `?key=` query parameters, and rejects `model` and `stream` in the request body. Unknown methods return HTTP 404. `:bidiGenerateContent` over plain HTTP returns HTTP 501 and names the WebSocket path. Downstream framing follows the requested `alt` parameter. It sends `text/event-stream` for `alt=sse` and an incremental JSON array otherwise. Native passthrough preserves the upstream content type for both JSON-array and SSE streams. |
+| `GET /v1/models`, `GET /models`, and `/{id}` under each | Returns the canonical model list, or one model, in OpenAI shape. Requests with an `anthropic-version` header also get the Anthropic members; requests with `x-goog-api-key` or `x-goog-api-client` get the Gemini shape. Includes trusted `metadata.router` fields. Omits aliases and disabled routes. Query keys do not authenticate these paths. |
 | `GET /muse-code/models`, `GET /v1/muse-code/models` | Returns the header-authenticated Muse projection with typed reasoning variants and display-limit defaults. Serves cached reads only. |
 | `GET /v1beta/models`, `GET /v1beta/models/{id}` | Serves Gemini model discovery with canonical resources, pagination, and known limits. Omits unknown limits. Authenticates with headers or `?key=`. |
+| Model endpoints, account resources, Vertex AI paths, and WebSockets | Relayed without translation. See [Relayed APIs](#relayed-apis). |
 | `GET /` | Returns the public Go executable name, build version, and endpoint index. |
 | `GET /livez`, `GET /health`, `GET /healthz` | Returns `{"status":"ok"}` with no network calls. |
 | `GET /readyz` | Returns HTTP 200 when at least one enabled named route exists, and HTTP 503 otherwise. Dynamic-only routes do not satisfy readiness. |
@@ -29,20 +30,83 @@ Gemini JSON-array stream completion waits for the closing bracket. SSE streams r
 | `GET /diagnostics/explain`, `POST /diagnostics/explain` | Authenticated read-only route and capability explanation (`RTR-1`): evaluates configured `[[routing.rules]]`, `[aliases]`, route resolution, native vs. translated mode, and effective capabilities with provenance sources against one pinned snapshot without credentials or request data in the output. |
 | Any other path | Returns HTTP 404 in the closest ingress error shape. Gemini-like paths use the `google.rpc.Status` shape. |
 
+## Relayed APIs
+
+The router relays these vendor APIs without interpreting them. It picks a provider, swaps the credentials, rewrites the model name, and copies bytes. The provider must speak the same vendor API. Only the listed paths are relayed.
+
+### Model endpoints
+
+The model in the body or path picks the provider, as it does for a generation. These are always available, under `/v1/` and without a prefix for the OpenAI paths:
+
+| API | Paths |
+| --- | --- |
+| OpenAI | `completions`, `embeddings`, `moderations`, `rerank`, `reranking`, `images/generations`, `images/edits`, `images/variations`, `audio/speech`, `audio/transcriptions`, `audio/translations`, `responses/compact` |
+| Gemini | `:embedContent`, `:batchEmbedContents`, `:asyncBatchEmbedContent`, `:countMessageTokens`, `:batchGenerateContent`, `:predict`, `:predictLongRunning`, `:generateAnswer`, and `POST /v1beta/interactions` |
+
+The model may sit in a JSON body or a multipart form. `responses/compact` needs a Responses upstream. All of them take a generation slot except embeddings, moderations, reranking, and the Gemini embedding, batch, and counting methods.
+
+### Account resources
+
+Files, batches, and stored objects belong to an upstream account, and may hold other clients' data. A provider serves them only with [`account_apis = true`](configuration.md#custom-provider-fields).
+
+| API | Paths |
+| --- | --- |
+| OpenAI | `files`, `uploads`, `batches`, `fine_tuning`, `vector_stores`, `conversations`, `videos`, `containers`, `assistants`, `threads`, `evals`, `skills`, `realtime/client_secrets`, `realtime/calls`, `realtime/sessions`, `realtime/transcription_sessions`, `chat/completions/{id}`, `responses/{id}` |
+| Anthropic | `/v1/messages/batches`; `/v1/files` and `/v1/skills` when `anthropic-version` is sent |
+| Gemini | `/v1beta/files`, `cachedContents`, `batches`, `operations`, `fileSearchStores`, `interactions`, plus the `/upload/v1beta/` and `/download/v1beta/` file paths |
+
+The router picks the provider in this order:
+
+1. The `X-Model-Router-Provider` request header.
+2. The model named in the body.
+3. The only provider of that vendor that opted in.
+
+With several candidates and no hint it returns HTTP 400 `provider_required`. With none it returns HTTP 404 `account_api_unavailable`. Every client key that can reach the router can reach these objects.
+
+### Vertex AI
+
+Vertex paths (`/v1/projects/.../publishers/google/models/{model}:{method}`, the `v1beta1` and `/publishers/` forms, and `publishers/anthropic` with `:rawPredict`, `:streamRawPredict`, and `count-tokens:rawPredict`) map onto the Gemini and Anthropic handlers, so they route and translate like any other request. A `gemini` provider may use a Vertex `base_url` ending in `/publishers/google`. The router does not mint Google access tokens; supply one as the credential.
+
+### WebSockets
+
+- `/v1/realtime?model=...` relays OpenAI Realtime to the provider of the named model.
+- `/ws/google.ai.generativelanguage.*.GenerativeService.BidiGenerateContent` relays Gemini Live. The model is named inside the socket, so the provider is picked like an account resource and needs `account_apis = true`. Use the upstream model ID: the router does not rewrite frames.
+
+## Token counting
+
+Every ingress can count against every upstream dialect. The request goes through the same translation as a generation, and the upstream does the counting. The router never estimates. Counting takes no generation slot.
+
+| Upstream | Counted with |
+| --- | --- |
+| Anthropic | `/v1/messages/count_tokens` |
+| Responses, and Chat providers that also offer Responses | `/v1/responses/input_tokens` |
+| CLIProxyAPI Chat routes | `/v1/messages/count_tokens` |
+| Gemini | `:countTokens` |
+| llama.cpp, Strata, Basalt, llama-swap | The server's own counting endpoint, or `/apply-template` plus `/tokenize` on older servers. That fallback refuses images and audio. |
+
+Counting is on for local servers and for the exact hosts `api.anthropic.com`, `api.openai.com`, and `generativelanguage.googleapis.com`. Other providers need `count_tokens = true`. `count_tokens = false` always turns it off. When off, the router returns HTTP 400 `count_tokens_unsupported`.
+
+## Stored responses
+
+Native Responses routes use the upstream's own storage. Translated routes have none, so `previous_response_id` returns HTTP 400 there by default.
+
+Set [`server.response_store_ttl`](configuration.md#server-settings) to keep translated answers in memory. The router then expands `previous_response_id` into the full conversation, honors `store`, and serves `GET` and `DELETE /v1/responses/{id}` and `/input_items`. An unknown or expired ID returns HTTP 400 `previous_response_not_found`.
+
+- Entries are visible only to the client key that created them, and vanish on restart.
+- As with OpenAI, `instructions` do not carry over. Reasoning items are not carried over either, because no other provider can read them.
+- `conversation`, `prompt`, and `background` stay refused on translated routes.
+
 ## Not supported by design
 
-The router intentionally omits the following API surfaces and returns explicit errors rather than proxying or approximating them:
-
-- **Embeddings**: `POST /v1/embeddings` returns HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`). Gemini `:embedContent`, `:batchEmbedContents`, and `:asyncBatchEmbedContent` return HTTP 501 (`unimplemented_method`, `google.rpc.Status` via `handleGemini`).
-- **Images**: `/v1/images/generations` and `/v1/images/edits` (and other `/v1/images/*` paths) return HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`).
-- **Audio**: `/v1/audio/speech`, `/v1/audio/transcriptions`, and `/v1/audio/translations` (and other `/v1/audio/*` paths) return HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`).
-- **Files**: `/v1/files` (and `/v1/files/*`) return HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`).
-- **Batches**: `/v1/batches` returns HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`). `/v1/messages/batches` (and `/messages/batches`) returns HTTP 404 (`not_found_error`, Anthropic error envelope via `handleMessagesSubresource`). Gemini `:batchGenerateContent` returns HTTP 501 (`unimplemented_method`, `google.rpc.Status` via `handleGemini`).
-- **Fine-tuning**: `/v1/fine_tuning/jobs` (and other `/v1/fine_tuning/*` paths) return HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`).
-- **Moderations**: `/v1/moderations` returns HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`).
-- **Gemini Live (`bidiGenerateContent`)**: `POST` to `/{version|""}/{models|tunedModels}/{name}:bidiGenerateContent` returns HTTP 501 (`unimplemented_method`, `google.rpc.Status` via `handleGemini`).
-- **Vertex AI endpoints**: Vertex AI project/publisher routes (such as `/v1/projects/.../locations/.../publishers/google/models/...`) are not registered and return HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`); unrecognized `/v1beta/...` paths return HTTP 404 (`model_not_found`, `google.rpc.Status` via `nativeNotFound`).
-- **Stored Responses conversations**: The router keeps no conversation store. Subresource paths under `/v1/responses/` and `/responses/` (such as `GET /v1/responses/{id}`, `POST /v1/responses/compact`, `/cancel`, and `/input_items`) return HTTP 404 (`not_found`, OpenAI/Responses error envelope via `handleResponsesSubresource`), and `/v1/conversations` returns HTTP 404 (`not_found`, OpenAI error envelope via `handleNotFound`). On `POST /v1/responses`, stateful fields (`previous_response_id`, `conversation`, `prompt`, `background`) pass through untouched on native routes and are refused with HTTP 400 (`unsupported_responses_state`) on translated routes.
+- **Anything not listed above** returns HTTP 404 in the closest ingress error shape. This includes OpenAI and Anthropic organization administration, and Gemini tuned-model management.
+- **Relayed APIs are never translated.** An embeddings request for an Anthropic model fails, because there is no equivalent.
+- **On translated routes**, these have no equivalent the router could honor:
+  - Hosted tools that run on the original provider's servers, except the opt-in [search replacement](configuration.md#opt-in-search-replacement).
+  - References to stored objects: `file_id`, `conversation`, `prompt`, `background`, Gemini `cachedContent` and `continuationToken`.
+  - Chat's deprecated `functions`, `function_call`, and `function` role. Use `tools`.
+  - Gemini partial call arguments (`partialArgs`, `willContinue`). `streamFunctionCallArguments` is accepted, but arguments arrive whole.
+  - Gemini `safetySettings`, a reported loss.
+  - Prompt-cache hints toward Gemini, which caches repeated prefixes on its own.
 
 ## Ingress dispatch
 
@@ -54,19 +118,19 @@ When the ingress dialect matches the upstream route dialect, the router uses nat
 
 For Gemini URLs, the router decodes `EscapedPath` once, the same way Python decodes `urlsplit().path` with a single `unquote`. Raw `/` and `%2F` resolve to the same `/` model, while `%252F` decodes to a literal `%2F` and routes to the percent alias. Traversal and query encodings cannot escape the route. The router maps the public name to the upstream model path segment with traversal and query escaping.
 
-The router supports 12 translated dialect pairs through the typed intermediate representation with strict or lossy policy enforcement.
+These rules hold for generation. The router supports 12 translated dialect pairs through the typed intermediate representation with strict or lossy policy enforcement.
 
 | Client ingress | Upstream route | Dispatch behavior |
 | --- | --- | --- |
 | Chat | `anthropic` | Translates through the typed IR with strict or lossy policy and commitment-aware SSE. |
 | Anthropic | `openai-chat` | Translates through the typed IR with strict or lossy policy and commitment-aware SSE. |
 | Chat | `openai-responses` | Translates with the Responses-destination loss plan, commitment-aware SSE into Chat chunks, and `store: false` forced on the wire. |
-| Responses | `openai-chat` | Translates with the Chat-destination loss plan, commitment-aware SSE into Responses events, and pre-I/O refusal of stateful references. |
-| Responses | `anthropic` | Translates with the Anthropic-destination loss plan, commitment-aware SSE into Responses events, and pre-I/O refusal of stateful references. |
+| Responses | `openai-chat` | Translates with the Chat-destination loss plan, commitment-aware SSE into Responses events, and pre-I/O refusal of `conversation`, `prompt`, and `background`. |
+| Responses | `anthropic` | Translates with the Anthropic-destination loss plan, commitment-aware SSE into Responses events, and pre-I/O refusal of `conversation`, `prompt`, and `background`. |
 | Anthropic | `openai-responses` | Translates with the Responses-destination loss plan and commitment-aware SSE into Anthropic events. |
 | Chat | `gemini` | Translates with the Gemini-destination loss plan, commitment-aware SSE into Chat chunks, and SSE or JSON-array decoder selection from the reviewed upstream `Content-Type`. |
 | Gemini | `openai-chat` | Translates with the Chat-destination loss plan and commitment-aware SSE or incremental JSON-array downstream framing following the requested `alt` parameter. |
-| Responses | `gemini` | Translates with the Gemini-destination loss plan, URL-owned `generateContent` or `streamGenerateContent?alt=sse`, decoder selection from upstream `Content-Type`, diagnosis of source `store: true` as a loss, and pre-I/O refusal of stateful references. |
+| Responses | `gemini` | Translates with the Gemini-destination loss plan, URL-owned `generateContent` or `streamGenerateContent?alt=sse`, decoder selection from upstream `Content-Type`, diagnosis of source `store: true` as a loss, and pre-I/O refusal of `conversation`, `prompt`, and `background`. |
 | Gemini | `openai-responses` | Translates with the Responses-destination loss plan, URL-owned model and method, `store: false` forced on the wire, and downstream framing following `alt`, where `alt=sse` sends SSE and other values send an incremental JSON array. |
 | Anthropic | `gemini` | Translates with the Gemini-destination loss plan and URL-owned `generateContent` or `streamGenerateContent?alt=sse`. |
 | Gemini | `anthropic` | Translates with the Anthropic-destination loss plan and downstream framing following the requested `alt` parameter. |
@@ -87,7 +151,7 @@ Gemini 4 default thinking reports `thoughtsTokenCount`. Strict Gemini routes ref
 
 Because the Gemini upstream rejects `functionCall` history parts that lack their original signature, lossy bridges mint a wrapped public tool-call identity in the format `gts1_<base64url({"s","i"})>`. This identity carries the opaque signature across the stateless client round trip. Every ingress decoder restores the provider identity and signature before identity matching, and the Gemini encoder emits the signed part again on the next turn. Non-canonical identities, including provider-supplied lookalikes, pass through untouched.
 
-Media modality shares, thought parts, server tools, and malformed extensions fail closed in both strict and lossy modes.
+Thought parts, hosted-tool parts, and per-modality token breakdowns follow the [upstream extras](#typed-ir-and-strict-or-lossy-policy) rule. Malformed extensions fail in both modes.
 
 ## Shared translation rules
 
@@ -99,7 +163,31 @@ Every translator uses the typed intermediate representation in `internal/protoco
 
 Strict mode is the default. In strict mode, the router refuses any planned loss before upstream I/O with HTTP 400 and `translation_loss`. In lossy mode, the router drops or approximates reviewed mappings and emits the `x-model-router-loss` compatibility header on JSON and SSE responses. Each loss entry reports `field`, `reason`, and `action`, and never includes request values or prompt text.
 
-Unknown request fields fail validation with HTTP 400 and are never silently accepted. Unrepresentable upstream response elements fail closed with HTTP 502 in both strict and lossy modes. A truncated stream never produces a synthetic success marker.
+Unknown request fields fail validation with HTTP 400 and are never silently accepted. A truncated stream never produces a synthetic success marker.
+
+**Upstream extras.** An upstream answer may carry things the client dialect cannot express: citations, hosted-tool blocks, visible reasoning, log probabilities, extra candidates, or unknown members and event types. Strict routes fail with HTTP 502. Lossy routes remove them, keep the text, tool calls, and token totals, and report each removal. Broken data (malformed JSON, contradictory IDs, truncated streams) fails with HTTP 502 in both modes.
+
+**Where losses are reported.** Losses known before the response starts are in the `X-Model-Router-Loss` header. Losses met later in a stream arrive in an HTTP trailer of the same name, which clients that ignore trailers never see.
+
+**Refusals.** A model refusal survives between Chat and Responses. On lossy routes toward Anthropic and Gemini it becomes ordinary text with the dialect's refusal finish, which is `SAFETY` on Gemini.
+
+### Request settings
+
+| Setting | Chat | Responses | Anthropic | Gemini |
+| --- | --- | --- | --- | --- |
+| Answer matching a JSON schema | exact | exact | schema subset | exact |
+| Any JSON object | exact | exact | loss | exact |
+| Strict tools | exact | exact | schema subset | loss |
+| `top_k` | loss | loss | exact | exact |
+| `seed` | exact | loss | loss | exact within 32 bits |
+| Presence and frequency penalties | exact | loss | loss | exact |
+| Verbosity | exact | exact | loss | loss |
+| Stop sequences | up to 4 | loss | exact | first 5 |
+| Request `metadata` | loss | loss | loss | loss |
+
+"Schema subset" means the router closes every object and moves limits Anthropic does not enforce, such as `minimum`, into descriptions. It reports an approximated loss when it changes the schema. Toward OpenAI, a schema that breaks OpenAI's strict rules is sent with `strict: false` and reported.
+
+When an Anthropic request sets both `thinking` with a mode of `enabled` or `disabled` and `output_config.effort`, `thinking` wins and the effort is a loss. Otherwise the effort carries over as the named level.
 
 ### Per-route default and forced parameters
 
@@ -187,7 +275,7 @@ Chat ingress targeting a Responses destination carries `reasoning_effort` as `re
 
 A live probe identifies Strata or Basalt from the first build-info token (`strata`/`polystrata` or `basalt`) and otherwise defaults to llama.cpp. `[providers.llama_swap]` binds the `llama_swap` provider kind with the llama.cpp runtime effort mapper (preserving explicit effort values reported in llama-swap's `/v1/models` metadata when present). On confirmed llama.cpp and `llama_swap` native Chat requests, the router consumes `reasoning_effort`. Recognized levels set a default thinking budget, and `none` sets `enable_thinking = false` inside `chat_template_kwargs`. Explicit native values win, including null budgets. The router treats a null `chat_template_kwargs` value as absent and leaves other non-object `chat_template_kwargs` values untouched. The router consumes unknown, `max`, null, and non-string efforts without adding validation or loss headers.
 
-Generated `llama_swap` providers support OpenAI Chat (`/v1/chat/completions`) and Anthropic Messages (`/v1/messages`) natively — matching llama-swap's native model-dispatched routes — and translate OpenAI Responses and Gemini ingress through OpenAI Chat. Streaming cold starts are bounded by `load_timeout` (default `180s`, mapped onto dispatch-to-first-byte timeout) so model loading does not trip premature stall detection. When llama-swap's `sendLoadingState` emits pre-start `chat.completion.chunk` frames carrying only `delta.reasoning_content` (with no `id` or `model`), native Chat passthrough remains byte-identical, while translated Chat-backed streams ignore those pre-start loading frames before commit (failing pre-commit if loading errors or ends without real output, and enforcing normal strict/lossy reasoning rules once the real model stream begins).
+Generated `llama_swap` providers support OpenAI Chat (`/v1/chat/completions`) and Anthropic Messages (`/v1/messages`) natively — matching llama-swap's native model-dispatched routes — and translate OpenAI Responses and Gemini ingress through OpenAI Chat. With [`native_responses = true`](configuration.md#native-responses-on-local-servers) Responses requests go to the server's own `/v1/responses` instead. Streaming cold starts are bounded by `load_timeout` (default `180s`, mapped onto dispatch-to-first-byte timeout) so model loading does not trip premature stall detection. When llama-swap's `sendLoadingState` emits pre-start `chat.completion.chunk` frames carrying only `delta.reasoning_content` (with no `id` or `model`), native Chat passthrough remains byte-identical, while translated Chat-backed streams ignore those pre-start loading frames before commit (failing pre-commit if loading errors or ends without real output, and enforcing normal strict/lossy reasoning rules once the real model stream begins).
 
 Strata, Basalt, and ordinary native providers retain raw passthrough. Translated Responses named effort targeting known local runtimes uses the same literal mapper and capability policy before I/O. For those routes, llama.cpp emits budgets or off, while Strata and Basalt emit the literal effort. Mapper capability facts report the configured or inferred enum values, native wire shape, and source provenance. They do not assert that the model supports reasoning or invent budget defaults. Cache-only runtimes stay unknown until a live probe completes, so native requests pass through, translated effort stays refused, and mapper facts remain absent.
 
@@ -210,7 +298,8 @@ In the forward direction, Chat `reasoning_effort`, Responses `reasoning.effort`,
   - Disable (`thinking: {type: "disabled"}`) and adaptive thinking carry no `budget_tokens` and are unaffected by small explicit `max_tokens`.
 - **Unknown capability policy**: consistent with the reverse direction's neutral handling of unknown capabilities, unknown Anthropic routes emit `thinking: {type: "disabled"}` for disable intent and conservatively map named efforts via the `enabled` + `budget_tokens` table (never guessing adaptive/`output_config.effort` support).
 - **Private thinking block omission (strict and lossy)**: private Anthropic `thinking` and `redacted_thinking` content blocks (and their signatures/streaming deltas) have no wire representation on translated Chat, Responses, or Gemini destinations, so translated Anthropic routes treat them as a declared, non-lossy omission. Both `strict` and `lossy` routes send exact planned thinking controls (with no `x-model-router-loss` header), validate and drop returned `thinking` and `redacted_thinking` blocks (and streaming `thinking_delta` / `signature_delta` events) while keeping subsequent text and tool block indices/ordering intact, and carry any `usage.output_tokens_details.thinking_tokens` into canonical terminal reasoning accounting (`reasoning_tokens` on Chat/Responses, `thoughtsTokenCount` on Gemini). Request-side losses (always-on disable refusal, unsupported or out-of-bounds budgets, `max_tokens` clamping, adaptive nearest-level approximation) are still enforced strictly with HTTP 400 `translation_loss` before upstream I/O. Malformed thinking blocks, cross-kind deltas, unclosed blocks, and invalid usage totals still fail closed with HTTP 502 in both modes.
-- **Refusals preserved**: Responses `reasoning.summary` and `reasoning.generate_summary`, Chat `reasoning_effort` combined with `extra_body.thinking`, and Gemini `thinkingLevel: "XHIGH"` continue to fail with HTTP 400 before upstream I/O in both strict and lossy modes.
+- **Summary controls**: Responses `reasoning.summary` and `reasoning.generate_summary` have no equivalent on the other dialects. They are diagnosed losses, and any `effort` beside them still translates.
+- **`extra_body.thinking`** on Chat has no mapping and is a diagnosed loss. Use `reasoning_effort`, which translates everywhere.
 
 | Effort level | Anthropic `budget_tokens` (non-adaptive / unknown route) | Bridge-default `max_tokens` when omitted |
 | --- | --- | --- |
@@ -225,7 +314,29 @@ In the forward direction, Chat `reasoning_effort`, Responses `reasoning.effort`,
 
 Chat `reasoning_effort` and Responses `reasoning.effort` translate to Gemini `thinkingLevel` when the pinned capability declares support, the matching Gemini native parameter, and an enum that includes the requested level. Unreviewed or excluded levels produce a translation loss.
 
-Gemini generation ingress carries reviewed thinking levels, disable requests, and explicit budgets through the same typed planner for Chat, Responses, and Anthropic destinations. Budget `-1` and `THINKING_LEVEL_UNSPECIFIED` mean no explicit control, and budget `0` disables thinking. Explicit positive budgets map cleanly to confirmed llama.cpp Chat targets and Anthropic targets (within Anthropic's `>= 1024` and `max_tokens` bounds) and otherwise become diagnosed losses. Named levels retain effort gates and the existing llama literal budget map, and derived llama budgets do not inherit explicit-budget bounds. `includeThoughts` keeps its independent loss policy. Malformed controls fail before policy in both modes, including `XHIGH`, which is outside the translated source grammar. Native Gemini remains raw passthrough.
+Gemini generation ingress carries reviewed thinking levels, disable requests, and explicit budgets through the same typed planner for Chat, Responses, and Anthropic destinations. Budget `-1` and `THINKING_LEVEL_UNSPECIFIED` mean no explicit control, and budget `0` disables thinking. Explicit positive budgets map cleanly to confirmed llama.cpp Chat targets and Anthropic targets (within Anthropic's `>= 1024` and `max_tokens` bounds) and otherwise become diagnosed losses. Named levels retain effort gates and the existing llama literal budget map, and derived llama budgets do not inherit explicit-budget bounds. `includeThoughts` keeps its independent loss policy. `XHIGH` is accepted as a named level. Malformed controls fail before policy in both modes. Native Gemini remains raw passthrough.
+
+## Conversation content
+
+These rules hold for every translated pair. Native routes forward bodies unchanged.
+
+**Turn order.** Every destination takes tool results directly after the calls they answer. Text, images, and documents in the same turn as tool results follow them as user content, which is exact when they already came last. When content preceded a result, or assistant text followed a tool call, the router reorders it and records an approximated loss. Consecutive Responses `function_call` items join one assistant turn, so parallel calls stay parallel on every destination.
+
+**Media.** The router never fetches a URL and never decodes media.
+
+| Content | Chat | Responses | Anthropic | Gemini |
+| --- | --- | --- | --- | --- |
+| Inline PNG, JPEG, WebP, GIF | yes | yes | yes | yes |
+| Image URL | yes | yes | yes | loss |
+| Inline WAV, MP3 | yes | loss | loss | yes |
+| Inline PDF | yes | yes | yes | yes |
+| PDF URL | loss | yes | yes | loss |
+| Inline text or JSON document | as text | as text | as text | as text |
+| Image or PDF in a tool result | user message after the results | yes | yes | part after the results |
+
+One inline payload may hold up to 48 MB of base64, within `max_body_bytes`. Files the original provider stores, such as an OpenAI or Anthropic `file_id`, return HTTP 400 because no other provider can read them. A Responses `input_image` with only a `file_id` is a loss. Image `detail` survives between Chat and Responses. File names survive everywhere except Gemini.
+
+**History the destination cannot replay.** Anthropic `thinking` and `redacted_thinking`, Responses `reasoning` items, Gemini thoughts, hosted-tool calls and results, citations, annotations, and log probabilities are dropped from history as diagnosed losses. The visible text and client tool calls around them survive. A tool error flag survives from Anthropic to Gemini and is a loss toward Chat and Responses.
 
 ## Chat and Anthropic
 
@@ -233,9 +344,7 @@ The Chat and Anthropic bridge covers ordered text messages, ordinary JSON-schema
 
 Because Anthropic requires `max_tokens`, the bridge sends an absent cap as `max_tokens: 4096`. This default is documented and does not produce a loss record. The bridge accepts `n: 1` as an identity without a loss record. A source `temperature` above `1` has no Anthropic representation: it is diagnosed as a dropped loss rather than silently clamped, so strict policy refuses it and lossy drops it with a loss header.
 
-Unknown request fields fail validation with HTTP 400 and are never silently accepted. OpenAI `metadata` always requires a same-protocol route.
-
-Upstream response elements with no Chat representation fail translation with HTTP 502 in both strict and lossy modes. These include server tools, citations, and unknown stop reasons or deltas. On translated Anthropic routes, validated `thinking` and `redacted_thinking` blocks (and their stream deltas) are treated as a declared, non-lossy omission in both strict and lossy modes while preserving text, tool calls, ordering, and scalar thinking-token usage.
+On translated Anthropic routes, validated `thinking` and `redacted_thinking` blocks (and their stream deltas) are treated as a declared, non-lossy omission in both strict and lossy modes while preserving text, tool calls, ordering, and scalar thinking-token usage.
 
 ## Chat and Responses
 
@@ -243,7 +352,7 @@ The Chat and Responses bridge covers ordered text messages, ordinary function to
 
 Stateless translation forces `store: false` on the Responses wire. A source `store: true` is a diagnosed loss and is never silently changed. The bridge encodes Responses tools with explicit `strict: false` to preserve Chat non-strict semantics.
 
-The bridge refuses stateful request references before upstream I/O with HTTP 400 because it keeps no conversation store. Refused fields are `previous_response_id`, `conversation`, `prompt`, and `background`.
+The bridge refuses `conversation`, `prompt`, and `background` before upstream I/O with HTTP 400. `previous_response_id` needs the [response store](#stored-responses).
 
 Incomplete Responses with `incomplete_details.reason` set to `max_output_tokens` or `content_filter` map to Chat `finish_reason` values `length` and `content_filter`. Cached usage details pass through under the same scalar validation as the Chat and Anthropic path.
 
@@ -255,10 +364,10 @@ The Anthropic and Responses bridge covers ordered text messages, ordinary functi
 
 Destination loss plans differ by direction and apply against provider compatibility only:
 
-- From Responses to Anthropic, the bridge records a loss and drops a source `temperature` above 1 rather than clamping it, so strict policy refuses it. Responses implicit-strict normalization has no Anthropic equivalent. The bridge records omitted or null `strict` as a loss, maps explicit `false` cleanly, and refuses explicit `true` because Anthropic strict guarantees lack review. Because Anthropic requires `max_tokens`, the bridge sends an absent Responses cap as `max_tokens: 4096` without a loss record. The bridge refuses stateful references `previous_response_id`, `conversation`, `prompt`, and `background: true` before upstream I/O with HTTP 400 `unsupported_responses_state`.
+- From Responses to Anthropic, the bridge records a loss and drops a source `temperature` above 1 rather than clamping it, so strict policy refuses it. Responses implicit-strict normalization has no Anthropic equivalent. Omitted or null `strict` is a loss and explicit `false` maps cleanly. Explicit `true` carries over as described in [Request settings](#request-settings). Because Anthropic requires `max_tokens`, the bridge sends an absent Responses cap as `max_tokens: 4096` without a loss record. The bridge refuses `conversation`, `prompt`, and `background: true` before upstream I/O with HTTP 400 `unsupported_responses_state`. `previous_response_id` needs the [response store](#stored-responses).
 - From Anthropic to Responses, `top_k` and `stop_sequences` have no reviewed Responses mapping, so the bridge records well-formed values as losses and never forwards them. Explicit tool `strict` values of `true` or `false` carry over cleanly. Omitted or null Anthropic tool `strict` maps cleanly to explicit Responses `strict: false`, which preserves the source non-strict default without a loss record.
 
-On translated Anthropic routes, validated `thinking` and `redacted_thinking` blocks (and their stream deltas) are treated as a declared, non-lossy omission in both strict and lossy modes while preserving text, tool calls, ordering, and scalar `output_tokens_details.thinking_tokens` accounting. Server tools, citations and annotations, refusal content, logprobs, unknown stop reasons or members, and conflicting call or response identities still fail closed with HTTP 502 in both strict and lossy modes. They are never silently dropped and never produce a success marker.
+On translated Anthropic routes, validated `thinking` and `redacted_thinking` blocks (and their stream deltas) are treated as a declared, non-lossy omission in both strict and lossy modes while preserving text, tool calls, ordering, and scalar `output_tokens_details.thinking_tokens` accounting. Conflicting call or response identities fail with HTTP 502 in both modes.
 
 When streaming from Anthropic upstream toward Responses, deltas flush downstream immediately and terminal reconstruction stays within the shared bounds, including 8 MiB combined retained text and arguments and 1024 content blocks or tool calls. Post-commit failure keeps HTTP 200 and emits one `response.failed` event carrying the validated `tools` and `tool_choice` echo, with no fabricated `response.completed` or duplicate error frame.
 
@@ -272,7 +381,7 @@ The Chat and Gemini bridge covers ordered text messages, ordinary JSON-schema fu
 
 The Gemini wire uses `parametersJsonSchema` with full JSON Schema and no OpenAPI-subset rewriting. Supplying both `parameters` and `parametersJsonSchema` returns HTTP 400.
 
-`stop` accepts at most five entries. When `stop` has more than five entries, the bridge records a loss instead of truncating the list. Omitted or explicit `false` Chat tool `strict` maps cleanly because the Gemini wire carries no strict member, while explicit `true` is a diagnosed loss. `extra_body.top_k` remains a translation loss, and structured-output controls lack a reviewed mapping. The bridge accepts `n: 1` as an identity without a loss record. Stateless translation carries no `store` on the Gemini wire, so explicit `false` matches cleanly and explicit `true` is a diagnosed loss.
+Gemini takes at most five stop sequences. The bridge sends the first five and records an approximated loss for the rest. Omitted or explicit `false` Chat tool `strict` maps cleanly because the Gemini wire carries no strict member, while explicit `true` is a diagnosed loss. Structured output and `top_k` follow [Request settings](#request-settings). The bridge accepts `n: 1` as an identity without a loss record. Stateless translation carries no `store` on the Gemini wire, so explicit `false` matches cleanly and explicit `true` is a diagnosed loss.
 
 The router sends the model and streaming mode in the upstream URL only, via `generateContent` or `streamGenerateContent?alt=sse`. The wire body never carries `model` or `stream`.
 
@@ -286,19 +395,17 @@ The router mints a local compatibility ID only when one is missing. It uses `gde
 
 Gemini ingress decodes closed camelCase and snake_case spellings and refuses collisions. Unknown nested members and router-held state fields `cachedContent` and `continuationToken` are refused before upstream I/O.
 
-Gemini user `inlineData` preserves part order and original bytes in standard padded base64. PNG, JPEG, WebP, and GIF become image inputs on Chat, Responses, and Anthropic. WAV and MP3 become `input_audio` on Chat and produce a loss on the other translated routes. Image and audio display names produce a loss.
+Gemini user `inlineData` preserves part order and original bytes in standard padded base64. See [Conversation content](#conversation-content) for what each destination carries. `fileData` naming a public image or PDF URL travels as a URL; Files API, Cloud Storage, and video references are losses. Image and audio display names produce a loss.
 
 Inline PDFs become file inputs on Chat and Responses and document inputs on Anthropic. A safe PDF display name becomes the filename or document title, and an unsafe name produces a loss. Without a safe name, OpenAI file inputs use `document.pdf` and Anthropic omits the title. See [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs) and [Anthropic PDF documents](https://platform.claude.com/docs/en/build-with-claude/citations#pdf-documents).
 
-Chat user `image_url` data URLs use the same four image formats when translating to Gemini. Chat `detail` values other than `auto` produce a separate loss. Remote image URLs produce a loss without fetching the URL.
-
-`FunctionResponse.response` is a required object. Chat tool results map to it as the exact string form `response.output` and are never parsed into structured fields. `FunctionResponsePart` accepts only `inlineData` using `FunctionResponseBlob` or `fileData` using `FunctionResponseFileData` with one payload, plus the closed optional enum and string members. Anything else returns HTTP 400 in both modes.
+`FunctionResponse.response` is a required object. Chat tool results map to it as the exact string form `response.output` and are never parsed into structured fields. An Anthropic tool result marked `is_error` maps to `response.error`. `FunctionResponsePart` accepts only `inlineData` using `FunctionResponseBlob` or `fileData` using `FunctionResponseFileData` with one payload, plus the closed optional enum and string members. Anything else returns HTTP 400 in both modes.
 
 The same malformed-versus-loss rule holds for part metadata. The router returns HTTP 400 in both modes, without loss records, for out-of-contract enum members such as `scheduling` and media enums, malformed MIME types, and raw strings supplied where a Part object is required.
 
 ### Response validation, terminal usage, and streaming
 
-Gemini response thought parts, opaque signatures outside the lossy `gts1_` tool-call wrapper, media, executable code, server tools, grounding and citation payloads, logprobs, and nonzero `toolUsePromptTokenCount` fail closed with HTTP 502 in both modes. Nonzero upstream `thoughtsTokenCount` fails closed with HTTP 502 on strict routes and folds into completion and `reasoning_tokens` on lossy routes as described in [Gemini 4 response extensions](#gemini-4-response-extensions). In the forward direction, Chat `reasoning_tokens` scalars map into `thoughtsTokenCount` as a scalar mapping only, with no thought controls claimed. Gemini `usageMetadata.promptTokenCount` already includes the cached share and is never double-counted.
+Gemini thought parts, opaque signatures outside the `gts1_` tool-call wrapper, executable code, hosted tools, grounding, citations, and log probabilities fail with HTTP 502 on strict routes and are removed and reported on lossy ones. `toolUsePromptTokenCount` counts as prompt tokens on lossy routes. Nonzero upstream `thoughtsTokenCount` fails closed with HTTP 502 on strict routes and folds into completion and `reasoning_tokens` on lossy routes as described in [Gemini 4 response extensions](#gemini-4-response-extensions). In the forward direction, Chat `reasoning_tokens` scalars map into `thoughtsTokenCount` as a scalar mapping only, with no thought controls claimed. Gemini `usageMetadata.promptTokenCount` already includes the cached share and is never double-counted.
 
 Every terminal across JSON, SSE, and JSON-array responses must carry its own usage. A finish without terminal usage returns HTTP 502 and never produces an underreported total. SSE returns immediately at the finish chunk without waiting for EOF. A JSON array requires its closing `]` with no trailing comma and returns without waiting for EOF. Chat downstream emits usage as a separate empty-choices chunk when `include_usage` is true, with `"usage": null` on ordinary chunks, and fails if a terminal lacks usage.
 
@@ -321,7 +428,7 @@ The Responses and Gemini bridge covers ordered text messages, ordinary function 
 
 ### Request rules
 
-Gemini ingress forces `store: false` on the Responses upstream wire. Responses ingress sends no `store` field to Gemini, and an explicit source `store: true` is a diagnosed loss. The bridge refuses Responses stateful references `previous_response_id`, `conversation`, `prompt`, and `background: true` before upstream I/O because it keeps no conversation store.
+Gemini ingress forces `store: false` on the Responses upstream wire. Responses ingress sends no `store` field to Gemini, and an explicit source `store: true` is a diagnosed loss. The bridge refuses `conversation`, `prompt`, and `background: true` before upstream I/O. `previous_response_id` needs the [response store](#stored-responses).
 
 Gemini source `stopSequences` accepts at most five non-empty strings. Malformed arrays or lists with more than five entries return HTTP 400 in both modes before destination loss planning. Valid lists become a dropped loss for the Responses destination, which has no stop-sequence contract.
 
@@ -337,9 +444,9 @@ From Gemini to Responses, the bridge emits parts in response-part order, such as
 
 ### Reasoning, cache, and post-commit framing
 
-Nonzero Gemini `toolUsePromptTokenCount` fails closed with HTTP 502 in both modes. Nonzero Gemini `thoughtsTokenCount` fails closed with HTTP 502 on strict routes and folds into `output_tokens` and `reasoning_tokens` on lossy routes as described in [Gemini 4 response extensions](#gemini-4-response-extensions). The Responses `reasoning_tokens` scalar maps to Gemini `thoughtsTokenCount`. Cached `cached_tokens` maps to `cachedContentTokenCount` inside the prompt total and is never double-counted. Totals are exact, with total equal to input plus output.
+Nonzero Gemini `toolUsePromptTokenCount` fails with HTTP 502 on strict routes and counts as prompt tokens on lossy ones. Nonzero Gemini `thoughtsTokenCount` fails closed with HTTP 502 on strict routes and folds into `output_tokens` and `reasoning_tokens` on lossy routes as described in [Gemini 4 response extensions](#gemini-4-response-extensions). The Responses `reasoning_tokens` scalar maps to Gemini `thoughtsTokenCount`. Cached `cached_tokens` maps to `cachedContentTokenCount` inside the prompt total and is never double-counted. Totals are exact, with total equal to input plus output.
 
-Responses output `reasoning` items remain unmapped and fail closed. The shared helper validates the top-level Responses `reasoning` request echo for Chat, Anthropic, and Gemini destinations. It checks enum fields `summary`, `generate_summary`, `context`, and `effort`, plus string `mode` per the Responses create reference. This echo never executes reasoning or claims chain-of-thought controls.
+Responses output `reasoning` items have no mapping: strict routes refuse them and lossy routes remove them. The shared helper validates the top-level Responses `reasoning` request echo for Chat, Anthropic, and Gemini destinations. It checks enum fields `summary`, `generate_summary`, `context`, and `effort`, plus string `mode` per the Responses create reference. This echo never executes reasoning or claims chain-of-thought controls.
 
 Responses downstream reuses the validated typed `tools` and `tool_choice` echo after enrichment within bounds. Post-commit failure follows the shared dialect-native framing rules. Responses downstream emits one framed `response.failed`, Gemini SSE emits one sanitized `data: {error}` frame, and Gemini JSON-array downstream stops without the closing `]`.
 
@@ -358,7 +465,7 @@ Covered fields are ordered text messages, ordinary function tools with definitio
 
 ### Stop sequences, IDs, URLs, and framing
 
-The bridge validates Gemini-source `stopSequences` first as an array of at most five non-empty strings. Malformed arrays or lists with more than five entries return HTTP 400 in both modes before loss planning. Valid lists map cleanly to Anthropic `stop_sequences`. Anthropic-source stop sequences map cleanly to Gemini within its five-entry cap, and larger source lists produce a loss record.
+The bridge validates Gemini-source `stopSequences` first as an array of at most five non-empty strings. Malformed arrays or lists with more than five entries return HTTP 400 in both modes before loss planning. Valid lists map cleanly to Anthropic `stop_sequences`. Anthropic-source stop sequences map cleanly to Gemini within its five-entry cap, and the first five of a longer list are sent with an approximated loss.
 
 Call IDs are shared opaque bounded strings preserved verbatim with no character-grammar rewrite. Function names keep the `[A-Za-z0-9_-]{1,64}` grammar.
 
@@ -372,6 +479,6 @@ Logical ordering guards refuse a crossed unfinished block before the order chang
 
 Cache accounting counts cached tokens once and invents no Gemini cache-write bucket. For example, a Gemini prompt count of 12 with a cached share of 4 maps to Anthropic `input_tokens: 8` and `cache_read_input_tokens: 4`, because the cached share is subtracted once. In the reverse direction, the bridge sums Anthropic `input_tokens`, `cache_creation_input_tokens`, and `cache_read_input_tokens` into Gemini `promptTokenCount` and reports only the read share separately. `cache_creation` output aggregates into the prompt total and is never placed in an invented Gemini bucket.
 
-Unknown, billing, thought, and server-tool usage members fail closed with HTTP 502 in both modes, except for the validated lossy Gemini 4 billing and `thoughtsTokenCount` handling in [Gemini 4 response extensions](#gemini-4-response-extensions). Gemini thought parts, opaque signatures outside the lossy `gts1_` wrapper, media, executable code, server tools, grounding and citation payloads, logprobs, and nonzero `toolUsePromptTokenCount` fail closed in both modes.
+Unknown usage members and unrepresentable parts follow the [upstream extras](#typed-ir-and-strict-or-lossy-policy) rule: HTTP 502 on strict routes, removed and reported on lossy ones.
 
 Header, authentication, and query isolation follow the shared rules in [Header, authentication, and query isolation](#header-authentication-and-query-isolation).

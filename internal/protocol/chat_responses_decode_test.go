@@ -2,7 +2,6 @@ package protocol
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 )
 
@@ -68,11 +67,11 @@ func TestCFRStrictToolChoice(t *testing.T) {
 	if g.Choice == nil || g.Choice.Mode != "specific" || g.Choice.Name != "get_time" {
 		t.Fatalf("bad choice: %+v", g.Choice)
 	}
-	// Explicit strict has no IR slot: diagnosed, never silent.
-	_, losses = mustDecodeForResponses(t, `{"model":"m","messages":[{"role":"user","content":"hi"}],
+	// Explicit strict is the same flag on both OpenAI dialects.
+	g, losses = mustDecodeForResponses(t, `{"model":"m","messages":[{"role":"user","content":"hi"}],
 		"tools":[{"type":"function","function":{"name":"t","parameters":{"type":"object"},"strict":true}}]}`)
-	if len(losses) != 1 || !strings.Contains(losses[0].Field, "strict") {
-		t.Fatalf("strict must be a loss: %+v", losses)
+	if len(losses) != 0 || g.Tools[0].Strict == nil || !*g.Tools[0].Strict {
+		t.Fatalf("strict must be exact: %+v", losses)
 	}
 }
 
@@ -84,7 +83,7 @@ func TestCFRRejectsUnknownAndMalformed(t *testing.T) {
 		}
 	}
 	must400(`{"model":"m","messages":[],"nonsense_field":1}`)
-	must400(`{"model":"m","messages":[],"metadata":{"a":"b"}}`)
+	must400(`{"model":"m","messages":[],"metadata":{"a":1}}`)
 	must400(`{"model":"m","messages":[{"role":"user","content":"hi"}],"seed":"7"}`)
 	must400(`{"model":"m","messages":[{"role":"developer","content":42}]}`)
 	must400(`{"model":"m","messages":[{"role":"user","content":[{"type":"file","file":{"a":1}}]}]}`)

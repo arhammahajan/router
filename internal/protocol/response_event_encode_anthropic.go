@@ -48,6 +48,8 @@ import (
 // Messages SSE. Use one per generation with NewSSEFrameReader,
 // a source StreamDecoder, and TranslateStream.
 type AnthropicEventEncoder struct {
+	// lossy is set by a ResponseStart decoded under the lossy policy.
+	lossy       bool
 	publicModel string
 	lim         Limits
 	// allowReasoningBreakdownDrop projects the Chat or Responses reasoning breakdown
@@ -176,6 +178,13 @@ func (e *AnthropicEventEncoder) AbortWithError(w io.Writer, flush func(), rerr *
 func (e *AnthropicEventEncoder) Encode(w io.Writer, flush func(), ev ResponseEvent) *EncodeError {
 	if e.writeFail {
 		return &EncodeError{Err: &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Downstream write failed"}, WriteFailed: true}
+	}
+	if start, ok := ev.(ResponseStart); ok && start.Lossy {
+		e.lossy = true
+		e.source = start.Source
+	}
+	if e.lossy {
+		ev = fitEvent(ev, e.source, DialectAnthropic)
 	}
 	switch v := ev.(type) {
 	case ResponseStart:
@@ -501,6 +510,8 @@ func (e *AnthropicEventEncoder) encodeCompletion(w io.Writer, flush func(), comp
 		ModelOrigin:       e.modelOrigin,
 		RouterMintedCalls: e.minted,
 	}
+	summary.Lossy = e.lossy
+	summary = fitResponse(summary, DialectAnthropic)
 	if rerr := CheckRepresentableWithPolicy(summary, DialectAnthropic, e.allowReasoningBreakdownDrop); rerr != nil {
 		return &EncodeError{Err: rerr, WriteFailed: false}
 	}

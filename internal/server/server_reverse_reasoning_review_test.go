@@ -196,7 +196,7 @@ func TestRvrSrvMalformedPreIOBothModes(t *testing.T) {
 	}
 }
 
-func TestRvrSrvSummaryRefusalBothModes(t *testing.T) {
+func TestRvrSrvSummaryRefusedOnlyInStrict(t *testing.T) {
 	for _, model := range []string{"bridge-resp", "bridge-resp-lossy"} {
 		for _, frag := range []string{
 			`"reasoning":{"summary":"detailed"}`,
@@ -206,10 +206,16 @@ func TestRvrSrvSummaryRefusalBothModes(t *testing.T) {
 		} {
 			h := rvrNewHarness(t, rvrBridgeCfg(t, ""))
 			before := rvrCalls(h)
-			status, _, _ := rvrPost(t, h.router.URL+"/v1/responses",
+			status, hdr, _ := rvrPost(t, h.router.URL+"/v1/responses",
 				`{"model":"`+model+`","input":"Hi",`+frag+`}`)
+			if model == "bridge-resp-lossy" {
+				if status != 200 || !strings.Contains(hdr.Get("X-Model-Router-Loss"), "summary") {
+					t.Fatalf("lossy summary %s must be a diagnosed loss, got %d %q", frag, status, hdr.Get("X-Model-Router-Loss"))
+				}
+				continue
+			}
 			if status != 400 {
-				t.Fatalf("summary %s %s must refuse, got %d", model, frag, status)
+				t.Fatalf("strict summary %s must refuse, got %d", frag, status)
 			}
 			if got := rvrCalls(h); got != before {
 				t.Fatalf("summary refusal must not touch upstream")

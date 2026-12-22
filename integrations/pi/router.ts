@@ -5,6 +5,8 @@
 //
 //   ROUTER_URL      router origin (default http://127.0.0.1:4000)
 //   ROUTER_API_KEY  sent as the API key when the router requires one
+//   ROUTER_REFRESH_SECONDS  how often to re-read the model list while a
+//                   session is open (default 60, 0 disables)
 //   MODEL_ROUTER_*  accepted as legacy aliases
 //
 // Each model is reached with its upstream's native protocol so the router can
@@ -115,19 +117,54 @@ export default async function (pi: ExtensionAPI) {
     }
   });
 
-  let models: any[] = [];
+  let fingerprint = "";
+  const register = (models: any[]) => {
+    fingerprint = JSON.stringify(models);
+    pi.registerProvider(PROVIDER, {
+      name: "Model Router",
+      baseUrl: `${ORIGIN}/v1`,
+      apiKey: ROUTER_API_KEY || "unused",
+      api: "openai-completions",
+      models,
+      refreshModels: ({ signal }: { signal?: AbortSignal }) => discover(signal),
+    } as any);
+  };
+
   try {
-    models = await discover();
+    register(await discover());
   } catch {
     // Router not running yet; models appear after the next refresh.
+    register([]);
   }
 
-  pi.registerProvider(PROVIDER, {
-    name: "Model Router",
-    baseUrl: `${ORIGIN}/v1`,
-    apiKey: ROUTER_API_KEY || "unused",
-    api: "openai-completions",
-    models,
-    refreshModels: ({ signal }) => discover(signal),
-  } as any);
+  // Follow local servers as they load models or change context size. Pi wants
+  // timers tied to a session, not to the extension factory.
+  const seconds = Number(process.env.ROUTER_REFRESH_SECONDS ?? process.env.MODEL_ROUTER_REFRESH_SECONDS ?? 60);
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let abort = new AbortController();
+  const stop = () => {
+    clearInterval(timer);
+    timer = undefined;
+    abort.abort();
+  };
+  pi.on("session_start", () => {
+    stop();
+    if (!Number.isFinite(seconds) || seconds <= 0) return;
+    const { signal } = (abort = new AbortController());
+    let running = false;
+    timer = setInterval(async () => {
+      if (running) return;
+      running = true;
+      try {
+        const models = await discover(signal);
+        if (!signal.aborted && JSON.stringify(models) !== fingerprint) register(models);
+      } catch {
+        // Router unreachable: keep the last list and try again.
+      } finally {
+        running = false;
+      }
+    }, seconds * 1000);
+    timer.unref?.();
+  });
+  pi.on("session_shutdown", stop);
 }

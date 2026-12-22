@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -513,7 +514,7 @@ func agRunResponseCorpus(t *testing.T, out map[string]agOutcomeExpectation) {
 
 				// Lossy run
 				lossyWire, lossyErr := agSafeCall2(t, key+"(lossy)", func() ([]byte, *RouterError) {
-					resp, rerr := src.decode(raw, true)
+					resp, rerr := src.decode(NewResponseRelaxer(agDialects[src.dialect], lim).JSON(raw), true)
 					if rerr != nil {
 						return nil, rerr
 					}
@@ -559,6 +560,12 @@ func agRunResponseCorpus(t *testing.T, out map[string]agOutcomeExpectation) {
 			}
 		}
 	}
+}
+
+// agDialects maps the corpus names of source dialects.
+var agDialects = map[string]Dialect{
+	"anthropic": DialectAnthropic, "chat": DialectChat,
+	"responses": DialectResponses, "gemini": DialectGemini,
 }
 
 // --- Streaming response corpus runner ---
@@ -645,7 +652,11 @@ func agRunStreamCorpus(t *testing.T, out map[string]agOutcomeExpectation) {
 		var buf bytes.Buffer
 		var committed bool
 		rerr := agSafeCall1(t, key, func() *RouterError {
-			frames := NewSSEFrameReader(bytes.NewReader(raw), lim)
+			var body io.ReadCloser = io.NopCloser(bytes.NewReader(raw))
+			if lossy {
+				body = NewResponseRelaxer(src.srcDialect, lim).Stream(body, false)
+			}
+			frames := NewSSEFrameReader(body, lim)
 			dec := src.newDec(lossy)
 			enc := newEnc(dest, lossy)
 			err := TranslateStream(frames, dec, enc, &buf, func() {}, lim, src.srcDialect)

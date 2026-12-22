@@ -86,10 +86,13 @@ func TestStrictRejectsUnmappedKnownField(t *testing.T) {
 	}
 }
 
-func TestMetadataAlwaysRejected(t *testing.T) {
-	_, _, rerr := DecodeChatRequest([]byte(`{"model":"m","messages":[],"metadata":{"user_id":"x"}}`), DefaultLimits())
-	if rerr == nil || rerr.Status != 400 {
-		t.Fatalf("expected 400, got %v", rerr)
+func TestMetadataIsLoss(t *testing.T) {
+	_, losses := mustDecode(t, `{"model":"m","messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"x"}}`)
+	if len(losses) != 1 || losses[0].Field != "metadata" {
+		t.Fatalf("metadata must be one diagnosed loss: %v", losses)
+	}
+	if _, _, rerr := DecodeChatRequest([]byte(`{"model":"m","messages":[],"metadata":[]}`), DefaultLimits()); rerr == nil || rerr.Status != 400 {
+		t.Fatalf("malformed metadata must 400, got %v", rerr)
 	}
 }
 

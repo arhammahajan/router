@@ -3,12 +3,12 @@ package protocol
 import "testing"
 
 func TestGeminiLevelConstructorUsesSourceVocabulary(t *testing.T) {
-	for _, level := range []string{"none", "xhigh", "max", "LOW", " low", ""} {
+	for _, level := range []string{"none", "max", "LOW", " low", ""} {
 		if _, ok := NewGeminiLevel(level); ok {
 			t.Errorf("constructor admitted a value outside the Gemini level vocabulary: %q", level)
 		}
 	}
-	for _, level := range []string{"minimal", "low", "medium", "high"} {
+	for _, level := range []string{"minimal", "low", "medium", "high", "xhigh"} {
 		intent, ok := NewGeminiLevel(level)
 		if !ok || intent.Kind() != KindNamed || intent.Origin() != GeminiLevelOrigin.Path() {
 			t.Errorf("valid Gemini level rejected or changed: %q", level)

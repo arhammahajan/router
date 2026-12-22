@@ -8,8 +8,9 @@ import (
 
 // LlamaSwapPlugin handles [providers.llama_swap] and llama-swap runtime behavior.
 // llama-swap proxies OpenAI Chat Completions (/v1/chat/completions) and Anthropic
-// Messages (/v1/messages) natively to its managed backend processes; Responses
-// and Gemini ingress translate through OpenAI Chat.
+// Messages (/v1/messages) natively to its managed backend processes. Gemini
+// ingress translates through OpenAI Chat, and so does Responses unless
+// native_responses = true.
 type LlamaSwapPlugin struct{}
 
 func (*LlamaSwapPlugin) Kind() string { return KindLlamaSwap }

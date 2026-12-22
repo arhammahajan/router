@@ -1,0 +1,350 @@
+{
+  "anthropic": {
+    "request": {
+      "max_tokens": 4096,
+      "messages": [
+        {
+          "content": [
+            {
+              "text": "see",
+              "type": "text"
+            },
+            {
+              "source": {
+                "data": "iVBORw0KGgo=",
+                "media_type": "image/png",
+                "type": "base64"
+              },
+              "type": "image"
+            },
+            {
+              "source": {
+                "type": "url",
+                "url": "https://example.com/a.png"
+              },
+              "type": "image"
+            },
+            {
+              "source": {
+                "data": "JVBERi0xLjQK",
+                "media_type": "application/pdf",
+                "type": "base64"
+              },
+              "title": "spec.pdf",
+              "type": "document"
+            },
+            {
+              "text": "notes.txt\nhello",
+              "type": "text"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": [
+            {
+              "id": "c1",
+              "input": {
+                "path": "c1"
+              },
+              "name": "read",
+              "type": "tool_use"
+            },
+            {
+              "id": "c2",
+              "input": {
+                "path": "c2"
+              },
+              "name": "read",
+              "type": "tool_use"
+            }
+          ],
+          "role": "assistant"
+        },
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "one",
+                  "type": "text"
+                },
+                {
+                  "source": {
+                    "data": "iVBORw0KGgo=",
+                    "media_type": "image/png",
+                    "type": "base64"
+                  },
+                  "type": "image"
+                }
+              ],
+              "tool_use_id": "c1",
+              "type": "tool_result"
+            },
+            {
+              "content": "two",
+              "tool_use_id": "c2",
+              "type": "tool_result"
+            },
+            {
+              "text": "go on",
+              "type": "text"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "model": "up",
+      "stream": false,
+      "tool_choice": {
+        "type": "auto"
+      },
+      "tools": [
+        {
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "name": "read"
+        }
+      ]
+    },
+    "losses": [
+      "approximated messages[0].content[5].file: text documents become plain text",
+      "dropped messages[0].content[1].image_url.detail: image detail has no equivalent on this destination",
+      "dropped messages[0].content[3].input_audio: audio input has no equivalent on this destination"
+    ]
+  },
+  "gemini": {
+    "request": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "see"
+            },
+            {
+              "inlineData": {
+                "data": "iVBORw0KGgo=",
+                "mimeType": "image/png"
+              }
+            },
+            {
+              "inlineData": {
+                "data": "UklGRg==",
+                "mimeType": "audio/wav"
+              }
+            },
+            {
+              "inlineData": {
+                "data": "JVBERi0xLjQK",
+                "mimeType": "application/pdf"
+              }
+            },
+            {
+              "text": "notes.txt\nhello"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "functionCall": {
+                "args": {
+                  "path": "c1"
+                },
+                "id": "c1",
+                "name": "read"
+              }
+            },
+            {
+              "functionCall": {
+                "args": {
+                  "path": "c2"
+                },
+                "id": "c2",
+                "name": "read"
+              }
+            }
+          ],
+          "role": "model"
+        },
+        {
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "c1",
+                "name": "read",
+                "response": {
+                  "output": "one"
+                }
+              }
+            },
+            {
+              "functionResponse": {
+                "id": "c2",
+                "name": "read",
+                "response": {
+                  "output": "two"
+                }
+              }
+            },
+            {
+              "text": "[Media returned by tool call c1]"
+            },
+            {
+              "inlineData": {
+                "data": "iVBORw0KGgo=",
+                "mimeType": "image/png"
+              }
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "text": "go on"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "name": "read",
+              "parametersJsonSchema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "losses": [
+      "approximated messages[0].content[5].file: text documents become plain text",
+      "approximated messages[2].content[1].image_url: tool result media follows the tool result as user content",
+      "dropped messages[0].content[1].image_url.detail: image detail has no equivalent on this destination",
+      "dropped messages[0].content[2].image_url: remote images have no Gemini equivalent and are never fetched",
+      "dropped messages[0].content[4].file.filename: file names have no Gemini equivalent"
+    ]
+  },
+  "responses": {
+    "request": {
+      "input": [
+        {
+          "content": [
+            {
+              "text": "see",
+              "type": "input_text"
+            },
+            {
+              "detail": "high",
+              "image_url": "data:image/png;base64,iVBORw0KGgo=",
+              "type": "input_image"
+            },
+            {
+              "detail": "auto",
+              "image_url": "https://example.com/a.png",
+              "type": "input_image"
+            },
+            {
+              "file_data": "data:application/pdf;base64,JVBERi0xLjQK",
+              "filename": "spec.pdf",
+              "type": "input_file"
+            },
+            {
+              "text": "notes.txt\nhello",
+              "type": "input_text"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "arguments": "{\"path\":\"c1\"}",
+          "call_id": "c1",
+          "name": "read",
+          "type": "function_call"
+        },
+        {
+          "arguments": "{\"path\":\"c2\"}",
+          "call_id": "c2",
+          "name": "read",
+          "type": "function_call"
+        },
+        {
+          "call_id": "c1",
+          "output": [
+            {
+              "text": "one",
+              "type": "input_text"
+            },
+            {
+              "detail": "auto",
+              "image_url": "data:image/png;base64,iVBORw0KGgo=",
+              "type": "input_image"
+            }
+          ],
+          "type": "function_call_output"
+        },
+        {
+          "call_id": "c2",
+          "output": "two",
+          "type": "function_call_output"
+        },
+        {
+          "content": [
+            {
+              "text": "go on",
+              "type": "input_text"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "model": "up",
+      "store": false,
+      "stream": false,
+      "tools": [
+        {
+          "name": "read",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "strict": false,
+          "type": "function"
+        }
+      ]
+    },
+    "losses": [
+      "approximated messages[0].content[5].file: text documents become plain text",
+      "dropped messages[0].content[3].input_audio: audio input has no equivalent on this destination"
+    ]
+  }
+}

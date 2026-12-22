@@ -59,6 +59,16 @@ func EncodeResponsesRequest(gen *Generation, planned PlannedEffort, upstreamMode
 	if gen.TopP != nil {
 		body["top_p"] = *gen.TopP
 	}
+	text := map[string]any{}
+	if gen.Verbosity != "" {
+		text["verbosity"] = gen.Verbosity
+	}
+	if gen.Format != nil {
+		text["format"] = gen.Format.responsesWire()
+	}
+	if len(text) > 0 {
+		body["text"] = text
+	}
 	if len(gen.Tools) > 0 {
 		tools := make([]any, 0, len(gen.Tools))
 		for _, t := range gen.Tools {
@@ -179,19 +189,9 @@ func rencBuildInput(gen *Generation) ([]any, *RouterError) {
 			}
 			parts := make([]any, 0, len(m.Texts))
 			if len(m.Blocks) > 0 {
-				for _, b := range m.Blocks {
-					switch b.Kind {
-					case ContentKindText:
-						parts = append(parts, map[string]any{"type": "input_text", "text": b.Text})
-					case ContentKindImage:
-						parts = append(parts, map[string]any{"type": "input_image", "detail": "auto",
-							"image_url": "data:" + b.Image.MIME + ";base64," + b.Image.Data})
-					case ContentKindFile:
-						parts = append(parts, map[string]any{"type": "input_file", "filename": b.File.Filename,
-							"file_data": "data:" + b.File.MIME + ";base64," + b.File.Data})
-					default:
-						return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "Unsupported media for Responses encoding"}
-					}
+				var rerr *RouterError
+				if parts, rerr = responsesContentParts(m.Blocks); rerr != nil {
+					return nil, rerr
 				}
 			} else {
 				for _, t := range m.Texts {
@@ -243,16 +243,24 @@ func rencBuildInput(gen *Generation) ([]any, *RouterError) {
 					Msg: fmt.Sprintf("'messages[%d]' has no tool results", i)}
 			}
 			for _, r := range m.Results {
+				var output any = r.Content
+				if len(r.Blocks) > 0 {
+					parts, rerr := responsesContentParts(r.Blocks)
+					if rerr != nil {
+						return nil, rerr
+					}
+					output = parts
+				}
 				if customCalls[r.CallID] {
 					out = append(out, map[string]any{
 						"type":    "custom_tool_call_output",
-						"call_id": r.CallID, "output": r.Content,
+						"call_id": r.CallID, "output": output,
 					})
 					continue
 				}
 				out = append(out, map[string]any{
 					"type":    "function_call_output",
-					"call_id": r.CallID, "output": r.Content,
+					"call_id": r.CallID, "output": output,
 				})
 			}
 		}

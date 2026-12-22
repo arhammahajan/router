@@ -292,7 +292,7 @@ func (d *ChatStreamDecoder) handleChunk(data string) ([]ResponseEvent, *RouterEr
 		if d.respID == "" || d.model == "" {
 			return nil, chatStreamBad()
 		}
-		evs = append(evs, ResponseStart{ID: ResponseID(d.respID), Model: d.model, Source: DialectChat})
+		evs = append(evs, ResponseStart{ID: ResponseID(d.respID), Model: d.model, Source: DialectChat, Lossy: d.allowPrivateDrop})
 		d.started = true
 	}
 	rawChoices, hasChoices := chunk["choices"]

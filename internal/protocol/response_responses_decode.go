@@ -234,6 +234,7 @@ func decodeResponsesResponseWithPolicy(raw []byte, lim Limits, allowPrivateDrop 
 		return Response{}, rerr
 	}
 	resp.MalformedTools = malformed
+	resp.Lossy = allowPrivateDrop
 	return resp, nil
 }
 

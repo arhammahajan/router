@@ -39,6 +39,21 @@ func EncodeChatRequest(gen *Generation, planned PlannedEffort, upstreamModel str
 	if len(gen.Stop) > 0 {
 		body["stop"] = gen.Stop
 	}
+	if gen.Seed != nil {
+		body["seed"] = *gen.Seed
+	}
+	if gen.PresencePenalty != nil {
+		body["presence_penalty"] = *gen.PresencePenalty
+	}
+	if gen.FrequencyPenalty != nil {
+		body["frequency_penalty"] = *gen.FrequencyPenalty
+	}
+	if gen.Verbosity != "" {
+		body["verbosity"] = gen.Verbosity
+	}
+	if gen.Format != nil {
+		body["response_format"] = gen.Format.chatWire()
+	}
 	if gen.Stream {
 		body["stream_options"] = map[string]any{"include_usage": true}
 	}
@@ -144,7 +159,28 @@ func chatToolChoice(g *Generation) any {
 // outside a user message) are rejected rather than silently reordered.
 func encodeChatMessages(msgs []Message) ([]any, *RouterError) {
 	out := make([]any, 0, len(msgs))
+	// Tool messages are text only: media waits for the end of the run of
+	// results, so every call stays answered directly after the turn that
+	// made it, and then follows as one user message.
+	var media []ContentBlock
+	flushMedia := func() *RouterError {
+		if len(media) == 0 {
+			return nil
+		}
+		parts, rerr := chatContentParts(media)
+		if rerr != nil {
+			return rerr
+		}
+		out = append(out, map[string]any{"role": "user", "content": parts})
+		media = nil
+		return nil
+	}
 	for i, m := range msgs {
+		if m.Role != RoleTool {
+			if rerr := flushMedia(); rerr != nil {
+				return nil, rerr
+			}
+		}
 		switch m.Role {
 		case RoleSystem:
 			if len(m.ToolCalls) > 0 || len(m.Results) > 0 || len(m.Blocks) > 0 {
@@ -162,39 +198,9 @@ func encodeChatMessages(msgs []Message) ([]any, *RouterError) {
 					Msg: fmt.Sprintf("'messages[%d]' carries tool state on a user message", i)}
 			}
 			if len(m.Blocks) > 0 {
-				arr := make([]any, 0, len(m.Blocks))
-				for _, b := range m.Blocks {
-					switch b.Kind {
-					case ContentKindImage:
-						arr = append(arr, map[string]any{
-							"type": "image_url",
-							"image_url": map[string]any{
-								"url": "data:" + b.Image.MIME + ";base64," + b.Image.Data,
-							},
-						})
-					case ContentKindAudio:
-						arr = append(arr, map[string]any{
-							"type": "input_audio",
-							"input_audio": map[string]any{
-								"data":   b.Audio.Data,
-								"format": b.Audio.Format,
-							},
-						})
-					case ContentKindFile:
-						arr = append(arr, map[string]any{
-							"type": "file",
-							"file": map[string]any{
-								"file_data": "data:" + b.File.MIME + ";base64," + b.File.Data,
-								"filename":  b.File.Filename,
-							},
-						})
-					case ContentKindText, "":
-						if b.Text != "" {
-							arr = append(arr, map[string]any{"type": "text", "text": b.Text})
-						}
-					default:
-						return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
-					}
+				arr, rerr := chatContentParts(m.Blocks)
+				if rerr != nil {
+					return nil, rerr
 				}
 				out = append(out, map[string]any{"role": "user", "content": arr})
 				continue
@@ -272,8 +278,12 @@ func encodeChatMessages(msgs []Message) ([]any, *RouterError) {
 				out = append(out, map[string]any{
 					"role": "tool", "tool_call_id": r.CallID, "content": r.Content,
 				})
+				media = append(media, labeledResultMedia(r)...)
 			}
 		}
+	}
+	if rerr := flushMedia(); rerr != nil {
+		return nil, rerr
 	}
 	if len(out) == 0 {
 		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,

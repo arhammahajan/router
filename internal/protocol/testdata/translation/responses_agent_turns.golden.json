@@ -1,0 +1,391 @@
+{
+  "anthropic": {
+    "request": {
+      "max_tokens": 4096,
+      "messages": [
+        {
+          "content": [
+            {
+              "text": "start",
+              "type": "text"
+            },
+            {
+              "source": {
+                "data": "iVBORw0KGgo=",
+                "media_type": "image/png",
+                "type": "base64"
+              },
+              "type": "image"
+            },
+            {
+              "source": {
+                "data": "JVBERi0xLjQK",
+                "media_type": "application/pdf",
+                "type": "base64"
+              },
+              "title": "spec.pdf",
+              "type": "document"
+            },
+            {
+              "source": {
+                "type": "url",
+                "url": "https://example.com/b.pdf"
+              },
+              "type": "document"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": [
+            {
+              "text": "Looking.",
+              "type": "text"
+            },
+            {
+              "id": "c1",
+              "input": {
+                "path": "c1"
+              },
+              "name": "read",
+              "type": "tool_use"
+            },
+            {
+              "id": "c2",
+              "input": {
+                "path": "c2"
+              },
+              "name": "read",
+              "type": "tool_use"
+            }
+          ],
+          "role": "assistant"
+        },
+        {
+          "content": [
+            {
+              "content": "one",
+              "tool_use_id": "c1",
+              "type": "tool_result"
+            },
+            {
+              "content": [
+                {
+                  "text": "two",
+                  "type": "text"
+                },
+                {
+                  "source": {
+                    "data": "iVBORw0KGgo=",
+                    "media_type": "image/png",
+                    "type": "base64"
+                  },
+                  "type": "image"
+                }
+              ],
+              "tool_use_id": "c2",
+              "type": "tool_result"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": [
+            {
+              "text": "No.",
+              "type": "text"
+            }
+          ],
+          "role": "assistant"
+        },
+        {
+          "content": [
+            {
+              "text": "again",
+              "type": "text"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "model": "up",
+      "stream": false,
+      "thinking": {
+        "budget_tokens": 1024,
+        "type": "enabled"
+      },
+      "tool_choice": {
+        "type": "auto"
+      },
+      "tools": [
+        {
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "name": "read"
+        }
+      ]
+    },
+    "losses": [
+      "dropped input[0].content[1].input_image.detail: image detail has no equivalent on this destination",
+      "dropped input[1].reasoning: private reasoning cannot be replayed to another provider",
+      "dropped input[2].content[0].annotations: output metadata has no equivalent on this destination",
+      "dropped input[7]: hosted tool history has no equivalent on this destination",
+      "dropped reasoning.summary: reasoning summary controls have no equivalent on this destination"
+    ]
+  },
+  "chat": {
+    "request": {
+      "messages": [
+        {
+          "content": [
+            {
+              "text": "start",
+              "type": "text"
+            },
+            {
+              "image_url": {
+                "detail": "low",
+                "url": "data:image/png;base64,iVBORw0KGgo="
+              },
+              "type": "image_url"
+            },
+            {
+              "file": {
+                "file_data": "data:application/pdf;base64,JVBERi0xLjQK",
+                "filename": "spec.pdf"
+              },
+              "type": "file"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": "Looking.",
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "function": {
+                "arguments": "{\"path\":\"c1\"}",
+                "name": "read"
+              },
+              "id": "c1",
+              "type": "function"
+            },
+            {
+              "function": {
+                "arguments": "{\"path\":\"c2\"}",
+                "name": "read"
+              },
+              "id": "c2",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "one",
+          "role": "tool",
+          "tool_call_id": "c1"
+        },
+        {
+          "content": "two",
+          "role": "tool",
+          "tool_call_id": "c2"
+        },
+        {
+          "content": [
+            {
+              "text": "[Media returned by tool call c2]",
+              "type": "text"
+            },
+            {
+              "image_url": {
+                "url": "data:image/png;base64,iVBORw0KGgo="
+              },
+              "type": "image_url"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": "No.",
+          "role": "assistant"
+        },
+        {
+          "content": "again",
+          "role": "user"
+        }
+      ],
+      "model": "up",
+      "reasoning_effort": "low",
+      "stream": false,
+      "tools": [
+        {
+          "function": {
+            "name": "read",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            },
+            "strict": false
+          },
+          "type": "function"
+        }
+      ]
+    },
+    "losses": [
+      "approximated input[6].output[1].input_image: tool result media follows the tool result as user content",
+      "dropped input[0].content[3].input_file: remote files have no equivalent on this destination and are never fetched",
+      "dropped input[1].reasoning: private reasoning cannot be replayed to another provider",
+      "dropped input[2].content[0].annotations: output metadata has no equivalent on this destination",
+      "dropped input[7]: hosted tool history has no equivalent on this destination",
+      "dropped reasoning.summary: reasoning summaries have no Chat mapping"
+    ]
+  },
+  "gemini": {
+    "request": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "start"
+            },
+            {
+              "inlineData": {
+                "data": "iVBORw0KGgo=",
+                "mimeType": "image/png"
+              }
+            },
+            {
+              "inlineData": {
+                "data": "JVBERi0xLjQK",
+                "mimeType": "application/pdf"
+              }
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "text": "Looking."
+            },
+            {
+              "functionCall": {
+                "args": {
+                  "path": "c1"
+                },
+                "id": "c1",
+                "name": "read"
+              }
+            },
+            {
+              "functionCall": {
+                "args": {
+                  "path": "c2"
+                },
+                "id": "c2",
+                "name": "read"
+              }
+            }
+          ],
+          "role": "model"
+        },
+        {
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "c1",
+                "name": "read",
+                "response": {
+                  "output": "one"
+                }
+              }
+            },
+            {
+              "functionResponse": {
+                "id": "c2",
+                "name": "read",
+                "response": {
+                  "output": "two"
+                }
+              }
+            },
+            {
+              "text": "[Media returned by tool call c2]"
+            },
+            {
+              "inlineData": {
+                "data": "iVBORw0KGgo=",
+                "mimeType": "image/png"
+              }
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "text": "No."
+            }
+          ],
+          "role": "model"
+        },
+        {
+          "parts": [
+            {
+              "text": "again"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "name": "read",
+              "parametersJsonSchema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "losses": [
+      "approximated input[6].output[1].input_image: tool result media follows the tool result as user content",
+      "dropped input[0].content[1].input_image.detail: image detail has no equivalent on this destination",
+      "dropped input[0].content[2].input_file.filename: file names have no Gemini equivalent",
+      "dropped input[0].content[3].input_file: remote files have no equivalent on this destination and are never fetched",
+      "dropped input[1].reasoning: private reasoning cannot be replayed to another provider",
+      "dropped input[2].content[0].annotations: output metadata has no equivalent on this destination",
+      "dropped input[7]: hosted tool history has no equivalent on this destination",
+      "dropped reasoning.effort: model capability is unsupported",
+      "dropped reasoning.summary: reasoning summary controls have no equivalent on this destination"
+    ]
+  }
+}

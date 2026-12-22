@@ -120,8 +120,6 @@ func TestOffRevMalformedBeforeLoss(t *testing.T) {
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"disabled","budget_tokens":"lots"}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"disabled","display":7}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"Disabled"}}`,
-		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"adaptive"}}`,
-		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"between_tools"}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"mystery"}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"budget_tokens":1024}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":7}}`,
@@ -207,17 +205,17 @@ func TestOffRevNotBroadened(t *testing.T) {
 			if rerr != nil {
 				t.Fatalf("output_config decode: %v", rerr)
 			}
-			if g.Reasoning.IsPresent() {
-				t.Fatalf("output_config must not become intent: %+v", g.Reasoning)
-			}
-			found := false
-			for _, l := range losses {
-				if l.Field == "output_config" {
-					found = true
+			if !strings.Contains(raw, `"high"`) {
+				if g.Reasoning.IsPresent() || len(losses) != 0 {
+					t.Fatalf("null effort is absent: %+v %v", g.Reasoning, losses)
 				}
+				continue
 			}
-			if !found {
-				t.Fatalf("output_config stays diagnosed loss: %v", losses)
+			if level, ok := g.Reasoning.Level(); !ok || level != "high" {
+				t.Fatalf("effort must become the named intent: %+v", g.Reasoning)
+			}
+			if len(losses) != 1 || losses[0].Field != "output_config.effort" || losses[0].Action != "approximated" {
+				t.Fatalf("effort approximation must be diagnosed: %v", losses)
 			}
 		}
 	}
@@ -232,8 +230,8 @@ func TestOffRevNotBroadened(t *testing.T) {
 		if !g.Reasoning.IsNone() {
 			t.Fatalf("disabled intent must survive alongside output_config: %+v", g.Reasoning)
 		}
-		if len(losses) != 1 || losses[0].Field != "output_config" {
-			t.Fatalf("only output_config loss: %v", losses)
+		if len(losses) != 1 || losses[0].Field != "output_config.effort" {
+			t.Fatalf("only the effort loss: %v", losses)
 		}
 	}
 }

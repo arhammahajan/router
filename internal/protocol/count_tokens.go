@@ -1,11 +1,9 @@
-// Cross-dialect token-counting translation for Anthropic
-// POST /v1/messages/count_tokens targeting OpenAI Responses
-// (/responses/input_tokens) and Gemini (:countTokens) upstreams.
+// Token counting for every ingress that has a counting endpoint (Anthropic,
+// Responses, Gemini) through every upstream that can count.
 //
-// Requests reuse the shared Anthropic source validator and destination
-// encoders so validation, tool schemas, reasoning plans, and strict/lossy
-// loss policies match generation exactly, except that max_tokens is optional
-// and stream=true is rejected.
+// A count request is decoded, planned and encoded exactly like the generation
+// it stands for, so the number describes the prompt the router would really
+// send. Only fields that never reach the prompt are removed afterwards.
 package protocol
 
 import (
@@ -14,6 +12,169 @@ import (
 	"strconv"
 	"strings"
 )
+
+// DecodeCountTokens decodes a counting request from its ingress dialect for
+// the upstream dialect that will count it. The body is generation-shaped;
+// for Gemini it is the inner GenerateContentRequest (see GeminiCountBody).
+func DecodeCountTokens(ingress, via Dialect, raw []byte, publicModel string, lim Limits, opts AnthropicDecodeOptions) (*Generation, []Loss, *RouterError) {
+	switch ingress {
+	case DialectAnthropic:
+		switch via {
+		case DialectChat:
+			return decodeAnthropicSourceWithOptions(raw, lim, anthropicDestChat, true, opts)
+		case DialectResponses:
+			return decodeAnthropicSourceWithOptions(raw, lim, anthropicDestResponses, true, opts)
+		case DialectGemini:
+			return decodeAnthropicSourceWithOptions(raw, lim, anthropicDestGemini, true, opts)
+		}
+	case DialectResponses:
+		switch via {
+		case DialectChat:
+			return DecodeResponsesRequest(raw, lim)
+		case DialectAnthropic:
+			return DecodeResponsesForAnthropic(raw, lim)
+		case DialectGemini:
+			return DecodeResponsesForGemini(raw, lim)
+		}
+	case DialectGemini:
+		switch via {
+		case DialectChat:
+			return DecodeGeminiRequest(raw, publicModel, false, lim)
+		case DialectResponses:
+			return DecodeGeminiForResponses(raw, publicModel, false, lim)
+		case DialectAnthropic:
+			return DecodeGeminiForAnthropic(raw, publicModel, false, lim)
+		}
+	}
+	return nil, nil, &RouterError{Status: 400, Code: "count_tokens_unsupported",
+		Msg: "Exact token counting is unavailable for this model. The router does not estimate token counts."}
+}
+
+// EncodeCountTokens renders the counting body for the upstream dialect.
+func EncodeCountTokens(via Dialect, gen *Generation, planned PlannedEffort, upstreamModel string) ([]byte, *RouterError) {
+	gen.Stream = false
+	switch via {
+	case DialectAnthropic:
+		return encodeAnthropicCountTokens(gen, planned, upstreamModel)
+	case DialectResponses:
+		return EncodeResponsesCountTokensRequest(gen, planned, upstreamModel)
+	case DialectGemini:
+		return EncodeGeminiCountTokensRequest(gen, planned, upstreamModel)
+	default:
+		return EncodeChatRequest(gen, planned, upstreamModel)
+	}
+}
+
+func encodeAnthropicCountTokens(gen *Generation, planned PlannedEffort, upstreamModel string) ([]byte, *RouterError) {
+	wire, _, rerr := EncodeAnthropicRequestWithOptions(gen, planned, upstreamModel, PromptCacheOptions{})
+	if rerr != nil {
+		return nil, rerr
+	}
+	return keepMembers(wire, "model", "messages", "system", "tools", "tool_choice", "thinking", "output_config")
+}
+
+// keepMembers drops every top-level member that is not named.
+func keepMembers(wire []byte, names ...string) ([]byte, *RouterError) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(wire, &obj); err != nil || obj == nil {
+		return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+	}
+	kept := make(map[string]json.RawMessage, len(names))
+	for _, name := range names {
+		if raw, ok := obj[name]; ok {
+			kept[name] = raw
+		}
+	}
+	out, err := json.Marshal(kept)
+	if err != nil {
+		return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+	}
+	return out, nil
+}
+
+// ParseTokenCount reads the count from an upstream counting response. Chat
+// counting endpoints (llama.cpp) answer in the Responses shape. A missing or
+// malformed count is a 502; the router never estimates.
+func ParseTokenCount(via Dialect, raw []byte) (int64, *RouterError) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return 0, invalidCountTokensUpstreamError()
+	}
+	field := "input_tokens"
+	switch via {
+	case DialectGemini:
+		field = "totalTokens"
+	case DialectResponses, DialectChat:
+		if rawObj, ok := obj["object"]; ok {
+			var kind string
+			if err := json.Unmarshal(rawObj, &kind); err != nil || kind != "response.input_tokens" {
+				return 0, invalidCountTokensUpstreamError()
+			}
+		}
+	}
+	n, ok := parseNonNegativeJSONInt(obj[field])
+	if !ok {
+		return 0, invalidCountTokensUpstreamError()
+	}
+	return n, nil
+}
+
+// RenderTokenCount writes the count in the ingress dialect's response shape.
+func RenderTokenCount(ingress Dialect, n int64) []byte {
+	switch ingress {
+	case DialectGemini:
+		return []byte(fmt.Sprintf(`{"totalTokens":%d}`, n))
+	case DialectResponses:
+		return []byte(fmt.Sprintf(`{"object":"response.input_tokens","input_tokens":%d}`, n))
+	default:
+		return []byte(fmt.Sprintf(`{"input_tokens":%d}`, n))
+	}
+}
+
+// GeminiCountBody returns the generation request inside a Gemini countTokens
+// body: either the wrapped generateContentRequest or the bare
+// {contents, systemInstruction, tools, generationConfig} form. The model
+// belongs to the URL, so a model member is removed.
+func GeminiCountBody(raw []byte) ([]byte, *RouterError) {
+	bad := func(msg string) ([]byte, *RouterError) {
+		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest, Msg: msg}
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil || top == nil {
+		return bad("'body' must be a JSON object")
+	}
+	inner := top
+	for _, name := range []string{"generateContentRequest", "generate_content_request"} {
+		wrapped, ok := top[name]
+		if !ok {
+			continue
+		}
+		if _, both := top["contents"]; both {
+			return bad("'contents' cannot be combined with 'generateContentRequest'")
+		}
+		inner = nil
+		if err := json.Unmarshal(wrapped, &inner); err != nil || inner == nil {
+			return bad("'generateContentRequest' must be an object")
+		}
+		break
+	}
+	delete(inner, "model")
+	out, err := json.Marshal(inner)
+	if err != nil {
+		return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
+	}
+	return out, nil
+}
+
+// FlattenGeminiCount turns {"generateContentRequest": {...}} into the bare
+// form that Vertex AI expects.
+func FlattenGeminiCount(raw []byte) ([]byte, *RouterError) {
+	inner, rerr := GeminiCountBody(raw)
+	if rerr != nil {
+		return nil, rerr
+	}
+	return keepMembers(inner, "contents", "systemInstruction", "tools", "generationConfig")
+}
 
 // DecodeAnthropicCountTokensForResponses decodes an Anthropic count_tokens
 // request body into the shared IR plus the Responses-destination loss plan
@@ -103,41 +264,6 @@ func EncodeGeminiCountTokensRequest(gen *Generation, planned PlannedEffort, upst
 	return out, nil
 }
 
-// TranslateResponsesCountTokensJSON validates an OpenAI
-// /responses/input_tokens response ({"object":"response.input_tokens",
-// "input_tokens":N}) and renders Anthropic's {"input_tokens":N}.
-func TranslateResponsesCountTokensJSON(raw []byte) ([]byte, *RouterError) {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
-		return nil, invalidCountTokensUpstreamError()
-	}
-	if rawObj, ok := obj["object"]; ok {
-		var kind string
-		if err := json.Unmarshal(rawObj, &kind); err != nil || kind != "response.input_tokens" {
-			return nil, invalidCountTokensUpstreamError()
-		}
-	}
-	n, ok := parseNonNegativeJSONInt(obj["input_tokens"])
-	if !ok {
-		return nil, invalidCountTokensUpstreamError()
-	}
-	return []byte(fmt.Sprintf(`{"input_tokens":%d}`, n)), nil
-}
-
-// TranslateGeminiCountTokensJSON validates a Gemini :countTokens response
-// ({"totalTokens":N}) and renders Anthropic's {"input_tokens":N}.
-func TranslateGeminiCountTokensJSON(raw []byte) ([]byte, *RouterError) {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
-		return nil, invalidCountTokensUpstreamError()
-	}
-	n, ok := parseNonNegativeJSONInt(obj["totalTokens"])
-	if !ok {
-		return nil, invalidCountTokensUpstreamError()
-	}
-	return []byte(fmt.Sprintf(`{"input_tokens":%d}`, n)), nil
-}
-
 func invalidCountTokensUpstreamError() *RouterError {
 	return &RouterError{
 		Status: 502,
@@ -166,4 +292,15 @@ func parseNonNegativeJSONInt(raw json.RawMessage) (int64, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// ChatHasMedia reports whether an encoded Chat body carries anything but
+// text. The template-and-tokenize fallback cannot count images or audio.
+func ChatHasMedia(wire []byte) bool {
+	for _, marker := range []string{`"type":"image_url"`, `"type":"input_audio"`, `"type":"file"`, `"type":"video_url"`} {
+		if strings.Contains(string(wire), marker) {
+			return true
+		}
+	}
+	return false
 }
