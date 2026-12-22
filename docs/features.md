@@ -29,7 +29,7 @@ Tracks shipped and planned work for `router`. Check the code for current behavio
 | RTR-5 | protocol | Codex `multi_agent_v1` namespace tool bridge | Proposed | §5 |
 | RTR-6 | search | Unified hosted web search bridge and pluggable search backends | Proposed | §6 |
 | RTR-7 | router | OpenRouter session-sticky cheapest-endpoint routing | Proposed | §7 |
-| RTR-8 | server | Google Code Assist `v1internal` ingress | Proposed | §8 |
+| RTR-8 | server | Google Code Assist `v1internal` ingress | Shipped | §8 |
 
 ## 0. Shipped baseline
 
@@ -216,7 +216,7 @@ An opt-in cost optimizer for OpenRouter routes:
 
 ## 8. Google Code Assist `v1internal` ingress (RTR-8)
 
-**Proposed.**
+**Shipped.**
 
 Lets Antigravity (`agy`) and gemini-cli use the router. It is an adapter in
 front of the Gemini ingress, not a new dialect: `config.Dialect*`, providers and
@@ -258,8 +258,8 @@ The adapter reads the body, then calls `handleGemini` with
    `functionResponse`. `agy` sends `model`, which the decoder rejects.
 3. For `userAgent: "antigravity"` only, removing `thinkingConfig.thinkingBudget`.
    It echoes the router's model list and is not a user choice. If the model ID
-   ends in `#minimal`, `#low`, `#medium` or `#high`, and the full ID is not
-   itself a route, the suffix is removed and becomes
+   ends in `-minimal`, `-low`, `-medium` or `-high`, the full ID is not a route
+   and the shorter name is, the suffix is removed and becomes
    `thinkingConfig.thinkingLevel`. An empty or `includeThoughts: false`-only
    `thinkingConfig` is removed.
 
@@ -293,5 +293,19 @@ and the helper lists `commandModelIds`, `tabModelIds`, `mqueryModelIds`,
   M1500 were tested, so the list stops at 1500 entries.
 - `maxTokens` and `maxOutputTokens` are omitted when unknown.
 - A model with known efforts gets its plain entry plus one entry per supported
-  level among minimal, low, medium and high: ID `name#high`, display name
-  `name (High)`. The client's `--effort` picks between such entries.
+  level among minimal, low, medium and high: ID `name-high`, display name
+  `name (High)`. The client's `--effort` finds variants by this ID pattern; it
+  does not work with another separator. Selecting `name` by itself picks
+  `name-medium` when that entry exists.
+
+### Limits
+
+- `xhigh`, `max` and `none` efforts are not offered: Gemini's `thinkingLevel`
+  has no such values.
+- The `cliproxyapi` provider translates Gemini ingress to Chat even with
+  `passthrough = true`, so these requests are translated too. A custom provider
+  with `dialect = "gemini"` gets the inner request natively.
+- Requests are read before they queue for a generation slot, because the model
+  is in the body.
+- Live checks covered `agy` 1.6.2 only. gemini-cli, the Antigravity desktop app
+  and images are covered by unit tests or not at all.

@@ -108,7 +108,7 @@ provider = "anthup"
 model = "claude-sonnet-4-5"
 
 [[models]]
-name = "literal#high"
+name = "literal-high"
 provider = "gemup"
 model = "literal-high-up"
 
@@ -607,11 +607,10 @@ func TestCodeAssistSecretIsolationLogsAndTelemetry(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("got %d telemetry rows, want 2", len(rows))
 	}
-	if rows[0].Endpoint != "/v1internal:streamGenerateContent" {
-		t.Fatalf("row[0].Endpoint = %q, want /v1internal:streamGenerateContent", rows[0].Endpoint)
-	}
-	if rows[1].Endpoint != "/v1internal:generateContent" {
-		t.Fatalf("row[1].Endpoint = %q, want /v1internal:generateContent", rows[1].Endpoint)
+	// Both rows can share a millisecond, so their order is not fixed.
+	endpoints := map[string]bool{rows[0].Endpoint: true, rows[1].Endpoint: true}
+	if !endpoints["/v1internal:streamGenerateContent"] || !endpoints["/v1internal:generateContent"] {
+		t.Fatalf("endpoints = %v, want both key-free v1internal paths", endpoints)
 	}
 	googleFP := config.KeyFingerprint(googleToken)
 	for i, row := range rows {
@@ -743,7 +742,7 @@ func TestCodeAssistThinkingAndLevelSuffix(t *testing.T) {
 	}
 
 	t.Run("high_suffix_strips_and_replaces_thinkingBudget", func(t *testing.T) {
-		body := `{"model":"router-alpha#high","userAgent":"antigravity","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":4096,"thinkingConfig":{"includeThoughts":true,"thinkingBudget":1024}}}}`
+		body := `{"model":"router-alpha-high","userAgent":"antigravity","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":4096,"thinkingConfig":{"includeThoughts":true,"thinkingBudget":1024}}}}`
 		status, _, data := postNative(t, h.router.URL+"/v1internal:generateContent", body, nil)
 		if status != 200 {
 			t.Fatalf("status=%d body=%s", status, data)
@@ -771,7 +770,7 @@ func TestCodeAssistThinkingAndLevelSuffix(t *testing.T) {
 	})
 
 	t.Run("high_suffix_creates_generationConfig_when_absent", func(t *testing.T) {
-		body := `{"model":"models/router-alpha#low","userAgent":"antigravity","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`
+		body := `{"model":"models/router-alpha-low","userAgent":"antigravity","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`
 		status, _, data := postNative(t, h.router.URL+"/v1internal:generateContent", body, nil)
 		if status != 200 {
 			t.Fatalf("status=%d body=%s", status, data)
@@ -793,7 +792,7 @@ func TestCodeAssistThinkingAndLevelSuffix(t *testing.T) {
 	})
 
 	t.Run("real_route_ending_in_high_is_not_stripped", func(t *testing.T) {
-		body := `{"model":"literal#high","userAgent":"antigravity","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`
+		body := `{"model":"literal-high","userAgent":"antigravity","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`
 		status, _, data := postNative(t, h.router.URL+"/v1internal:generateContent", body, nil)
 		if status != 200 {
 			t.Fatalf("status=%d body=%s", status, data)
@@ -804,7 +803,7 @@ func TestCodeAssistThinkingAndLevelSuffix(t *testing.T) {
 			t.Fatalf("upstream path=%q, want literal-high-up", h.lastPath)
 		}
 		if strings.Contains(string(h.lastBody), "thinkingLevel") {
-			t.Fatalf("real #high route must not inject thinkingLevel: %s", h.lastBody)
+			t.Fatalf("real -high route must not inject thinkingLevel: %s", h.lastBody)
 		}
 	})
 
@@ -842,19 +841,19 @@ func TestCodeAssistThinkingAndLevelSuffix(t *testing.T) {
 		}
 	})
 
-	t.Run("dynamic_provider_route_with_high_suffix_strips_suffix", func(t *testing.T) {
-		body := `{"model":"gemup/gemini-2.5-flash#high","userAgent":"antigravity","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`
+	t.Run("unlisted_dynamic_name_keeps_high_suffix", func(t *testing.T) {
+		body := `{"model":"gemup/gemini-2.5-flash-high","userAgent":"antigravity","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`
 		status, _, data := postNative(t, h.router.URL+"/v1internal:generateContent", body, nil)
 		if status != 200 {
 			t.Fatalf("status=%d body=%s", status, data)
 		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.lastPath != "/v1beta/models/gemini-2.5-flash:generateContent" {
-			t.Fatalf("dynamic route with #high must strip suffix, got upstream path %q", h.lastPath)
+		if h.lastPath != "/v1beta/models/gemini-2.5-flash-high:generateContent" {
+			t.Fatalf("an unlisted name may be a real upstream model, got upstream path %q", h.lastPath)
 		}
-		if !strings.Contains(string(h.lastBody), `"thinkingLevel":"HIGH"`) {
-			t.Fatalf("expected thinkingLevel HIGH in upstream body: %s", h.lastBody)
+		if strings.Contains(string(h.lastBody), "thinkingLevel") {
+			t.Fatalf("unexpected thinkingLevel in upstream body: %s", h.lastBody)
 		}
 	})
 }

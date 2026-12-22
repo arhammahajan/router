@@ -179,10 +179,7 @@ func (s *Server) drainControlBody(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) codeAssistAvailableModels() []byte {
 	rows, _ := s.buildListing()
-	listedNames := make(map[string]struct{}, len(rows))
-	for _, row := range rows {
-		listedNames[row.name] = struct{}{}
-	}
+	snap := s.reg.Current() // only to skip variants that name a real route
 
 	eligible := make([]listingRow, 0, len(rows))
 	for _, row := range rows {
@@ -206,7 +203,7 @@ func (s *Server) codeAssistAvailableModels() []byte {
 		caps := capability.ReasoningFor(row.contract)
 		var variants []codeAssistEffort
 		for _, e := range codeAssistEffortVariants(caps) {
-			if _, collides := listedNames[row.name+"#"+e.level]; collides {
+			if codeAssistExactRoute(snap, row.name+"-"+e.level) {
 				continue
 			}
 			variants = append(variants, e)
@@ -226,7 +223,7 @@ func (s *Server) codeAssistAvailableModels() []byte {
 		modelIDs = append(modelIDs, row.name)
 
 		for _, e := range variants {
-			id := row.name + "#" + e.level
+			id := row.name + "-" + e.level
 			v := base
 			v.DisplayName = label + " (" + e.label + ")"
 			v.Model = fmt.Sprintf("MODEL_PLACEHOLDER_M%d", len(modelIDs))

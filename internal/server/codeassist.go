@@ -24,10 +24,10 @@ var (
 		suffix string
 		level  string
 	}{
-		{"#minimal", "MINIMAL"},
-		{"#low", "LOW"},
-		{"#medium", "MEDIUM"},
-		{"#high", "HIGH"},
+		{"-minimal", "MINIMAL"},
+		{"-low", "LOW"},
+		{"-medium", "MEDIUM"},
+		{"-high", "HIGH"},
 	}
 )
 
@@ -394,7 +394,7 @@ func (s *Server) cleanCodeAssistRequest(
 		}
 	}
 
-	// 3. #level suffix and antigravity thinkingConfig cleanup.
+	// 3. -level suffix and antigravity thinkingConfig cleanup.
 	level := ""
 	if base, lvl, ok := splitCodeAssistLevel(s.reg.Current(), model); ok {
 		model = base
@@ -499,15 +499,13 @@ func isFunctionResponsePart(part map[string]json.RawMessage) bool {
 	return hasFR
 }
 
-// splitCodeAssistLevel strips a #minimal/#low/#medium/#high suffix unless the
-// full model ID already resolves to a non-dynamic route on snap.
+// splitCodeAssistLevel undoes the effort variants of the model list: name-high
+// is name at level high when only name is a route.
 func splitCodeAssistLevel(snap *router.Snapshot, model string) (base, level string, ok bool) {
 	for _, s := range codeAssistLevelSuffixes {
-		if strings.HasSuffix(model, s.suffix) && len(model) > len(s.suffix) {
-			if codeAssistExactRoute(snap, model) {
-				return "", "", false
-			}
-			return model[:len(model)-len(s.suffix)], s.level, true
+		base, found := strings.CutSuffix(model, s.suffix)
+		if found && codeAssistExactRoute(snap, base) && !codeAssistExactRoute(snap, model) {
+			return base, s.level, true
 		}
 	}
 	return "", "", false
@@ -531,7 +529,7 @@ func codeAssistExactRoute(snap *router.Snapshot, name string) bool {
 	if _, isProv := snap.Provider(prov); !isProv {
 		return true
 	}
-	// Under allow_dynamic_routes, "prov/anything#high" resolves dynamically;
+	// Under allow_dynamic_routes, "prov/anything" resolves dynamically;
 	// check the snapshot's explicit, llama and catalog routes before keeping it.
 	for _, m := range snap.Models() {
 		if m.Name == name {

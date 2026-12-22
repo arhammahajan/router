@@ -19,6 +19,7 @@ Gemini JSON-array stream completion waits for the closing bracket. SSE streams r
 | `POST /v1/messages`, `POST /messages` | Accepts Anthropic ingress. Routes as native passthrough, or translates to Chat, Responses, or Gemini. |
 | `POST /v1/messages/count_tokens`, `POST /v1/responses/input_tokens`, `POST /v1beta/models/{name}:countTokens` | Counts input tokens for any ingress, natively or translated. See [Token counting](#token-counting). |
 | `POST /v1beta/models/{name}:generateContent`, `POST /v1beta/models/{name}:streamGenerateContent`, and the `/v1/`, versionless `/models/`, and `tunedModels` forms | Accepts Gemini ingress. Routes natively or translates to Chat, Responses, or Anthropic according to ingress dispatch. Reads the model and method from the URL, accepts only `?alt=sse`, `?alt=json`, and auth-only `?key=` query parameters, and rejects `model` and `stream` in the request body. Unknown methods return HTTP 404. `:bidiGenerateContent` over plain HTTP returns HTTP 501 and names the WebSocket path. Downstream framing follows the requested `alt` parameter. It sends `text/event-stream` for `alt=sse` and an incremental JSON array otherwise. Native passthrough preserves the upstream content type for both JSON-array and SSE streams. |
+| `POST /v1internal:{method}`, `POST /ca/{key}/v1internal:{method}` | Accepts Google Code Assist ingress from Antigravity and gemini-cli. Unwraps the envelope, then routes as Gemini ingress. See [Code Assist](#code-assist). |
 | `GET /v1/models`, `GET /models`, and `/{id}` under each | Returns the canonical model list, or one model, in OpenAI shape. Requests with an `anthropic-version` header also get the Anthropic members; requests with `x-goog-api-key` or `x-goog-api-client` get the Gemini shape. Includes trusted `metadata.router` fields. Omits aliases and disabled routes. Query keys do not authenticate these paths. |
 | `GET /muse-code/models`, `GET /v1/muse-code/models` | Returns the header-authenticated Muse projection with typed reasoning variants and display-limit defaults. Serves cached reads only. |
 | `GET /v1beta/models`, `GET /v1beta/models/{id}` | Serves Gemini model discovery with canonical resources, pagination, and known limits. Omits unknown limits. Authenticates with headers or `?key=`. |
@@ -66,6 +67,21 @@ With several candidates and no hint it returns HTTP 400 `provider_required`. Wit
 ### Vertex AI
 
 Vertex paths (`/v1/projects/.../publishers/google/models/{model}:{method}`, the `v1beta1` and `/publishers/` forms, and `publishers/anthropic` with `:rawPredict`, `:streamRawPredict`, and `count-tokens:rawPredict`) map onto the Gemini and Anthropic handlers, so they route and translate like any other request. A `gemini` provider may use a Vertex `base_url` ending in `/publishers/google`. The router does not mint Google access tokens; supply one as the credential.
+
+### Code Assist
+
+Point Antigravity's CLI at the router with the router key in the URL:
+
+```sh
+CLOUD_CODE_URL=http://127.0.0.1:4000/ca/YOUR_ROUTER_KEY agy
+```
+
+With `auth_mode = "none"`, leave out `/ca/YOUR_ROUTER_KEY`. You still need to be
+signed in to `agy`; the router discards the Google token it sends. Startup calls
+are answered locally, so quota and account screens show placeholder data. Models
+with known efforts also appear as `name-low`, `name-high` and so on, which
+`--effort` selects. The wire contract and limits are in
+[features.md](features.md#8-google-code-assist-v1internal-ingress-rtr-8).
 
 ### WebSockets
 

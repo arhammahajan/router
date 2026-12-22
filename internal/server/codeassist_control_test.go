@@ -71,10 +71,10 @@ func decodeAvailableModels(t *testing.T, data []byte) fetchAvailableModelsRespon
 func stripEffortVariants(ids []string) []string {
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if strings.HasSuffix(id, "#minimal") ||
-			strings.HasSuffix(id, "#low") ||
-			strings.HasSuffix(id, "#medium") ||
-			strings.HasSuffix(id, "#high") {
+		if strings.HasSuffix(id, "-minimal") ||
+			strings.HasSuffix(id, "-low") ||
+			strings.HasSuffix(id, "-medium") ||
+			strings.HasSuffix(id, "-high") {
 			continue
 		}
 		out = append(out, id)
@@ -273,7 +273,7 @@ func TestCodeAssistAvailableModelsCatalogOrderHiddenAndV1Parity(t *testing.T) {
 	}
 
 	got := decodeAvailableModels(t, rec.Body.Bytes())
-	wantOrder := []string{"static-b", "static-a", "static-a#low", "static-a#high", "llama-one", "cat-one"}
+	wantOrder := []string{"static-b", "static-a", "static-a-low", "static-a-high", "llama-one", "cat-one"}
 	if len(got.AgentModelSorts) != 1 || got.AgentModelSorts[0].DisplayName != "Recommended" || len(got.AgentModelSorts[0].Groups) != 1 {
 		t.Fatalf("unexpected agentModelSorts: %+v", got.AgentModelSorts)
 	}
@@ -484,7 +484,7 @@ func TestCodeAssistAvailableModelsCapabilitiesLimitsAndTextFilter(t *testing.T) 
 
 func TestCodeAssistAvailableModelsEffortVariantsAndCollisions(t *testing.T) {
 	cfg := codeAssistTestConfig([]config.Model{
-		{Name: "beta#low", Provider: "up", Upstream: "u-beta-low"},
+		{Name: "beta-low", Provider: "up", Upstream: "u-beta-low"},
 		{
 			Name:     "beta",
 			Provider: "up",
@@ -492,7 +492,7 @@ func TestCodeAssistAvailableModelsEffortVariantsAndCollisions(t *testing.T) {
 			Metadata: json.RawMessage(`{"display_name":"Beta Display"}`),
 		},
 		{Name: "alpha", Provider: "up", Upstream: "u-alpha"},
-		{Name: "alpha#high", Provider: "up", Upstream: "u-alpha-high"},
+		{Name: "alpha-high", Provider: "up", Upstream: "u-alpha-high"},
 		{Name: "no-efforts", Provider: "up", Upstream: "u-no-efforts"},
 		{Name: "empty-efforts", Provider: "up", Upstream: "u-empty"},
 	}, map[string]capability.Overrides{
@@ -505,7 +505,7 @@ func TestCodeAssistAvailableModelsEffortVariantsAndCollisions(t *testing.T) {
 			"reasoning.supported":     capability.BoolValue(true),
 			"reasoning.effort.values": mustStringList(t, []string{"high", "low"}),
 		},
-		"alpha#high": {
+		"alpha-high": {
 			"limits.context_window": capability.IntValue(50000),
 		},
 		"no-efforts": {
@@ -524,12 +524,12 @@ func TestCodeAssistAvailableModelsEffortVariantsAndCollisions(t *testing.T) {
 	}
 
 	got := decodeAvailableModels(t, rec.Body.Bytes())
-	// beta#low collides with the listed route beta#low; alpha#high collides with alpha#high.
+	// beta-low collides with the listed route beta-low; alpha-high collides with alpha-high.
 	wantOrder := []string{
-		"beta#low",
-		"beta", "beta#minimal", "beta#medium", "beta#high",
-		"alpha", "alpha#low",
-		"alpha#high",
+		"beta-low",
+		"beta", "beta-minimal", "beta-medium", "beta-high",
+		"alpha", "alpha-low",
+		"alpha-high",
 		"no-efforts",
 		"empty-efforts",
 	}
@@ -540,28 +540,28 @@ func TestCodeAssistAvailableModelsEffortVariantsAndCollisions(t *testing.T) {
 
 	// Display names for base and variants.
 	if got.Models["beta"].DisplayName != "Beta Display" ||
-		got.Models["beta#minimal"].DisplayName != "Beta Display (Minimal)" ||
-		got.Models["beta#medium"].DisplayName != "Beta Display (Medium)" ||
-		got.Models["beta#high"].DisplayName != "Beta Display (High)" {
+		got.Models["beta-minimal"].DisplayName != "Beta Display (Minimal)" ||
+		got.Models["beta-medium"].DisplayName != "Beta Display (Medium)" ||
+		got.Models["beta-high"].DisplayName != "Beta Display (High)" {
 		t.Fatalf("beta display names: base=%q min=%q med=%q high=%q",
 			got.Models["beta"].DisplayName,
-			got.Models["beta#minimal"].DisplayName,
-			got.Models["beta#medium"].DisplayName,
-			got.Models["beta#high"].DisplayName)
+			got.Models["beta-minimal"].DisplayName,
+			got.Models["beta-medium"].DisplayName,
+			got.Models["beta-high"].DisplayName)
 	}
-	if got.Models["alpha#low"].DisplayName != "alpha (Low)" {
-		t.Fatalf("alpha#low displayName=%q want %q", got.Models["alpha#low"].DisplayName, "alpha (Low)")
+	if got.Models["alpha-low"].DisplayName != "alpha (Low)" {
+		t.Fatalf("alpha-low displayName=%q want %q", got.Models["alpha-low"].DisplayName, "alpha (Low)")
 	}
 	// Colliding listed route retains its own capabilities and was not overwritten.
-	if got.Models["alpha#high"].MaxTokens != 50000 || got.Models["alpha#high"].SupportsThinking {
-		t.Fatalf("colliding listed route alpha#high was overwritten: %+v", got.Models["alpha#high"])
+	if got.Models["alpha-high"].MaxTokens != 50000 || got.Models["alpha-high"].SupportsThinking {
+		t.Fatalf("colliding listed route alpha-high was overwritten: %+v", got.Models["alpha-high"])
 	}
-	if got.Models["beta#low"].DisplayName != "beta#low" || got.Models["beta#low"].SupportsThinking {
-		t.Fatalf("colliding listed route beta#low was overwritten: %+v", got.Models["beta#low"])
+	if got.Models["beta-low"].DisplayName != "beta-low" || got.Models["beta-low"].SupportsThinking {
+		t.Fatalf("colliding listed route beta-low was overwritten: %+v", got.Models["beta-low"])
 	}
 	// Variants inherit base capabilities and limits, and get unique enums.
-	if !got.Models["beta#high"].SupportsThinking || got.Models["beta#high"].MaxTokens != 100000 {
-		t.Fatalf("variant should carry base capability facts: %+v", got.Models["beta#high"])
+	if !got.Models["beta-high"].SupportsThinking || got.Models["beta-high"].MaxTokens != 100000 {
+		t.Fatalf("variant should carry base capability facts: %+v", got.Models["beta-high"])
 	}
 	for i, id := range gotOrder {
 		wantEnum := fmt.Sprintf("MODEL_PLACEHOLDER_M%d", i)
@@ -590,16 +590,16 @@ func TestCodeAssistAvailableModelsSpecialNames(t *testing.T) {
 	got := decodeAvailableModels(t, rec.Body.Bytes())
 	wantOrder := []string{
 		"team/gem:flash",
-		"team/gem:flash#low",
-		"team/gem:flash#high",
+		"team/gem:flash-low",
+		"team/gem:flash-high",
 		"org/sub/model:v2",
 	}
 	gotOrder := got.AgentModelSorts[0].Groups[0].ModelIDs
 	if !reflect.DeepEqual(gotOrder, wantOrder) {
 		t.Fatalf("order=%v want %v", gotOrder, wantOrder)
 	}
-	if got.Models["team/gem:flash#high"].DisplayName != "team/gem:flash (High)" {
-		t.Fatalf("displayName=%q", got.Models["team/gem:flash#high"].DisplayName)
+	if got.Models["team/gem:flash-high"].DisplayName != "team/gem:flash (High)" {
+		t.Fatalf("displayName=%q", got.Models["team/gem:flash-high"].DisplayName)
 	}
 	if got.DefaultAgentModelID != "team/gem:flash" {
 		t.Fatalf("default=%q", got.DefaultAgentModelID)
@@ -678,7 +678,7 @@ func TestCodeAssistAvailableModelsCapAndGroupBoundaries(t *testing.T) {
 		if len(gotIDs) != 1498 || len(got.Models) != 1498 {
 			t.Fatalf("got %d entries, want 1498", len(gotIDs))
 		}
-		for _, absent := range []string{"group-4", "group-4#low", "group-4#medium", "group-4#high", "after-group"} {
+		for _, absent := range []string{"group-4", "group-4-low", "group-4-medium", "group-4-high", "after-group"} {
 			if _, ok := got.Models[absent]; ok {
 				t.Fatalf("%q must not be emitted when group exceeds cap", absent)
 			}
@@ -725,8 +725,8 @@ func TestCodeAssistAvailableModelsCapAndGroupBoundaries(t *testing.T) {
 			t.Fatalf("got %d entries, want 1500", len(gotIDs))
 		}
 		if got.Models["group-4"].Model != "MODEL_PLACEHOLDER_M1496" ||
-			got.Models["group-4#high"].Model != "MODEL_PLACEHOLDER_M1499" {
-			t.Fatalf("group-4 enums: base=%q high=%q", got.Models["group-4"].Model, got.Models["group-4#high"].Model)
+			got.Models["group-4-high"].Model != "MODEL_PLACEHOLDER_M1499" {
+			t.Fatalf("group-4 enums: base=%q high=%q", got.Models["group-4"].Model, got.Models["group-4-high"].Model)
 		}
 		if _, ok := got.Models["overflow"]; ok {
 			t.Fatalf("overflow model must be omitted")
@@ -818,6 +818,37 @@ func TestCodeAssistAvailableModelsDuplicateDisplayNames(t *testing.T) {
 	for id, want := range map[string]string{"a/m": "a/m", "b/m": "b/m", "c/m": "Other"} {
 		if got.Models[id].DisplayName != want {
 			t.Errorf("%s display name = %q, want %q", id, got.Models[id].DisplayName, want)
+		}
+	}
+}
+
+// Every variant the model list offers must resolve back to its route.
+func TestCodeAssistVariantsRoundTrip(t *testing.T) {
+	efforts := map[string]capability.Overrides{}
+	var models []config.Model
+	for _, name := range []string{"plain", "og/m:x", "odd-low"} {
+		models = append(models, config.Model{Name: name, Provider: "up", Upstream: "m"})
+		efforts[name] = capability.Overrides{
+			"reasoning.supported":     capability.BoolValue(true),
+			"reasoning.effort.values": mustStringList(t, []string{"low", "high"}),
+		}
+	}
+	s := New(codeAssistTestConfig(models, efforts))
+	var got fetchAvailableModelsResponse
+	if err := json.Unmarshal(s.codeAssistAvailableModels(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range models {
+		if base, _, ok := splitCodeAssistLevel(s.reg.Current(), m.Name); ok {
+			t.Errorf("route %q was split to %q", m.Name, base)
+		}
+		for id, want := range map[string]string{m.Name + "-low": "LOW", m.Name + "-high": "HIGH"} {
+			if _, listed := got.Models[id]; !listed {
+				t.Errorf("%q is not listed", id)
+			}
+			if base, level, ok := splitCodeAssistLevel(s.reg.Current(), id); !ok || base != m.Name || level != want {
+				t.Errorf("split(%q) = %q, %q, %v", id, base, level, ok)
+			}
 		}
 	}
 }
