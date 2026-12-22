@@ -98,7 +98,7 @@ func (s *Server) recordAdmissionReject(r *http.Request, ingress, limit, model st
 		durMS = 0
 	}
 
-	rawKey := firstClientKey(r)
+	rawKey := s.admissionClientKey(r)
 	keyID := config.KeyFingerprint(rawKey)
 	keyLabel := config.MaskKeyHint(rawKey)
 	if s.cfg != nil && s.cfg.Telemetry != nil {
@@ -107,13 +107,11 @@ func (s *Server) recordAdmissionReject(r *http.Request, ingress, limit, model st
 		}
 	}
 
-	var clientName, endpointPath string
+	var clientName string
 	if r != nil {
 		clientName = telemetry.SanitizeClientName(r.Header.Get("User-Agent"))
-		if r.URL != nil {
-			endpointPath = r.URL.Path
-		}
 	}
+	endpointPath := telemetryEndpointPath(r)
 
 	s.tel.Record(telemetry.RequestRecord{
 		ID:             reqID,

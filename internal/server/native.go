@@ -97,12 +97,17 @@ func (s *Server) registerNativeRoutes() {
 	s.mux.HandleFunc("/tunedModels/", s.handleGemini)
 	s.registerPassthroughRoutes()
 	s.registerVertexRoutes()
+	s.registerCodeAssistRoutes()
 }
 
 // nativeNotFound reports ingress-specific 404s for subresources and
 // Gemini-like paths that reached the "/" catch-all (list paths, unknown
 // methods). It reports whether it handled the request.
 func (s *Server) nativeNotFound(w http.ResponseWriter, r *http.Request) bool {
+	if strings.HasPrefix(r.URL.EscapedPath(), "/v1internal:") {
+		s.handleCodeAssist(w, r)
+		return true
+	}
 	p := r.URL.Path
 	if strings.HasPrefix(p, "/v1/responses/") || strings.HasPrefix(p, "/responses/") ||
 		p == "/v1/responses/" || p == "/responses/" {

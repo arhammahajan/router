@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/v1internal:fetchAdminControls",
+  "headers": {
+    "User-Agent": "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=arm64; cl=1050352594; auth_method=consumer)",
+    "Authorization": "<redacted>",
+    "Content-Type": "application/json",
+    "X-Aicode-Account-Track": "consumer",
+    "Accept-Encoding": "gzip"
+  },
+  "body": {
+    "project": "router-local"
+  }
+}

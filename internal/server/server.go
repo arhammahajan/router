@@ -15,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/arhammahajan/router/internal/capability"
@@ -54,6 +55,9 @@ type Server struct {
 	// bounded memory and no background goroutines.
 	unsupportedLog *unsupportedEndpointLimiter
 	responses      *responseStore // nil unless configured
+	// codeAssistOmitted is the last logged count of models left out of the
+	// Code Assist model list.
+	codeAssistOmitted atomic.Int64
 	// onQueueWait is an optional test hook invoked right before blocking on
 	// the generation queue (nil in production).
 	onQueueWait func()
@@ -195,6 +199,10 @@ func isGenerationEndpoint(r *http.Request) (string, bool) {
 		(call.method == "generateContent" || call.method == "streamGenerateContent") {
 		return call.name, true
 	}
+	if call, ok := parseCodeAssistPath(r.URL.EscapedPath()); ok &&
+		(call.method == "generateContent" || call.method == "streamGenerateContent") {
+		return "", true
+	}
 	return "", false
 }
 
@@ -209,6 +217,7 @@ func overloadIngress(path string) string {
 	if strings.HasPrefix(path, "/v1beta/") ||
 		strings.HasPrefix(path, "/v1/models/") || strings.HasPrefix(path, "/v1/tunedModels/") ||
 		strings.HasPrefix(path, "/models/") || strings.HasPrefix(path, "/tunedModels/") ||
+		strings.HasPrefix(path, "/v1internal:") || strings.HasPrefix(path, "/ca/") ||
 		path == "/v1beta/models" || path == "/v1beta/tunedModels" ||
 		path == "/v1/tunedModels" || path == "/tunedModels" {
 		return config.DialectGemini

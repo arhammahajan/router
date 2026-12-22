@@ -69,6 +69,19 @@ func validSessionValue(s string) bool {
 	return true
 }
 
+// ValidSessionValue reports whether s can be sent as a session header.
+func ValidSessionValue(s string) bool { return validSessionValue(s) }
+
+// HasSessionHeader reports whether h carries a default session header.
+func HasSessionHeader(h http.Header) bool {
+	for _, name := range defaultNativeSourceOrder {
+		if len(headerValues(h, name)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // connectionNominated collects Connection-nominated hop-by-hop names from
 // repeated Connection fields. Nominated identity headers are skipped
 // entirely: neither validated nor selected.

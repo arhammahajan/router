@@ -67,6 +67,40 @@ func telemetryModelID(m *config.Model) string {
 
 type telemetryOverrideCtxKey struct{}
 
+type endpointPathCtxKey struct{}
+
+func withEndpointPath(ctx context.Context, path string) context.Context {
+	return context.WithValue(ctx, endpointPathCtxKey{}, path)
+}
+
+func endpointPathFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	p, _ := ctx.Value(endpointPathCtxKey{}).(string)
+	return p
+}
+
+// telemetryEndpointPath returns the key-free endpoint path for telemetry rows.
+func telemetryEndpointPath(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if p := endpointPathFromContext(r.Context()); p != "" {
+		return p
+	}
+	if r.URL == nil {
+		return ""
+	}
+	if call, ok := parseCodeAssistPath(r.URL.EscapedPath()); ok {
+		return "/v1internal:" + call.method
+	}
+	if strings.HasPrefix(r.URL.Path, "/ca/") {
+		return normalizeUnsupportedPath(r.URL.EscapedPath())
+	}
+	return r.URL.Path
+}
+
 // telemetryOverride lets the fallback orchestrator update the final recorded
 // target metadata (model, provider, upstream dialect, attempt count, fallback
 // provenance, and final attempt probe) for the single final RequestRecord row
@@ -146,7 +180,7 @@ func (s *Server) beginTelemetry(
 		}
 	}
 	clientName := telemetry.SanitizeClientName(r.Header.Get("User-Agent"))
-	endpointPath := r.URL.Path
+	endpointPath := telemetryEndpointPath(r)
 	provName, provKind := "", ""
 	if prov != nil {
 		provName = prov.Name

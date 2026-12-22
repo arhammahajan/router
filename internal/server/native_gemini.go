@@ -260,6 +260,9 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	// the unwrapped writer; those errors still record with zero tokens.
 	if s.tel != nil {
 		effort, tier := extractRequestHints(nil, r.Header)
+		if picked := codeAssistEffortFrom(ctx); picked != "" {
+			effort = picked
+		}
 		var finishTelemetry func(int)
 		w, r, finishTelemetry = s.beginTelemetry(w, r.WithContext(ctx), config.DialectGemini, dest, telemetryModelID(model), call.name, provider,
 			call.method == "streamGenerateContent", effort, tier, start)
@@ -315,6 +318,15 @@ func (s *Server) dispatchGeminiTarget(w http.ResponseWriter, r *http.Request, mo
 		body = newBody
 		fb = newFb
 		compatEffort = newEffort
+	}
+	if effort := codeAssistEffortFrom(r.Context()); effort != "" {
+		// Applied per attempt, because a fallback may use another dialect.
+		published := capability.ReasoningFor(snap.RequestCapability(model, provider)).EffortValues.List
+		newBody, intent, err := applyCodeAssistEffort(body, effort, dest, published)
+		if err != nil {
+			return fail(500, protocol.RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"})
+		}
+		body, compatEffort = newBody, intent
 	}
 	// One shared affinity prep for the native and all three Gemini bridges:
 	// select the identity and consume prompt_cache_key on translated routes.
