@@ -105,8 +105,6 @@ func TestAnthropicDisabledMalformed(t *testing.T) {
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"disabled","budget_tokens":"lots"}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"disabled","display":7}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"disabled","mystery":1}}`,
-		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"adaptive"}}`,
-		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"between_tools"}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"mystery"}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"budget_tokens":1024}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":7}}`,
@@ -216,7 +214,7 @@ func TestAnthropicDisabledPlanEncodeExact(t *testing.T) {
 
 func anthStrPtr(s string) *string { v := s; return &v }
 
-func TestAnthropicDisabledOutputConfigUnchanged(t *testing.T) {
+func TestAnthropicEffortWithoutThinking(t *testing.T) {
 	raw := `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"output_config":{"effort":"high"}}`
 	for _, decode := range []func([]byte, Limits) (*Generation, []Loss, *RouterError){
 		DecodeAnthropicRequest, DecodeAnthropicForResponses,
@@ -225,17 +223,11 @@ func TestAnthropicDisabledOutputConfigUnchanged(t *testing.T) {
 		if rerr != nil {
 			t.Fatalf("output_config decode: %v", rerr)
 		}
-		if g.Reasoning.IsPresent() {
-			t.Fatalf("output_config must not become intent: %+v", g.Reasoning)
+		if level, ok := g.Reasoning.Level(); !ok || level != "high" {
+			t.Fatalf("effort must become the named intent: %+v", g.Reasoning)
 		}
-		found := false
-		for _, l := range losses {
-			if l.Field == "output_config" {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("output_config must stay diagnosed loss: %v", losses)
+		if len(losses) != 1 || losses[0].Field != "output_config.effort" {
+			t.Fatalf("effort approximation must be diagnosed: %v", losses)
 		}
 	}
 }

@@ -32,6 +32,7 @@ func EncodeAnthropicResponse(resp Response, publicModel string) ([]byte, *Router
 // for Anthropic, preserving aggregate output_tokens (output_tokens stays
 // completion). Strict mode and other targets keep their existing behavior.
 func EncodeAnthropicResponseWithPolicy(resp Response, publicModel string, allowReasoningBreakdownDrop bool) ([]byte, *RouterError) {
+	resp = fitResponse(resp, DialectAnthropic)
 	if rerr := CheckRepresentableWithPolicy(resp, DialectAnthropic, allowReasoningBreakdownDrop); rerr != nil {
 		return nil, rerr
 	}

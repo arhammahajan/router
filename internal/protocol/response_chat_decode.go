@@ -152,6 +152,7 @@ func decodeChatResponse(raw []byte, lim Limits, allowPrivateDrop bool) (Response
 	}
 	items = append(items, calls...)
 	resp, rerr := NewResponse(ResponseID(id), model, DialectChat, items, usage, finish)
+	resp.Lossy = allowPrivateDrop
 	if rerr != nil {
 		return Response{}, rerr
 	}

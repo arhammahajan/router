@@ -68,7 +68,7 @@ func (l *LlamaConfig) LlamaProviders() map[string]*Provider {
 			lossy = l.Compatibility == "lossy"
 		}
 		dialects := []string{DialectOpenAIChat, DialectAnthropic}
-		if kind == provider.KindBasalt {
+		if s.NativeResponses {
 			dialects = []string{DialectOpenAIChat, DialectOpenAIResponses, DialectAnthropic}
 		}
 		out[s.Name] = &Provider{
@@ -76,6 +76,7 @@ func (l *LlamaConfig) LlamaProviders() map[string]*Provider {
 			Kind:                     kind,
 			DefaultDialect:           DialectOpenAIChat,
 			SupportedDialects:        dialects,
+			NativeResponses:          s.NativeResponses,
 			BaseURL:                  base,
 			APIKey:                   s.APIKey,
 			AuthHeader:               s.AuthHeader,

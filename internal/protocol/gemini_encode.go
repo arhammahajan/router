@@ -98,30 +98,36 @@ func encodeGeminiRequest(g *Generation, planned PlannedEffort) ([]byte, *RouterE
 		// No tools to constrain: omitting toolConfig already means no
 		// calls, so nothing is emitted.
 	}
-	var genCfg map[string]any
+	genCfg := map[string]any{}
 	if g.Temperature != nil {
-		if genCfg == nil {
-			genCfg = map[string]any{}
-		}
 		genCfg["temperature"] = *g.Temperature
 	}
 	if g.TopP != nil {
-		if genCfg == nil {
-			genCfg = map[string]any{}
-		}
 		genCfg["topP"] = *g.TopP
 	}
 	if g.MaxTokens != nil {
-		if genCfg == nil {
-			genCfg = map[string]any{}
-		}
 		genCfg["maxOutputTokens"] = *g.MaxTokens
 	}
 	if len(g.Stop) > 0 {
-		if genCfg == nil {
-			genCfg = map[string]any{}
-		}
 		genCfg["stopSequences"] = g.Stop
+	}
+	if g.ExtraTopK != nil {
+		genCfg["topK"] = *g.ExtraTopK
+	}
+	if g.Seed != nil {
+		genCfg["seed"] = *g.Seed
+	}
+	if g.PresencePenalty != nil {
+		genCfg["presencePenalty"] = *g.PresencePenalty
+	}
+	if g.FrequencyPenalty != nil {
+		genCfg["frequencyPenalty"] = *g.FrequencyPenalty
+	}
+	if g.Format != nil {
+		genCfg["responseMimeType"] = "application/json"
+		if g.Format.Schema != nil {
+			genCfg["responseJsonSchema"] = g.Format.Schema
+		}
 	}
 	// The typed target renders directly: Budget emits the exact
 	// thinkingBudget, Named emits the exact official thinkingLevel
@@ -135,9 +141,6 @@ func encodeGeminiRequest(g *Generation, planned PlannedEffort) ([]byte, *RouterE
 		if !ok || budget < 1 || budget > 2147483647 {
 			return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
 		}
-		if genCfg == nil {
-			genCfg = map[string]any{}
-		}
 		genCfg["thinkingConfig"] = map[string]any{"thinkingBudget": budget}
 	case EffortNamed:
 		level, ok := planned.Effort()
@@ -148,14 +151,11 @@ func encodeGeminiRequest(g *Generation, planned PlannedEffort) ([]byte, *RouterE
 		if !ok {
 			return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
 		}
-		if genCfg == nil {
-			genCfg = map[string]any{}
-		}
 		genCfg["thinkingConfig"] = map[string]any{"thinkingLevel": wire}
 	case EffortOff:
 		return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
 	}
-	if genCfg != nil {
+	if len(genCfg) > 0 {
 		body["generationConfig"] = genCfg
 	}
 	out, err := json.Marshal(body)
@@ -204,13 +204,15 @@ func c2gEncodeContents(msgs []Message) ([]any, map[string]any, *RouterError) {
 	}
 	var sysTexts []string
 	var contents []any
-	var pendingFR []any
+	// Result media follows the run of function responses in the same turn:
+	// only some models accept media nested inside a functionResponse.
+	var pendingFR, pendingMedia []any
 	flushFR := func() {
 		if len(pendingFR) == 0 {
 			return
 		}
-		contents = append(contents, map[string]any{"role": "user", "parts": pendingFR})
-		pendingFR = nil
+		contents = append(contents, map[string]any{"role": "user", "parts": append(pendingFR, pendingMedia...)})
+		pendingFR, pendingMedia = nil, nil
 	}
 	for i, m := range msgs {
 		switch m.Role {
@@ -229,23 +231,9 @@ func c2gEncodeContents(msgs []Message) ([]any, map[string]any, *RouterError) {
 			}
 			flushFR()
 			if len(m.Blocks) > 0 {
-				parts := make([]any, 0, len(m.Blocks))
-				for _, b := range m.Blocks {
-					switch b.Kind {
-					case ContentKindImage:
-						parts = append(parts, map[string]any{"inlineData": map[string]any{
-							"mimeType": b.Image.MIME, "data": b.Image.Data,
-						}})
-					case ContentKindText, "":
-						if b.Text != "" {
-							parts = append(parts, map[string]any{"text": b.Text})
-						}
-					default:
-						// Chat->Gemini audio/file bridging is deferred to a
-						// separate reviewed unit; Blocks of those kinds never
-						// arise from the Chat->Gemini decoder.
-						return nil, nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode upstream request"}
-					}
+				parts, rerr := geminiContentParts(m.Blocks)
+				if rerr != nil {
+					return nil, nil, rerr
 				}
 				if len(parts) == 0 {
 					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
@@ -337,9 +325,19 @@ func c2gEncodeContents(msgs []Message) ([]any, map[string]any, *RouterError) {
 					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 						Msg: fmt.Sprintf("'messages[%d]' references an unmatched tool call identity", i)}
 				}
+				// "output" and "error" are the documented response keys.
+				key := "output"
+				if r.IsError {
+					key = "error"
+				}
+				media, rerr := geminiContentParts(labeledResultMedia(r))
+				if rerr != nil {
+					return nil, nil, rerr
+				}
+				pendingMedia = append(pendingMedia, media...)
 				fr := map[string]any{
 					"name":     name,
-					"response": map[string]any{"output": r.Content},
+					"response": map[string]any{key: r.Content},
 					"id":       r.CallID,
 				}
 				pendingFR = append(pendingFR, map[string]any{"functionResponse": fr})

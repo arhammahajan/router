@@ -34,30 +34,8 @@ const maxLossRecords = 64
 func DecodeChatRequest(raw []byte, lim Limits) (*Generation, []Loss, *RouterError) {
 	return decodeChatSource(raw, lim, chatSourcePolicy{
 		dest:         chatDestAnthropic,
-		decodeTool:   decodeChatToolAnthropic,
 		validateLoss: validateLossField,
 	})
-}
-
-// decodeChatToolAnthropic adapts decodeChatTool to the shared source
-// policy hook. The Anthropic destination carries no strict slot in the
-// reviewed scope: an explicit bool is validated and otherwise ignored.
-// Freeform custom tools are emulated as string-valued functions (see
-// responsesCustomEmuReason); the definition loss is recorded by the
-// caller as an approximation so strict policy refuses pre-I/O.
-func decodeChatToolAnthropic(i int, item map[string]json.RawMessage, lim Limits, _ func(string, string)) (*ToolDef, *RouterError) {
-	var typ string
-	if raw, ok := item["type"]; ok && !isNull(raw) {
-		_ = json.Unmarshal(raw, &typ)
-	}
-	if typ == "custom" {
-		name, desc, format, rerr := parseChatCustomSpec(i, item, lim)
-		if rerr != nil {
-			return nil, rerr
-		}
-		return &ToolDef{Kind: ToolKindCustom, Name: name, Description: desc, Format: format}, nil
-	}
-	return decodeChatTool(i, item, lim)
 }
 
 // chatDest selects the destination contract for the shared Chat source
@@ -81,8 +59,6 @@ const (
 // error behavior; no serialize/decode intermediate is involved.
 type chatSourcePolicy struct {
 	dest chatDest
-	// decodeTool validates one ordinary function tool for the destination.
-	decodeTool func(i int, item map[string]json.RawMessage, lim Limits, lose func(string, string)) (*ToolDef, *RouterError)
 	// validateLoss validates a known-but-unbridged top-level field for
 	// the destination. The Anthropic and Responses validators differ
 	// observably (quoted numerics, audio/prediction shapes), so each
@@ -153,21 +129,13 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 		switch key {
 		case "model", "messages", "temperature", "top_p", "max_tokens",
 			"max_completion_tokens", "stop", "stream", "stream_options",
-			"tools", "tool_choice", "parallel_tool_calls", "extra_body":
+			"tools", "tool_choice", "parallel_tool_calls", "extra_body",
+			"top_k", "min_p", "repetition_penalty", "thinking":
 			// handled below
 		default:
 			if key == "metadata" {
-				// Same-protocol route: never silently dropped. The
-				// Anthropic entrypoint rejects any metadata key; the
-				// Responses and Gemini entrypoints treat null as
-				// absent and reject any present value.
-				if pol.dest == chatDestAnthropic {
-					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-						Msg: "OpenAI metadata requires a same-protocol route"}
-				}
-				if rawM, ok := top[key]; ok && !isNull(rawM) {
-					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-						Msg: "OpenAI metadata requires a same-protocol route"}
+				if rerr := loseOpenAIMetadata(top[key], loseDrop); rerr != nil {
+					return nil, nil, rerr
 				}
 				continue
 			}
@@ -214,6 +182,15 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 							Msg: "'prompt_cache_key' must be a string"}
 					}
 					g.PromptCacheKey = s
+					continue
+				}
+				if isChatSetting(key) {
+					if rerr := pol.validateLoss(key, top[key], func(string, string) {}); rerr != nil {
+						return nil, nil, rerr
+					}
+					if rerr := g.carryChatSetting(key, top[key], pol.dest.content(), lose, lim); rerr != nil {
+						return nil, nil, rerr
+					}
 					continue
 				}
 				if rerr := pol.validateLoss(key, top[key], loseDrop); rerr != nil {
@@ -332,8 +309,8 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 	// stop: string or array of strings. The Anthropic destination preserves
 	// it; Responses has no stop-sequence contract in the reviewed scope
 	// (well-formed values are a diagnosed loss); Gemini maps it onto
-	// generationConfig.stopSequences (at most 5 entries: more than that has
-	// no exact mapping and is diagnosed, never truncated).
+	// generationConfig.stopSequences, which holds at most 5 entries: a
+	// longer list is cut and diagnosed.
 	if rawStop, ok := top["stop"]; ok && !isNull(rawStop) {
 		var single string
 		if err := json.Unmarshal(rawStop, &single); err == nil {
@@ -359,8 +336,8 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 			loseDrop("stop", "no reviewed bridge mapping")
 		case chatDestGemini:
 			if len(g.Stop) > 5 {
-				loseDrop("stop", "Gemini stopSequences supports at most 5 entries")
-				g.Stop = nil
+				lose("stop", "Gemini stopSequences supports at most 5 entries", true)
+				g.Stop = g.Stop[:5]
 			}
 		case chatDestAnthropic:
 			// Preserved exactly.
@@ -398,12 +375,16 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 	}
 
 	// extra_body: closed generation extension. Known members are strictly
-	// typed; unknown members are validation errors in both modes. top_k is
-	// an Anthropic-native control: the Anthropic destination stashes it
-	// for the encoder, while the Responses and Gemini destinations
-	// diagnose it (never forwarded as a foreign topK).
-	var extraTopK *int
-	var cfrHasThinking bool
+	// typed; unknown members are validation errors in both modes. A thinking
+	// object is always a loss, so reasoning_effort wins when both are set.
+	// SDKs merge extra_body into the request, so its members are also read
+	// at the top level.
+	extras := map[string]json.RawMessage{}
+	for _, k := range []string{"top_k", "min_p", "repetition_penalty", "thinking"} {
+		if v, ok := top[k]; ok && !isNull(v) {
+			extras[k] = v
+		}
+	}
 	if rawEB, ok := top["extra_body"]; ok && !isNull(rawEB) {
 		var eb map[string]json.RawMessage
 		if err := json.Unmarshal(rawEB, &eb); err != nil {
@@ -411,47 +392,40 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 				Msg: "Unsupported or invalid extra_body generation extension"}
 		}
 		for k, v := range eb {
-			switch k {
-			case "top_k":
-				i, rerr := jsonInt(v, "Unsupported or invalid extra_body generation extension")
-				if rerr != nil || i < 0 {
-					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-						Msg: "Unsupported or invalid extra_body generation extension"}
-				}
-				if pol.dest == chatDestAnthropic {
-					tk := int(i)
-					extraTopK = &tk
-				} else {
-					loseDrop("extra_body."+k, "no reviewed bridge mapping")
-				}
-			case "min_p", "repetition_penalty":
-				f, rerr := jsonFinite(v, "Unsupported or invalid extra_body generation extension")
-				if rerr != nil {
-					return nil, nil, rerr
-				}
-				_ = f
-				loseDrop("extra_body."+k, "no reviewed bridge mapping")
-			case "thinking":
-				if rerr := validateThinking(v); rerr != nil {
-					return nil, nil, rerr
-				}
-				cfrHasThinking = true
-				loseDrop("extra_body."+k, "no reviewed bridge mapping")
-			default:
+			extras["extra_body."+k] = v
+		}
+	}
+	for path, v := range extras {
+		k := strings.TrimPrefix(path, "extra_body.")
+		switch k {
+		case "top_k":
+			i, rerr := jsonInt(v, "Unsupported or invalid extra_body generation extension")
+			if rerr != nil || i < 0 {
 				return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
 					Msg: "Unsupported or invalid extra_body generation extension"}
 			}
+			if !g.carryTopK(int(i), pol.dest.content()) {
+				loseDrop(path, "no reviewed bridge mapping")
+			}
+		case "min_p", "repetition_penalty":
+			f, rerr := jsonFinite(v, "Unsupported or invalid extra_body generation extension")
+			if rerr != nil {
+				return nil, nil, rerr
+			}
+			_ = f
+			loseDrop(path, "no reviewed bridge mapping")
+		case "thinking":
+			if rerr := validateThinking(v); rerr != nil {
+				return nil, nil, rerr
+			}
+			loseDrop(path, "no reviewed bridge mapping")
+		default:
+			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
+				Msg: "Unsupported or invalid extra_body generation extension"}
 		}
 	}
 
 	// messages: destination-neutral text-plus-ordinary-tools scope.
-	// Chat effort + thinking conflict fails pre-I/O in both modes across all
-	// translated destinations, even though extra_body.thinking alone remains
-	// a diagnosed loss.
-	if cfrEffortLevel != nil && cfrHasThinking {
-		return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: "Unsupported or invalid reasoning_effort for translation: reasoning effort cannot be combined with a thinking object"}
-	}
 	if cfrEffortLevel != nil {
 		if intent, ok := NewChatEffort(*cfrEffortLevel); ok {
 			g.Reasoning = intent
@@ -483,10 +457,11 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 		names := map[string]bool{}
 		customKinds := map[string]bool{}
 		for i, item := range arr {
-			def, rerr := pol.decodeTool(i, item, lim, loseDrop)
+			def, rerr := decodeChatTool(i, item, lim)
 			if rerr != nil {
 				return nil, nil, rerr
 			}
+			carryStrictTool(def, fmt.Sprintf("tools[%d].function.strict", i), pol.dest.content(), true, lose)
 			if names[def.Name] {
 				return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 					Msg: fmt.Sprintf("'tools[%d].function.name' conflicts with another tool definition", i)}
@@ -584,10 +559,6 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 		}
 	}
 
-	// Stash extra top_k for the encoder via a synthetic loss-free channel.
-	if extraTopK != nil {
-		g.ExtraTopK = extraTopK
-	}
 	// Chat -> Responses native custom plan: track custom definition and
 	// history identities for the request-scoped plan. Native custom is
 	// exact (no loss); history orphans without a current definition are
@@ -671,12 +642,12 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 			}
 		}
 	}
-	return g, boundLosses(losses), nil
+	return g, BoundLosses(losses), nil
 }
 
-// boundLosses sorts losses by field path for deterministic diagnostics and
+// BoundLosses sorts losses by field path for deterministic diagnostics and
 // caps the record count so headers and error text stay finite.
-func boundLosses(losses []Loss) []Loss {
+func BoundLosses(losses []Loss) []Loss {
 	sort.SliceStable(losses, func(i, j int) bool { return losses[i].Field < losses[j].Field })
 	if len(losses) <= maxLossRecords {
 		return losses
@@ -1006,6 +977,48 @@ func chatStringField(item map[string]json.RawMessage, key string) (string, bool,
 	return s, true, nil
 }
 
+// chatMessageExtra admits the members clients send beside the ones the
+// bridge translates. Most come from appending a response message to the
+// history as received, where they are null or empty. known is false for a
+// member the contract does not have.
+func chatMessageExtra(path, key, role string, raw json.RawMessage, lose loseFunc) (known bool, rerr *RouterError) {
+	switch key {
+	case "cache_control":
+		if !isNull(raw) {
+			lose(path, "no reviewed bridge mapping", false)
+		}
+		return true, nil
+	case "refusal":
+		if role != "assistant" {
+			return false, nil
+		}
+		var s string
+		if !isNull(raw) && json.Unmarshal(raw, &s) != nil {
+			return true, invalidContent("'%s' must be a string", path)
+		}
+		return true, nil // read as assistant text
+	case "annotations", "audio":
+		if role != "assistant" {
+			return false, nil
+		}
+		if populated(raw) {
+			lose(path, "output metadata has no equivalent on this destination", false)
+		}
+		return true, nil
+	case "function_call":
+		return role == "assistant" && isNull(raw), nil
+	case "reasoning", "reasoning_content", "reasoning_text", "reasoning_details", "reasoning_signature", "reasoning_opaque":
+		if role != "assistant" {
+			return false, nil
+		}
+		if populated(raw) {
+			lose(path, "earlier reasoning belongs to the model that produced it", false)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 func decodeChatMessage(i int, item map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest chatDest) (*Message, *RouterError) {
 	role, ok, rerr := chatStringField(item, "role")
 	if rerr != nil {
@@ -1019,6 +1032,11 @@ func decodeChatMessage(i int, item map[string]json.RawMessage, lose func(string,
 		switch key {
 		case "role", "content", "tool_calls", "tool_call_id", "name":
 		default:
+			if known, rerr := chatMessageExtra(fmt.Sprintf("messages[%d].%s", i, key), key, role, item[key], lose); rerr != nil {
+				return nil, rerr
+			} else if known {
+				continue
+			}
 			return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
 				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: messages[%d].%s", i, key)}
 		}
@@ -1073,35 +1091,30 @@ func decodeChatMessage(i int, item map[string]json.RawMessage, lose func(string,
 				return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 					Msg: "'messages.content' must be a string, array or null"}
 			}
-			var ordered []ContentBlock
-			hasImage := false
+			var content contentBuilder
 			for bi, b := range blocks {
 				if b == nil {
 					return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 						Msg: "'messages.content' must contain content block objects"}
 				}
-				t, img, rerr := decodeChatContentBlock(i, bi, b, m.Role, func(field, reason string) { lose(field, reason, false) }, lim, dest)
+				block, rerr := decodeChatContentBlock(i, bi, b, m.Role, lose, lim, dest)
 				if rerr != nil {
 					return nil, rerr
 				}
-				if t != nil {
-					m.Texts = append(m.Texts, *t)
-					if t.Text != "" {
-						ordered = append(ordered, ContentBlock{Kind: ContentKindText, Text: t.Text})
-					}
-				}
-				if img != nil {
-					hasImage = true
-					ordered = append(ordered, *img)
+				if block != nil {
+					content.add(*block)
 				}
 			}
-			if hasImage && m.Role == RoleUser {
-				m.Blocks = ordered
-			}
+			m.Texts = append(m.Texts, content.texts()...)
+			m.Blocks = content.media()
 		}
 	}
 
 	if m.Role == RoleAssistant {
+		// An answer that was refused is echoed with the text here.
+		if refusal := memberString(item, "refusal"); refusal != "" {
+			m.Texts = append(m.Texts, TextContent{Text: refusal})
+		}
 		if rawTC, ok := item["tool_calls"]; ok && !isNull(rawTC) {
 			var calls []map[string]json.RawMessage
 			if err := json.Unmarshal(rawTC, &calls); err != nil {
@@ -1142,156 +1155,188 @@ func decodeChatMessage(i int, item map[string]json.RawMessage, lose func(string,
 		if _, inner, isWrapped := unwrapGeminiSignatureID(id); isWrapped {
 			id = inner
 		}
-		// Tool results carry plain text content only.
-		if rawC, ok := item["content"]; ok && !isNull(rawC) {
-			var s string
-			if err := json.Unmarshal(rawC, &s); err != nil {
-				return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: "'messages.content' must be a string, array or null"}
-			}
-		}
 		var content string
 		for _, t := range m.Texts {
 			content += t.Text
 		}
-		m.Texts = nil
-		m.Results = append(m.Results, ToolResult{CallID: id, Content: content})
+		m.Results = append(m.Results, ToolResult{CallID: id, Content: content, Blocks: m.Blocks})
+		m.Texts, m.Blocks = nil, nil
 	}
 	return m, nil
 }
 
-func decodeChatContentBlock(mi, bi int, b map[string]json.RawMessage, role Role, lose func(string, string), lim Limits, dest chatDest) (*TextContent, *ContentBlock, *RouterError) {
+// decodeChatContentBlock decodes one content part. Media is carried on user
+// and tool messages; elsewhere, and where the destination has no equivalent,
+// it is a diagnosed loss and the result is nil.
+func decodeChatContentBlock(mi, bi int, b map[string]json.RawMessage, role Role, lose loseFunc, lim Limits, dest chatDest) (*ContentBlock, *RouterError) {
 	prefix := fmt.Sprintf("messages[%d].content[%d]", mi, bi)
 	var typ string
 	if raw, ok := b["type"]; ok && !isNull(raw) {
 		if err := json.Unmarshal(raw, &typ); err != nil {
-			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", prefix+".type")}
+			return nil, unknownContentField(prefix + ".type")
 		}
 	}
-	for k := range b {
-		switch k {
-		case "type", "text", "image_url", "input_audio", "file", "refusal":
-		default:
-			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", prefix+"."+k)}
+	for _, key := range []string{"cache_control", "prompt_cache_breakpoint"} {
+		if raw, ok := b[key]; ok {
+			if !isNull(raw) {
+				if _, rerr := contentObject(prefix, b, key); rerr != nil {
+					return nil, rerr
+				}
+				lose(prefix+"."+key, "no reviewed bridge mapping", false)
+			}
+			delete(b, key)
 		}
 	}
-	invalid := func(msg string) *RouterError {
-		return &RouterError{Status: 400, Code: CodeInvalidRequest, Msg: msg}
+	if rerr := closedMembers(prefix, b, "type", "text", "image_url", "input_audio", "file", "refusal"); rerr != nil {
+		return nil, rerr
 	}
 	switch typ {
 	case "text":
 		raw, ok := b["text"]
 		if !ok || isNull(raw) {
-			return nil, nil, invalid("'messages.content' text blocks require a string 'text'")
+			return nil, invalidContent("'messages.content' text blocks require a string 'text'")
 		}
 		var s string
 		if err := json.Unmarshal(raw, &s); err != nil {
 			// Structured text parts have no reviewed mapping: refuse.
-			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", prefix+".text")}
+			return nil, unknownContentField(prefix + ".text")
 		}
 		if s == "" && role != RoleUser {
-			return nil, nil, nil
+			return nil, nil
 		}
-		return &TextContent{Text: s}, nil, nil
+		b := textBlock(s)
+		return &b, nil
 	case "refusal":
 		// Refusal text is assistant text; it has an exact representation.
 		raw, ok := b["refusal"]
-		if !ok || isNull(raw) {
-			return nil, nil, invalid("'messages.content' refusal blocks require a string 'refusal'")
-		}
 		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return nil, nil, invalid("'messages.content' refusal blocks require a string 'refusal'")
+		if !ok || isNull(raw) || json.Unmarshal(raw, &s) != nil {
+			return nil, invalidContent("'messages.content' refusal blocks require a string 'refusal'")
 		}
 		if s == "" {
-			return nil, nil, nil
+			return nil, nil
 		}
-		return &TextContent{Text: s}, nil, nil
-	case "image_url":
-		if rerr := validateMediaBlock(prefix, b, "image_url", map[string]bool{"url": true, "detail": true}); rerr != nil {
-			return nil, nil, rerr
+		b := textBlock(s)
+		return &b, nil
+	case "image_url", "input_audio", "file":
+		var block *ContentBlock
+		var rerr *RouterError
+		switch typ {
+		case "image_url":
+			block, rerr = decodeChatImage(prefix, b, lim)
+		case "input_audio":
+			block, rerr = decodeChatAudio(prefix, b, lim)
+		default:
+			block, rerr = decodeChatFile(prefix, b, lose, lim)
 		}
-		if dest == chatDestGemini && role == RoleUser {
-			return decodeChatImageURLForGemini(prefix, b, lose, lim)
+		if rerr != nil {
+			return nil, rerr
 		}
-		lose(prefix+"."+typ, "no reviewed bridge mapping")
-		return nil, nil, nil
-	case "input_audio":
-		if rerr := validateMediaBlock(prefix, b, "input_audio", map[string]bool{"data": true, "format": true}); rerr != nil {
-			return nil, nil, rerr
+		path := prefix + "." + typ
+		if block == nil {
+			lose(path, "media type has no established equivalent on this destination", false)
+			return nil, nil
 		}
-		lose(prefix+"."+typ, "no reviewed bridge mapping")
-		return nil, nil, nil
-	case "file":
-		// The file-block schema varies by harness and is not reviewed:
-		// refuse rather than silently drop it.
-		return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("messages[%d].content[%d].file requires a same-protocol route", mi, bi)}
+		switch role {
+		case RoleUser:
+			return bridgeContentBlock(dest.content(), path, *block, lose), nil
+		case RoleTool:
+			return bridgeResultBlock(dest.content(), path, *block, lose), nil
+		}
+		lose(path, "only user and tool messages carry media on this destination", false)
+		return nil, nil
 	default:
-		return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", prefix+".type")}
+		return nil, unknownContentField(prefix + ".type")
 	}
 }
 
-// decodeChatImageURLForGemini bridges one user-role Chat image_url block to
-// a Gemini inlineData image, preserving order via ContentBlock. It reuses
-// the shared neutral MIME allowlist and base64 canonicalization (media_image.go),
-// so the finite PNG/JPEG/WebP/GIF policy matches the Gemini->Chat direction
-// exactly. No URI is fetched and no pixels are decoded.
-//
-//   - data: URLs with a listed MIME bridge with exact bytes (lowercased MIME,
-//     standard padded base64).
-//   - Remote http(s) URLs keep the existing reviewed loss
-//     (messages[i].content[j].image_url, "no reviewed bridge mapping"), never
-//     fetched.
-//   - Well-formed but unlisted data-URL MIMEs are a diagnosed media loss,
-//     never a silent drop.
-//   - Malformed shape (bad MIME syntax, missing ;base64, empty/invalid or
-//     unbounded base64) is 400 pre-I/O in both modes.
-//   - detail "auto"/absent is exact; any other explicit detail has no Gemini
-//     equivalent and is diagnosed as a dropped loss while the image still
-//     bridges (strict refuses pre-I/O, lossy bridges with a header).
-func decodeChatImageURLForGemini(prefix string, b map[string]json.RawMessage, lose func(string, string), lim Limits) (*TextContent, *ContentBlock, *RouterError) {
-	raw := b["image_url"]
-	var urlStr, detail string
-	hasDetail := false
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		urlStr = s
-	} else {
-		var obj map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &obj)
-		_ = json.Unmarshal(obj["url"], &urlStr)
-		if dRaw, ok := obj["detail"]; ok && !isNull(dRaw) {
-			_ = json.Unmarshal(dRaw, &detail)
-			hasDetail = true
+// decodeChatImage reads an image_url part: a base64 data URL or a remote URL
+// carried verbatim. A nil block is a well-formed but unlisted media type.
+func decodeChatImage(prefix string, b map[string]json.RawMessage, lim Limits) (*ContentBlock, *RouterError) {
+	if rerr := validateMediaBlock(prefix, b, "image_url", map[string]bool{"url": true, "detail": true}); rerr != nil {
+		return nil, rerr
+	}
+	var ref, detail string
+	if json.Unmarshal(b["image_url"], &ref) != nil {
+		var obj struct {
+			URL    string `json:"url"`
+			Detail string `json:"detail"`
+		}
+		_ = json.Unmarshal(b["image_url"], &obj)
+		ref, detail = obj.URL, obj.Detail
+	}
+	block, rerr := urlOrDataBlock(prefix+".image_url.url", ref, ContentKindImage, lim)
+	if block != nil {
+		block.Image.Detail = detail
+	}
+	return block, rerr
+}
+
+// decodeChatAudio reads an input_audio part.
+func decodeChatAudio(prefix string, b map[string]json.RawMessage, lim Limits) (*ContentBlock, *RouterError) {
+	if rerr := validateMediaBlock(prefix, b, "input_audio", map[string]bool{"data": true, "format": true}); rerr != nil {
+		return nil, rerr
+	}
+	path := prefix + ".input_audio"
+	var audio struct{ Data, Format string }
+	if json.Unmarshal(b["input_audio"], &audio) != nil || audio.Data == "" {
+		return nil, invalidContent("'%s' must be an object with data and format", path)
+	}
+	if audio.Format != "wav" && audio.Format != "mp3" {
+		return nil, nil
+	}
+	return inlineBlock(path+".format", path+".data", "audio/"+audio.Format, audio.Data, lim)
+}
+
+// decodeChatFile reads a file part holding an inline PDF. A file_id names
+// provider-held state no other provider can resolve.
+func decodeChatFile(prefix string, b map[string]json.RawMessage, lose loseFunc, lim Limits) (*ContentBlock, *RouterError) {
+	file, rerr := contentObject(prefix, b, "file")
+	if rerr != nil {
+		return nil, rerr
+	}
+	path := prefix + ".file"
+	if rerr := closedMembers(path, file, "file_data", "file_id", "filename"); rerr != nil {
+		return nil, rerr
+	}
+	return decodeOpenAIFile(path, file, lose, lim)
+}
+
+// decodeOpenAIFile reads the file members shared by Chat file and Responses
+// input_file parts. A nil block is a well-formed but unlisted media type.
+func decodeOpenAIFile(path string, file map[string]json.RawMessage, lose loseFunc, lim Limits) (*ContentBlock, *RouterError) {
+	members := map[string]string{}
+	for _, k := range []string{"file_data", "file_id", "file_url", "filename"} {
+		s, rerr := optionalString(path, file, k)
+		if rerr != nil {
+			return nil, rerr
+		}
+		members[k] = s
+	}
+	if members["file_id"] != "" {
+		return nil, unsupportedContent("'%s.file_id' refers to a file stored by the original provider and requires a same-protocol route", path)
+	}
+	if ref := members["file_url"]; ref != "" {
+		if !isRemoteMediaURL(ref) {
+			members["file_data"] = ref
+		} else {
+			return urlOrDataBlock(path+".file_url", ref, ContentKindFile, lim)
 		}
 	}
-	mime, data, isData, malformed := splitImageDataURL(urlStr)
-	if !isData {
-		lose(prefix+".image_url", "no reviewed bridge mapping")
-		return nil, nil, nil
+	data := members["file_data"]
+	if data == "" {
+		return nil, invalidContent("'%s' requires file data", path)
 	}
-	if malformed {
-		return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-			Msg: fmt.Sprintf("'%s.image_url.url' must be a base64 data URL", prefix)}
+	name := members["filename"]
+	if !strings.HasPrefix(strings.ToLower(data), "data:") && strings.HasSuffix(strings.ToLower(name), ".pdf") {
+		data = "data:" + pdfMIME + ";base64," + data
 	}
-	path := prefix + ".image_url.url"
-	img, rerr := validateImagePayload(path, path, mime, data, lim)
-	if rerr != nil {
-		return nil, nil, rerr
+	block, rerr := urlOrDataBlock(path+".file_data", data, ContentKindFile, lim)
+	if rerr != nil || block == nil {
+		return nil, rerr
 	}
-	if img == nil {
-		lose(prefix+".image_url", "media type has no established equivalent on this destination")
-		return nil, nil, nil
-	}
-	if hasDetail && detail != "auto" {
-		lose(prefix+".image_url.detail", "image detail has no Gemini equivalent")
-	}
-	return nil, &ContentBlock{Kind: ContentKindImage, Image: *img}, nil
+	nameDocument(path, "filename", name, block, lose)
+	return block, nil
 }
 
 // validateMediaBlock checks a reviewed media wrapper: the member must be a
@@ -1477,7 +1522,23 @@ func validateCallID(id string, lim Limits) error {
 	return nil
 }
 
+// decodeChatTool validates one Chat tool: an ordinary function, or a
+// freeform custom tool that Responses carries natively and the other
+// destinations emulate as a string-valued function.
 func decodeChatTool(i int, item map[string]json.RawMessage, lim Limits) (*ToolDef, *RouterError) {
+	if memberString(item, "type") == "custom" {
+		for k := range item {
+			if k != "type" && k != "custom" {
+				return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
+					Msg: fmt.Sprintf("Unsupported or invalid request field for translation: tools[%d].%s", i, k)}
+			}
+		}
+		name, desc, format, rerr := parseChatCustomSpec(i, item, lim)
+		if rerr != nil {
+			return nil, rerr
+		}
+		return &ToolDef{Kind: ToolKindCustom, Name: name, Description: desc, Format: format}, nil
+	}
 	for k := range item {
 		switch k {
 		case "type", "function":
@@ -1557,14 +1618,16 @@ func decodeChatTool(i int, item map[string]json.RawMessage, lim Limits) (*ToolDe
 				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: tools[%d].function.%s", i, k)}
 		}
 	}
+	var strict *bool
 	if rawS, ok := fn["strict"]; ok && !isNull(rawS) {
 		var b bool
 		if err := json.Unmarshal(rawS, &b); err != nil {
 			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 				Msg: fmt.Sprintf("'tools[%d].function.strict' must be bool", i)}
 		}
+		strict = &b
 	}
-	return &ToolDef{Name: name, Description: desc, Schema: schema}, nil
+	return &ToolDef{Kind: ToolKindFunction, Name: name, Description: desc, Schema: schema, Strict: strict}, nil
 }
 
 func decodeChatToolChoice(raw json.RawMessage) (*ToolChoice, *RouterError) {

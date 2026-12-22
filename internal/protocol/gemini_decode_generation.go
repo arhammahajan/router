@@ -115,30 +115,21 @@ func (d *gdecDecoder) generation(raw json.RawMessage, g *Generation) *RouterErro
 	if i, ok, rerr := intKey("topK", 0); rerr != nil {
 		return rerr
 	} else if ok {
-		if d.dest == geminiDestAnthropic {
-			// A validated non-negative topK maps exactly onto the
-			// existing IR ExtraTopK/encoder path (Anthropic top_k). Both
-			// contracts accept non-negative integers with the same
-			// "top K candidates" semantics; neither REST reference
-			// publishes a tighter numeric bound, so the value is
-			// forwarded exactly and the upstream enforces its own range.
-			v := int(i)
-			g.ExtraTopK = &v
-		} else {
-			_ = i
+		if !g.carryTopK(int(i), d.dest.content()) {
 			d.loseDrop("generationConfig.topK", "no reviewed bridge mapping")
 		}
 	}
-	if _, ok, rerr := intKey("seed", -9223372036854775807-1); rerr != nil {
+	if seed, ok, rerr := intKey("seed", math.MinInt64); rerr != nil {
 		return rerr
-	} else if ok {
+	} else if ok && !g.carrySeed(seed, d.dest.content()) {
 		d.loseDrop("generationConfig.seed", d.geminiEncoderControlLoss("seed"))
 	}
-	for _, k := range []string{"presencePenalty", "frequencyPenalty"} {
+	for k, slot := range map[string]**float64{
+		"presencePenalty": &g.PresencePenalty, "frequencyPenalty": &g.FrequencyPenalty,
+	} {
 		if f, ok, rerr := num(k, -2, 2); rerr != nil {
 			return rerr
-		} else if ok {
-			_ = f
+		} else if ok && !carryPenalty(slot, f, d.dest.content()) {
 			d.loseDrop("generationConfig."+k, d.geminiEncoderControlLoss("penalty"))
 		}
 	}
@@ -183,7 +174,7 @@ func (d *gdecDecoder) generation(raw json.RawMessage, g *Generation) *RouterErro
 			}
 		}
 	}
-	if rerr := d.responseFormat(obj); rerr != nil {
+	if rerr := d.responseFormat(obj, g); rerr != nil {
 		return rerr
 	}
 	if v, ok := obj["thinkingConfig"]; ok && !isNull(v) {
@@ -224,7 +215,7 @@ func (d *gdecDecoder) generation(raw json.RawMessage, g *Generation) *RouterErro
 	return nil
 }
 
-func (d *gdecDecoder) responseFormat(obj map[string]json.RawMessage) *RouterError {
+func (d *gdecDecoder) responseFormat(obj map[string]json.RawMessage, g *Generation) *RouterError {
 	mimeRaw, hasMime := obj["responseMimeType"]
 	schemaRaw, hasSchema := obj["responseSchema"], false
 	if v, ok := obj["responseSchema"]; ok && !isNull(v) {
@@ -238,6 +229,7 @@ func (d *gdecDecoder) responseFormat(obj map[string]json.RawMessage) *RouterErro
 		return nil
 	}
 	mime := ""
+	format := &OutputFormat{}
 	if hasMime && !isNull(mimeRaw) {
 		if err := json.Unmarshal(mimeRaw, &mime); err != nil {
 			return d.bad("'generationConfig.responseMimeType' must be a string")
@@ -254,24 +246,38 @@ func (d *gdecDecoder) responseFormat(obj map[string]json.RawMessage) *RouterErro
 		return d.bad("'generationConfig.responseSchema' requires responseMimeType 'application/json'")
 	}
 	if hasSchema {
-		if _, rerr := gdecConvertSchema(schemaRaw, "generationConfig.responseSchema", 0, d.lim); rerr != nil {
+		converted, rerr := gdecConvertSchema(schemaRaw, "generationConfig.responseSchema", 0, d.lim)
+		if rerr != nil {
 			return rerr
 		}
+		format.Schema = converted
 		if gdecSchemaHasOrdering(schemaRaw) {
 			d.loseDrop("generationConfig.responseSchema.propertyOrdering", "property ordering has no equivalent on this destination")
 		}
 	}
 	if hasJSON {
-		if _, rerr := gdecCompactObject("'generationConfig.responseJsonSchema'", jsonRaw, d.lim); rerr != nil {
+		compacted, rerr := gdecCompactObject("'generationConfig.responseJsonSchema'", jsonRaw, d.lim)
+		if rerr != nil {
 			return rerr
 		}
+		format.Schema = compacted
 	}
 	if mime == "" || mime == "text/plain" {
 		if !hasSchema && !hasJSON {
 			return nil
 		}
 	}
-	d.loseDrop("generationConfig.responseMimeType", d.geminiEncoderControlLoss("response format"))
+	if mime != "application/json" {
+		d.loseDrop("generationConfig.responseMimeType", d.geminiEncoderControlLoss("response format"))
+		return nil
+	}
+	field := "generationConfig.responseMimeType"
+	if hasSchema {
+		field = "generationConfig.responseSchema"
+	} else if hasJSON {
+		field = "generationConfig.responseJsonSchema"
+	}
+	g.carryFormat(format, field, d.dest.content(), d.lose)
 	return nil
 }
 
@@ -323,17 +329,12 @@ func (d *gdecDecoder) thinking(raw json.RawMessage, g *Generation) *RouterError 
 		}
 		switch strings.ToUpper(s) {
 		case "THINKING_LEVEL_UNSPECIFIED":
-		case "MINIMAL", "LOW", "MEDIUM", "HIGH":
+		case "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH":
 			if intent, ok := NewGeminiLevel(strings.ToLower(s)); ok {
 				g.Reasoning = intent
 			} else {
 				return d.bad(fmt.Sprintf("'%s.thinkingLevel' is not a thinking level", where))
 			}
-		case "XHIGH":
-			// Shared source grammar has no XHIGH (MINIMAL/LOW/MEDIUM/
-			// HIGH only): reject for every translated destination to
-			// match the source. Native raw passthrough is unchanged.
-			return d.bad(fmt.Sprintf("'%s.thinkingLevel' is not a thinking level", where))
 		default:
 			return d.bad(fmt.Sprintf("'%s.thinkingLevel' is not a thinking level", where))
 		}

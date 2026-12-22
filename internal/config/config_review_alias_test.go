@@ -179,10 +179,10 @@ func TestReviewAliasKeepsCountTokensExactRule(t *testing.T) {
 			t.Fatalf("count_tokens=%s must be preserved", v)
 		}
 	}
-	// Non-anthropic explicit true still rejected even with aliases.
+	// Any dialect may opt in, also with aliases.
 	block := "[providers.up]\ndialect = \"openai-chat\"\nbase_url = \"https://up.example\"\ncount_tokens = true\n[providers.up.litellm_kwargs]\napi_base = \"https://up.example/chat/completions\"\ntimeout = 600\n"
-	if _, err := Load(reviewAliasCfg(t, block)); err == nil {
-		t.Fatalf("non-anthropic count_tokens=true must stay rejected")
+	if _, err := Load(reviewAliasCfg(t, block)); err != nil {
+		t.Fatalf("chat count_tokens=true must load: %v", err)
 	}
 	// First-party host still qualifies; lookalikes do not.
 	fp := &Provider{Name: "up", DefaultDialect: DialectAnthropic, BaseURL: "https://api.anthropic.com"}

@@ -151,3 +151,28 @@ func TestApplyGenerationRespectsCapabilitiesAndAnthropicRange(t *testing.T) {
 		t.Fatalf("default reasoning_effort must not override client-supplied reasoning_effort loss")
 	}
 }
+
+func TestApplyGenerationDropsUnsupportedSettings(t *testing.T) {
+	contract := contractWith(t, DialectOpenAIChat, map[string]capability.Value{
+		"structured_output.json_schema": capability.BoolValue(false),
+		"sampling.seed.supported":       capability.BoolValue(false),
+	})
+	seed, k := int64(1), 5
+	gen := &protocol.Generation{
+		Format:    &protocol.OutputFormat{Name: "n", Schema: []byte(`{}`)},
+		Seed:      &seed,
+		ExtraTopK: &k,
+	}
+	var losses []protocol.Loss
+	ApplyGeneration(gen, &losses, Config{}, contract, DialectOpenAIChat)
+	if gen.Format != nil || gen.Seed != nil || gen.ExtraTopK == nil || len(losses) != 2 {
+		t.Fatalf("known-unsupported settings must drop with a loss: %+v %v", gen, losses)
+	}
+
+	gen = &protocol.Generation{Format: &protocol.OutputFormat{}}
+	losses = nil
+	ApplyGeneration(gen, &losses, Config{}, contract, DialectOpenAIChat)
+	if gen.Format == nil || len(losses) != 0 {
+		t.Fatalf("json_object is not covered by the json_schema fact: %v", losses)
+	}
+}

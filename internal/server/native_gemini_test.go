@@ -165,10 +165,10 @@ func TestGeminiUnknownAndUnimplementedMethods(t *testing.T) {
 	if status != 404 {
 		t.Fatalf("unknown method must be 404, got %d", status)
 	}
-	status, _, data := postNative(t, h.router.URL+"/v1beta/models/gem-flash:embedContent",
+	status, _, data := postNative(t, h.router.URL+"/v1beta/models/gem-flash:bidiGenerateContent",
 		`{"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`, nil)
 	if status != 501 {
-		t.Fatalf("known-unsupported method must be 501, got %d body %s", status, data)
+		t.Fatalf("WebSocket-only method must be 501, got %d body %s", status, data)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

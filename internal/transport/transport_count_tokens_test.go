@@ -16,17 +16,21 @@ func TestCountTokensEnabledOptInForNonAnthropic(t *testing.T) {
 		flag    *bool
 		want    bool
 	}{
-		{"responses omitted on official host", config.DialectOpenAIResponses, "https://api.openai.com/v1", nil, false},
+		{"responses omitted on official host", config.DialectOpenAIResponses, "https://api.openai.com/v1", nil, true},
+		{"responses omitted on another host", config.DialectOpenAIResponses, "https://proxy.example/v1", nil, false},
 		{"responses explicit true", config.DialectOpenAIResponses, "https://proxy.example/v1", boolPtr(true), true},
 		{"responses explicit false", config.DialectOpenAIResponses, "https://api.openai.com/v1", boolPtr(false), false},
-		{"gemini omitted on official host", config.DialectGemini, "https://generativelanguage.googleapis.com", nil, false},
+		{"gemini omitted on official host", config.DialectGemini, "https://generativelanguage.googleapis.com", nil, true},
+		{"gemini omitted on another host", config.DialectGemini, "https://proxy.example", nil, false},
 		{"gemini explicit true", config.DialectGemini, "https://proxy.example", boolPtr(true), true},
 		{"gemini explicit false", config.DialectGemini, "https://generativelanguage.googleapis.com", boolPtr(false), false},
 		{"anthropic first-party omitted", config.DialectAnthropic, "https://api.anthropic.com", nil, true},
 		{"anthropic first-party explicit false", config.DialectAnthropic, "https://api.anthropic.com", boolPtr(false), false},
 		{"anthropic custom omitted", config.DialectAnthropic, "https://proxy.example", nil, false},
 		{"anthropic custom explicit true", config.DialectAnthropic, "https://proxy.example", boolPtr(true), true},
-		{"chat explicit true still disabled", config.DialectOpenAIChat, "https://api.openai.com/v1", boolPtr(true), false},
+		{"chat omitted on official host", config.DialectOpenAIChat, "https://api.openai.com/v1", nil, true},
+		{"chat explicit true", config.DialectOpenAIChat, "https://proxy.example/v1", boolPtr(true), true},
+		{"chat omitted on another host", config.DialectOpenAIChat, "https://proxy.example/v1", nil, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

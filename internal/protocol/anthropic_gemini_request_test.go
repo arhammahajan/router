@@ -77,8 +77,7 @@ func TestA2GExactMinimal(t *testing.T) {
 }
 
 func TestA2GStopFiveExactSixthDropped(t *testing.T) {
-	// Five stop sequences are exact; six diagnose a loss and drop the
-	// field entirely, never a silent truncation to five.
+	// Five stop sequences are exact; a sixth is cut with a loss.
 	raw5 := `{"model":"m","max_tokens":8,"stop_sequences":["1","2","3","4","5"],
 		"messages":[{"role":"user","content":"hi"}]}`
 	g, losses := mustA2GDecode(t, raw5)
@@ -97,8 +96,8 @@ func TestA2GStopFiveExactSixthDropped(t *testing.T) {
 	if !a2gLossFields(losses6)["stop_sequences"] {
 		t.Fatalf("six stops need a diagnosed loss, got %+v", losses6)
 	}
-	if len(g6.Stop) != 0 {
-		t.Fatalf("six stops must be dropped, never truncated: %+v", g6.Stop)
+	if len(g6.Stop) != 5 {
+		t.Fatalf("six stops must be cut to five: %+v", g6.Stop)
 	}
 	if _, rerr := EnforcePolicy(losses6, false); rerr == nil {
 		t.Fatal("strict must refuse the stop loss")
@@ -155,20 +154,12 @@ func TestA2GToolStrictAndParallelPolicy(t *testing.T) {
 }
 
 func TestA2GTopKThinkingMaxTokens(t *testing.T) {
-	// top_k is a diagnosed loss: the IR ExtraTopK channel exists for the
-	// Chat bridge, but EncodeGeminiRequest honors no topK, so forwarding
-	// it would be silent capability inference.
+	// top_k maps exactly onto generationConfig.topK.
 	raw := `{"model":"m","max_tokens":8,"top_k":5,
 		"messages":[{"role":"user","content":"hi"}]}`
-	_, losses, rerr := DecodeAnthropicForGemini([]byte(raw), DefaultLimits())
-	if rerr != nil {
-		t.Fatalf("top_k must decode with a loss, got %v", rerr)
-	}
-	if !a2gLossFields(losses)["top_k"] {
-		t.Fatalf("top_k needs a diagnosed loss, got %+v", losses)
-	}
-	if _, rerr := EnforcePolicy(losses, false); rerr == nil {
-		t.Fatal("strict must refuse the top_k loss")
+	gk, losses, rerr := DecodeAnthropicForGemini([]byte(raw), DefaultLimits())
+	if rerr != nil || len(losses) != 0 || gk.ExtraTopK == nil || *gk.ExtraTopK != 5 {
+		t.Fatalf("top_k must be exact: %v %+v", rerr, losses)
 	}
 	// Malformed top_k is a 400 in both modes, before any drop.
 	a2gExpect400(t, `{"model":"m","max_tokens":8,"top_k":-1,
@@ -177,9 +168,8 @@ func TestA2GTopKThinkingMaxTokens(t *testing.T) {
 		"messages":[{"role":"user","content":"hi"}]}`)
 	// Thinking: explicit disabled is a diagnosed loss; enabled admits the
 	// well-formed Budget intent (planner gates the exact wire on the pinned
-	// canonical native fact); bare adaptive (no output_config.effort)
-	// requires a same-protocol route, while adaptive with an explicit
-	// effort decodes to the closed Named intent with diagnosed losses.
+	// canonical native fact); adaptive is a diagnosed loss, and an explicit
+	// effort decodes to the closed Named intent.
 	rawDis := `{"model":"m","max_tokens":8,"thinking":{"type":"disabled"},
 		"messages":[{"role":"user","content":"hi"}]}`
 	if _, losses := mustA2GDecode(t, rawDis); !a2gLossFields(losses)["thinking"] {
@@ -197,8 +187,12 @@ func TestA2GTopKThinkingMaxTokens(t *testing.T) {
 	if len(lossesEn) != 0 {
 		t.Fatalf("no-display enabled must be lossless at decode: %v", lossesEn)
 	}
-	a2gExpect400(t, `{"model":"m","max_tokens":8,"thinking":{"type":"adaptive"},
+	// A disabled control never lets an effort level turn thinking back on.
+	gOff, _ := mustA2GDecode(t, `{"model":"m","max_tokens":8,"thinking":{"type":"disabled"},"output_config":{"effort":"high"},
 		"messages":[{"role":"user","content":"hi"}]}`)
+	if gOff.Reasoning.IsPresent() {
+		t.Fatalf("disabled thinking must win over effort: %+v", gOff.Reasoning)
+	}
 	a2gExpect400(t, `{"model":"m","max_tokens":8,"thinking":{"type":"disabled","budget_tokens":1},
 		"messages":[{"role":"user","content":"hi"}]}`)
 	// max_tokens is required and positive in both modes.
@@ -228,9 +222,8 @@ func TestA2GMalformedAndUnknownRejected(t *testing.T) {
 
 func TestA2GSiblingBehaviorUnchanged(t *testing.T) {
 	// Guards the shared branches this bridge extends: Chat still truncates
-	// five stops to four with a loss, Chat still diagnoses an explicit
-	// strict true, and Responses still maps an omitted strict exactly to
-	// an explicit false with no loss.
+	// five stops to four with a loss, and strict true is kept on the OpenAI
+	// destinations only when their strict rules accept the schema.
 	raw5 := `{"model":"m","max_tokens":8,"stop_sequences":["1","2","3","4","5"],
 		"messages":[{"role":"user","content":"hi"}]}`
 	g, losses, rerr := DecodeAnthropicRequest([]byte(raw5), DefaultLimits())
@@ -254,7 +247,7 @@ func TestA2GSiblingBehaviorUnchanged(t *testing.T) {
 	if rerr != nil {
 		t.Fatalf("responses decode failed: %v", rerr)
 	}
-	if len(lossesR) != 0 || gr.Tools[0].Strict == nil || *gr.Tools[0].Strict != true {
+	if !a2gLossFields(lossesR)["tools[0].strict"] || gr.Tools[0].Strict == nil || *gr.Tools[0].Strict {
 		t.Fatalf("responses strict plan changed: %+v %+v", gr.Tools[0].Strict, lossesR)
 	}
 }

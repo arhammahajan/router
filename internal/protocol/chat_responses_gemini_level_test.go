@@ -72,10 +72,11 @@ func TestChatGeminiLevelDecode(t *testing.T) {
 			t.Fatalf("malformed must 400: %s got %v", raw, rerr)
 		}
 	}
-	// Conflict fails pre-I/O with the effort origin.
+	// Effort wins over a thinking object, which is a diagnosed loss.
 	raw := `{"model":"m","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"medium","extra_body":{"thinking":{"type":"enabled","budget_tokens":100}}}`
-	if _, _, rerr := DecodeChatForGemini([]byte(raw), DefaultLimits()); rerr == nil || rerr.Status != 400 || !strings.Contains(rerr.Msg, "reasoning_effort") {
-		t.Fatalf("conflict must 400 with origin: %v", rerr)
+	g, losses, rerr = DecodeChatForGemini([]byte(raw), DefaultLimits())
+	if rerr != nil || g.Reasoning.Origin() != "reasoning_effort" || len(losses) != 1 || losses[0].Field != "extra_body.thinking" {
+		t.Fatalf("effort must win: %+v %v %v", g, losses, rerr)
 	}
 	// Thinking alone stays a diagnosed loss.
 	_, losses, rerr = DecodeChatForGemini([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"extra_body":{"thinking":{"type":"enabled","budget_tokens":100}}}`), DefaultLimits())
@@ -113,14 +114,11 @@ func TestResponsesGeminiLevelDecode(t *testing.T) {
 	if rerr != nil || g.Reasoning.IsPresent() {
 		t.Fatalf("empty absent: %v", rerr)
 	}
-	// Malformed + prohibited summary before I/O.
+	// Malformed before I/O.
 	for _, raw := range []string{
 		`{"model":"m","input":"Hi","reasoning":{"effort":123}}`,
 		`{"model":"m","input":"Hi","reasoning":{"effort":""}}`,
 		`{"model":"m","input":"Hi","reasoning":{"effort":null}}`,
-		`{"model":"m","input":"Hi","reasoning":{"summary":"detailed"}}`,
-		`{"model":"m","input":"Hi","reasoning":{"effort":"low","summary":"detailed"}}`,
-		`{"model":"m","input":"Hi","reasoning":{"effort":"low","generate_summary":"auto"}}`,
 		`{"model":"m","input":"Hi","reasoning":{"bogus":"x"}}`,
 	} {
 		if _, _, rerr := DecodeResponsesForGemini([]byte(raw), DefaultLimits()); rerr == nil || rerr.Status != 400 {

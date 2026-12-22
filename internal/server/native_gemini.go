@@ -17,15 +17,6 @@ import (
 	"github.com/arhammahajan/router/internal/transport"
 )
 
-// knownUnsupportedGeminiMethods mirrors the Python router's recognized but
-// unimplemented Gemini methods: explicit 501, not a silent forward.
-var knownUnsupportedGeminiMethods = map[string]bool{
-	"countTokens": true, "countMessageTokens": true, "embedContent": true,
-	"batchEmbedContents": true, "batchGenerateContent": true,
-	"asyncBatchEmbedContent": true, "predict": true, "predictLongRunning": true,
-	"bidiGenerateContent": true, "generateAnswer": true,
-}
-
 // geminiCall is a parsed /{version|""}/{models|tunedModels}/{name}:{method}
 // ingress path. Name is percent-decoded and may contain "/" and ":".
 type geminiCall struct {
@@ -104,6 +95,20 @@ func splitGeminiMethod(rest string) (string, string, bool) {
 // alt=sse is forwarded; any ?key= credential is auth-only and stripped.
 // All other query parameters are rejected before upstream I/O.
 func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
+	if call, ok := parseGeminiPath(r.URL.EscapedPath()); ok && r.Method == http.MethodPost {
+		if call.method == "countTokens" {
+			s.serveCountTokens(w, r, config.DialectGemini, call.name)
+			return
+		}
+		if _, relayed := geminiModelMethods[call.method]; relayed {
+			s.handleGeminiMethod(w, r, call)
+			return
+		}
+	}
+	if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/operations/") {
+		s.relayAccount(w, r, transport.FamilyGemini) // poll a predictLongRunning result
+		return
+	}
 	start := time.Now()
 	status := 0
 	var wait queueWait
@@ -138,10 +143,10 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if call.method != "generateContent" && call.method != "streamGenerateContent" {
-		if knownUnsupportedGeminiMethods[call.method] {
+		if call.method == "bidiGenerateContent" {
 			s.logUnsupportedEndpoint(r, 501)
 			fail(501, protocol.RouterError{Status: 501, Code: "unimplemented_method",
-				Msg: "Method " + call.method + " is not implemented by this router; generateContent and streamGenerateContent are supported"})
+				Msg: "bidiGenerateContent is a WebSocket method; connect to /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"})
 			return
 		}
 		s.logUnsupportedEndpoint(r, 404)

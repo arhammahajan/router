@@ -480,7 +480,7 @@ func (d *GeminiStreamDecoder) emitStart(usage *ResponseUsage) ResponseEvent {
 		copyUsage.Provenance.Scope = UsageInitial
 		initial = &copyUsage
 	}
-	return ResponseStart{ID: id, Model: model, Source: DialectGemini, IDOrigin: idOrigin, ModelOrigin: modelOrigin, InitialUsage: initial}
+	return ResponseStart{ID: id, Model: model, Source: DialectGemini, IDOrigin: idOrigin, ModelOrigin: modelOrigin, InitialUsage: initial, Lossy: d.allowDrop}
 }
 
 func (d *GeminiStreamDecoder) emitLateIdentity() []ResponseEvent {

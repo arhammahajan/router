@@ -16,6 +16,7 @@ import (
 // EncodeGeminiResponse renders a source-validated canonical Response as
 // a GenerateContentResponse for the public model version.
 func EncodeGeminiResponse(resp Response, publicModel string) ([]byte, *RouterError) {
+	resp = fitResponse(resp, DialectGemini)
 	if rerr := CheckRepresentable(resp, DialectGemini); rerr != nil {
 		return nil, rerr
 	}

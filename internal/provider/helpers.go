@@ -727,3 +727,23 @@ func splitServerEnv(value string) []string {
 	}
 	return out
 }
+
+// parseEndpointPolicy reads the keys that open endpoints beyond generation:
+// count_tokens (nil when absent) and account_apis.
+func parseEndpointPolicy(raw map[string]any, where string) (countTokens *bool, accountAPIs bool, err error) {
+	if v, ok := raw["count_tokens"]; ok {
+		b, ok := AsBool(v)
+		if !ok {
+			return nil, false, fmt.Errorf("%s: 'count_tokens' must be boolean", where)
+		}
+		countTokens = &b
+	}
+	if v, ok := raw["account_apis"]; ok {
+		b, ok := AsBool(v)
+		if !ok {
+			return nil, false, fmt.Errorf("%s: 'account_apis' must be boolean", where)
+		}
+		accountAPIs = b
+	}
+	return countTokens, accountAPIs, nil
+}

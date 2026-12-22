@@ -20,6 +20,7 @@ var cliproxyAPIAllowedKeys = map[string]bool{
 	"compatibility": true, "config_path": true, "passthrough": true,
 	"refresh_seconds": true, "probe_timeout": true,
 	"prompt_cache_hints": true, "strip_claude_billing_header": true,
+	"count_tokens": true, "account_apis": true,
 	"defaults": true, "force": true,
 }
 
@@ -28,7 +29,7 @@ func (*CLIProxyAPIPlugin) Kind() string { return KindCLIProxyAPI }
 func (*CLIProxyAPIPlugin) ParseConfig(common CommonConfig, raw map[string]any, _ string, _ func(string) (string, bool)) (*ParseResult, error) {
 	where := "providers." + common.Name
 	if err := RejectUnknown(raw, cliproxyAPIAllowedKeys, where,
-		" (supported: base_url, api_key/api_key_env/api_key_file, auth_header, headers, timeout, stream_idle_timeout, first_byte_timeout, anthropic_beta, anthropic_beta_allow, compatibility, config_path, passthrough, refresh_seconds, probe_timeout, prompt_cache_hints, strip_claude_billing_header, defaults, force)"); err != nil {
+		" (supported: base_url, api_key/api_key_env/api_key_file, auth_header, headers, timeout, stream_idle_timeout, first_byte_timeout, anthropic_beta, anthropic_beta_allow, compatibility, config_path, passthrough, refresh_seconds, probe_timeout, prompt_cache_hints, strip_claude_billing_header, count_tokens, account_apis, defaults, force)"); err != nil {
 		return nil, err
 	}
 	base := DefaultCLIProxyAPIBaseURL
@@ -68,6 +69,10 @@ func (*CLIProxyAPIPlugin) ParseConfig(common CommonConfig, raw map[string]any, _
 		probeTimeout = n
 	}
 
+	countTokens, accountAPIs, err := parseEndpointPolicy(raw, where)
+	if err != nil {
+		return nil, err
+	}
 	lossy := common.Lossy != nil && *common.Lossy
 	timeout := common.Timeout
 	if timeout <= 0 {
@@ -91,6 +96,8 @@ func (*CLIProxyAPIPlugin) ParseConfig(common CommonConfig, raw map[string]any, _
 		AnthropicBeta:            common.AnthropicBeta,
 		AnthropicBetaAllow:       CopyStrings(common.AnthropicBetaAllow),
 		PromptCacheHints:         common.PromptCacheHints,
+		CountTokens:              countTokens,
+		AccountAPIs:              accountAPIs,
 		StripClaudeBillingHeader: CopyBoolPtr(common.StripClaudeBillingHeader),
 		RequestParams:            common.RequestParams.Clone(),
 	}

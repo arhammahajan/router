@@ -253,20 +253,43 @@ func TestAuthHeadersLlamaCppAndStrataMultiDialect(t *testing.T) {
 	}
 }
 
-func TestCountTokensDisabledForChatDefaultMultiDialect(t *testing.T) {
-	tr := true
-	for _, kind := range []string{provider.KindCLIProxyAPI, provider.KindBifrost, provider.KindLlamaCpp, provider.KindStrata} {
-		p := &config.Provider{
-			Name:              kind,
-			Kind:              kind,
-			DefaultDialect:    config.DialectOpenAIChat,
-			SupportedDialects: []string{config.DialectOpenAIChat, config.DialectAnthropic},
-			BaseURL:           "https://api.anthropic.com",
-			CountTokens:       &tr,
+func TestCountTokensDialectPerProviderKind(t *testing.T) {
+	yes := true
+	chat, anthropic, responses := config.DialectOpenAIChat, config.DialectAnthropic, config.DialectOpenAIResponses
+	cases := []struct {
+		kind string
+		flag *bool
+		dest string
+		want string
+	}{
+		{provider.KindLlamaCpp, nil, chat, chat},
+		{provider.KindStrata, nil, anthropic, anthropic},
+		{provider.KindBasalt, nil, chat, chat},
+		{provider.KindLlamaSwap, nil, chat, chat},
+		{provider.KindUnobserved, nil, chat, ""},
+		{provider.KindCLIProxyAPI, nil, chat, ""},
+		{provider.KindCLIProxyAPI, &yes, chat, anthropic},
+		{provider.KindBifrost, &yes, chat, responses},
+		{provider.KindBifrost, &yes, anthropic, anthropic},
+		{provider.KindGeneric, &yes, config.DialectGemini, ""},
+	}
+	for _, tc := range cases {
+		p := &config.Provider{Kind: tc.kind, DefaultDialect: chat, SupportedDialects: []string{chat, anthropic},
+			BaseURL: "http://127.0.0.1:9/v1", CountTokens: tc.flag}
+		if got, ok := CountTokensDialect(p, tc.dest); got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s to %s = %q, %v, want %q", tc.kind, tc.dest, got, ok, tc.want)
 		}
-		if CountTokensEnabled(p) {
-			t.Fatalf("%s chat-default provider must not enable count_tokens even when anthropic is in SupportedDialects", kind)
-		}
+	}
+}
+
+func TestLocalServerURL(t *testing.T) {
+	p := &config.Provider{Kind: provider.KindLlamaCpp, BaseURL: "http://h:1/v1"}
+	if got := LocalServerURL(p, "a/b c", "/tokenize"); got != "http://h:1/tokenize" {
+		t.Errorf("llama.cpp: %s", got)
+	}
+	p.Kind = provider.KindLlamaSwap
+	if got := LocalServerURL(p, "a/b c", "/tokenize"); got != "http://h:1/upstream/a/b%20c/tokenize" {
+		t.Errorf("llama-swap: %s", got)
 	}
 }
 

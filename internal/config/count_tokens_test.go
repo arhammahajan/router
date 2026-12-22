@@ -35,7 +35,7 @@ model = "x"
 	}
 }
 
-func TestCountTokensChatStillRejectedWhenTrue(t *testing.T) {
+func TestCountTokensChat(t *testing.T) {
 	bodyTrue := `
 [server]
 auth_mode = "none"
@@ -48,10 +48,8 @@ name = "m"
 provider = "up"
 model = "x"
 `
-	if _, err := Load(writeCfg(t, bodyTrue)); err == nil {
-		t.Fatal("openai-chat with count_tokens = true must fail startup")
-	} else if !strings.Contains(err.Error(), "count_tokens") {
-		t.Fatalf("error should mention count_tokens: %v", err)
+	if cfg, err := Load(writeCfg(t, bodyTrue)); err != nil || cfg.Providers["up"].CountTokens == nil || !*cfg.Providers["up"].CountTokens {
+		t.Fatalf("openai-chat with count_tokens = true must load: %v", err)
 	}
 
 	// Explicit false on openai-chat remains accepted as a hard disable.

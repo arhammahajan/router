@@ -43,8 +43,8 @@ var dropRequestHeaders = map[string]bool{
 	"transfer-encoding": true, "upgrade": true, "host": true,
 	"content-length": true, "authorization": true, "x-api-key": true,
 	"api-key": true, "x-goog-api-key": true,
-	"x-model-router-reasoning-effort": true,
-	"x-goog-user-project":             true, "x-goog-quota-user": true,
+	"x-model-router-reasoning-effort": true, "x-model-router-provider": true,
+	"x-goog-user-project": true, "x-goog-quota-user": true,
 	"cookie":       true,
 	"content-type": true, "content-encoding": true, "content-md5": true,
 	"content-digest": true, "repr-digest": true, "digest": true,
@@ -212,44 +212,37 @@ func CountTokensEndpoint(p *config.Provider, dest, upstreamModel string) (string
 			return "", rerr
 		}
 		return geminiMethodURL(base, upstreamModel, "countTokens", "")
+	case config.DialectOpenAIChat:
+		if IsLocalServer(p) {
+			return LocalServerURL(p, upstreamModel, "/v1/chat/completions/input_tokens"), nil
+		}
+		fallthrough
 	default:
 		return "", &protocol.RouterError{Status: 400, Code: "count_tokens_unsupported",
 			Msg: "Exact token counting is unavailable for this model. The router does not estimate token counts."}
 	}
 }
 
-func isCountTokensDialect(dialect string) bool {
-	switch dialect {
-	case config.DialectAnthropic, config.DialectOpenAIResponses, config.DialectGemini:
-		return true
-	default:
-		return false
-	}
-}
-
-func isFirstPartyAnthropicHost(baseURL string) bool {
+func isFirstPartyHost(baseURL, host string) bool {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil {
 		return false
 	}
-	if !strings.EqualFold(u.Scheme, "https") {
-		return false
-	}
-	if u.User != nil {
-		return false
-	}
-	return strings.ToLower(u.Host) == "api.anthropic.com"
+	return strings.EqualFold(u.Scheme, "https") && u.User == nil && strings.EqualFold(u.Host, host)
 }
 
-// CountTokensEnabled reports whether the provider policy enables token
-// counting for its default dialect:
-//   - anthropic: explicit count_tokens wins; absent, only the exact
-//     first-party host https://api.anthropic.com qualifies (userinfo,
-//     ports and look-alikes fail).
-//   - openai-responses and gemini: opt-in via explicit count_tokens = true;
-//     absent returns false because many compatible proxies lack token-count
-//     endpoints.
-//   - openai-chat (and any other dialect): never enabled.
+// firstPartyCountHosts are the vendor hosts documented to count tokens. Any
+// other host needs an explicit count_tokens = true, because many compatible
+// proxies do not implement the endpoint.
+var firstPartyCountHosts = map[string]string{
+	config.DialectAnthropic:       "api.anthropic.com",
+	config.DialectOpenAIChat:      "api.openai.com",
+	config.DialectOpenAIResponses: "api.openai.com",
+	config.DialectGemini:          "generativelanguage.googleapis.com",
+}
+
+// CountTokensEnabled reports whether p can count tokens for its default
+// dialect.
 func CountTokensEnabled(p *config.Provider) bool {
 	if p == nil {
 		return false
@@ -257,29 +250,71 @@ func CountTokensEnabled(p *config.Provider) bool {
 	return CountTokensAllowed(p, p.DefaultDialect)
 }
 
-// CountTokensAllowed enforces the two-gate token-counting policy for a
-// resolved route destination: the destination dialect, the provider default
-// dialect, and the provider's natively supported dialects must all permit
-// counting. Explicit count_tokens = false always disables; explicit
-// count_tokens = true enables for supported provider and destination dialects
-// (anthropic, openai-responses, gemini) only when p.SupportsDialect(dest) is
-// true (so single-dialect providers never authorize overrides away from
-// DefaultDialect); omitted enables only for first-party
-// https://api.anthropic.com when both provider default and route destination
-// are anthropic.
+// CountTokensAllowed reports whether p can count tokens for a route whose
+// destination dialect is dest.
 func CountTokensAllowed(p *config.Provider, dest string) bool {
-	if p == nil || !isCountTokensDialect(dest) || !isCountTokensDialect(p.DefaultDialect) {
-		return false
+	_, ok := CountTokensDialect(p, dest)
+	return ok
+}
+
+// CountTokensDialect selects the upstream dialect whose counting endpoint
+// describes a generation sent to dest:
+//
+//   - local servers count in the destination dialect with their own tokenizer
+//   - Anthropic, Responses and Gemini destinations use their own endpoint
+//   - Chat has no vendor counting endpoint, so OpenAI-compatible providers
+//     count the equivalent Responses request and CLIProxyAPI the Messages one
+//
+// Apart from local servers it needs count_tokens = true or the exact vendor
+// host; count_tokens = false always wins.
+func CountTokensDialect(p *config.Provider, dest string) (string, bool) {
+	if p == nil || !p.SupportsDialect(dest) {
+		return "", false
 	}
-	if !p.SupportsDialect(dest) {
-		return false
+	if p.CountTokens != nil && !*p.CountTokens {
+		return "", false
 	}
-	if p.CountTokens != nil {
-		return *p.CountTokens
+	if IsLocalServer(p) {
+		return dest, true
 	}
-	return p.DefaultDialect == config.DialectAnthropic &&
-		dest == config.DialectAnthropic &&
-		isFirstPartyAnthropicHost(p.BaseURL)
+	if p.CountTokens == nil {
+		host, ok := firstPartyCountHosts[dest]
+		if !ok || !isFirstPartyHost(p.BaseURL, host) {
+			return "", false
+		}
+	}
+	if dest != config.DialectOpenAIChat {
+		return dest, true
+	}
+	if p.Kind == provider.KindCLIProxyAPI {
+		return config.DialectAnthropic, true
+	}
+	return config.DialectOpenAIResponses, true
+}
+
+// IsLocalServer reports whether p is a discovered local inference server that
+// tokenizes with the model it serves.
+func IsLocalServer(p *config.Provider) bool {
+	switch p.Kind {
+	case provider.KindLlamaCpp, provider.KindStrata, provider.KindBasalt, provider.KindLlamaSwap:
+		return true
+	}
+	return false
+}
+
+// LocalServerURL returns the URL of a llama.cpp server path outside the
+// OpenAI API, such as /tokenize. llama-swap needs the model in the path to
+// know which process to ask.
+func LocalServerURL(p *config.Provider, upstreamModel, path string) string {
+	root := provider.StripV1Suffix(strings.TrimRight(strings.TrimSpace(p.BaseURL), "/"))
+	if p.Kind == provider.KindLlamaSwap {
+		segments := strings.Split(upstreamModel, "/")
+		for i, segment := range segments {
+			segments[i] = url.PathEscape(segment)
+		}
+		root += "/upstream/" + strings.Join(segments, "/")
+	}
+	return root + path
 }
 
 // GeminiURL builds the upstream generateContent URL for a resolved model.

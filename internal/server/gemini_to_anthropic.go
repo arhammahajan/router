@@ -114,7 +114,8 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 		// translated Anthropic responses so strict routes can enable thinking.
 		AllowPrivateReasoningDrop: true,
 	}
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := relaxUpstream(p, dest, res, kept, lim)
+	defer loss.trailer(w)
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateAnthropicJSONToGeminiWithOptions(res.Body, call.name, lim, anthPolicy)
 		if rerr != nil {
@@ -128,20 +129,18 @@ func (s *Server) serveGeminiToAnthropic(w http.ResponseWriter, r *http.Request, 
 		}
 		forwardRetryHints(w, res.Header)
 		w.Header().Set("Content-Type", "application/json")
-		if lossHeader != "" {
-			w.Header().Set("X-Model-Router-Loss", lossHeader)
-		}
+		loss.set(w)
 		s.writeJSON(w, 200, translated)
 		return 200
 	}
-	return s.copyGeminiToAnthropicStream(w, r, res, call.name, alt == "sse", lossHeader, anthPolicy)
+	return s.copyGeminiToAnthropicStream(w, r, res, call.name, alt == "sse", loss, anthPolicy)
 }
 
 // copyGeminiToAnthropicStream translates an upstream Anthropic SSE stream
 // into the requested Gemini downstream framing via the canonical shared
 // copy flow. The Anthropic upstream is always SSE, so the client framing
 // selects the translator: SSE (?alt=sse) or the incremental JSON array.
-func (s *Server) copyGeminiToAnthropicStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, sse bool, lossHeader string, anthPolicy protocol.AnthropicResponsePolicy) int {
+func (s *Server) copyGeminiToAnthropicStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, sse bool, loss *lossReport, anthPolicy protocol.AnthropicResponsePolicy) int {
 	lim := protocol.DefaultLimits()
 	var translate func(io.Reader, io.Writer, func()) *protocol.RouterError
 	if sse {
@@ -161,5 +160,5 @@ func (s *Server) copyGeminiToAnthropicStream(w http.ResponseWriter, r *http.Requ
 		}
 		translate = tr.Translate
 	}
-	return s.copyGeminiDownstream(w, r, res, sse, lossHeader, translate)
+	return s.copyGeminiDownstream(w, r, res, sse, loss, translate)
 }

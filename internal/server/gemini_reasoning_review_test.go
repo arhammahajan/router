@@ -300,7 +300,6 @@ func TestRevGemMalformedBothModesPreIO(t *testing.T) {
 		_, _ = w.Write([]byte(gemReasonChatOK))
 	}
 	for _, th := range []string{
-		`"thinkingLevel":"XHIGH"`,
 		`"thinkingBudget":100,"thinkingLevel":"LOW"`,
 		`"thinkingBudget":true`,
 		`"thinkingBudget":1.5`,

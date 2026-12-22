@@ -1,0 +1,11 @@
+{
+  "anthropic": {
+    "refused": "invalid_generation_parameter: 'messages[0].content[0].file.file_id' refers to a file stored by the original provider and requires a same-protocol route"
+  },
+  "gemini": {
+    "refused": "invalid_generation_parameter: 'messages[0].content[0].file.file_id' refers to a file stored by the original provider and requires a same-protocol route"
+  },
+  "responses": {
+    "refused": "invalid_generation_parameter: 'messages[0].content[0].file.file_id' refers to a file stored by the original provider and requires a same-protocol route"
+  }
+}

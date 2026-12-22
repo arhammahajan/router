@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
 )
 
@@ -32,9 +33,10 @@ func TestValidCountTokensShapes(t *testing.T) {
 		{`[]`, false, 0},
 	}
 	for _, tc := range cases {
-		n, ok := validCountTokens([]byte(tc.body))
+		n, rerr := protocol.ParseTokenCount(protocol.DialectAnthropic, []byte(tc.body))
+		ok := rerr == nil
 		if ok != tc.ok || (ok && n != tc.n) {
-			t.Fatalf("validCountTokens(%q) = (%d,%v), want (%d,%v)", tc.body, n, ok, tc.n, tc.ok)
+			t.Fatalf("ParseTokenCount(%q) = (%d,%v), want (%d,%v)", tc.body, n, ok, tc.n, tc.ok)
 		}
 	}
 }

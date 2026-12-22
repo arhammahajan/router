@@ -65,16 +65,18 @@ type TextContent struct {
 	CacheControl *CacheControl
 }
 
-// ImageContent is one bounded inline image for the Gemini->Chat image
-// bridge. MIME is lowercased and Data is standard padded base64 for the
-// original bytes. Image content is never fetched or decoded to pixels.
+// ImageContent is one image: either bounded inline bytes (lowercased MIME,
+// standard padded base64 Data) or a remote URL carried verbatim. Images are
+// never fetched or decoded to pixels.
 type ImageContent struct {
 	MIME string
 	Data string
+	URL  string
+	// Detail is the OpenAI detail level; empty reads as "auto".
+	Detail string
 }
 
-// AudioContent is one bounded inline audio for the Gemini->Chat audio
-// bridge (Chat input_audio only). Format is the Chat format ("wav" | "mp3")
+// AudioContent is one bounded inline audio, carried by Chat and Gemini only. Format is the Chat format ("wav" | "mp3")
 // mapped from the Gemini MIME; Data is standard padded base64 for the
 // original bytes. Audio is never fetched or decoded.
 type AudioContent struct {
@@ -82,13 +84,15 @@ type AudioContent struct {
 	Data   string
 }
 
-// FileContent carries a bounded inline PDF. Data is standard padded base64.
+// FileContent carries one PDF: bounded inline bytes (standard padded base64
+// Data) or a remote URL carried verbatim.
 // Filename is the safe supplied name, an OpenAI filename default, or empty
 // when the destination allows omission.
 type FileContent struct {
 	MIME     string
 	Data     string
 	Filename string
+	URL      string
 }
 
 // ContentKind is the closed set of ordered user content variants. Blocks
@@ -138,8 +142,11 @@ type ToolCall struct {
 
 // ToolResult is the harness-provided result for one ToolCall ID.
 type ToolResult struct {
-	CallID       string
-	Content      string
+	CallID  string
+	Content string
+	// Blocks carries ordered text and media when the result holds media;
+	// Content still holds the concatenated text. Nil for text-only results.
+	Blocks       []ContentBlock
 	IsError      bool
 	CacheControl *CacheControl
 }
@@ -150,12 +157,10 @@ type Message struct {
 	Texts     []TextContent
 	ToolCalls []ToolCall
 	Results   []ToolResult
-	// Blocks carries ordered text/media interleave for the bounded
-	// Gemini->Chat media verticals (user messages only): text, image,
-	// audio, and PDF file blocks in Gemini part order. Nil when the
-	// message carries no bridged media: text-only messages keep the
-	// historical Texts-only shape. Other destinations never receive
-	// Blocks; their decoders diagnose media as a loss before any I/O.
+	// Blocks carries ordered text and media (user messages only), already
+	// limited to what the destination can carry (see bridgeContentBlock).
+	// Nil when the message carries no media: text-only messages keep the
+	// Texts-only shape.
 	Blocks []ContentBlock
 }
 
@@ -222,8 +227,15 @@ type Generation struct {
 	Stop               []string
 	Stream             bool
 	StreamIncludeUsage bool
-	// ExtraTopK carries extra_body.top_k (Anthropic native) to the encoder.
+	// ExtraTopK carries top_k for the Anthropic and Gemini destinations.
 	ExtraTopK *int
+	// Format, Seed, the penalties and Verbosity are set only when the
+	// destination can carry them (see request_settings.go).
+	Format           *OutputFormat
+	Seed             *int64
+	PresencePenalty  *float64
+	FrequencyPenalty *float64
+	Verbosity        string
 	// Reasoning carries the closed validated Chat effort control
 	// (absent when no reasoning_effort was supplied).
 	Reasoning ReasoningIntent
@@ -250,6 +262,9 @@ type Generation struct {
 type Limits struct {
 	// MaxArgsChars bounds one accumulated tool-argument field.
 	MaxArgsChars int
+	// MaxMediaChars bounds one inline media payload in base64 characters.
+	// Zero falls back to MaxArgsChars.
+	MaxMediaChars int
 	// MaxStreamArgsChars bounds total accumulated tool arguments per stream.
 	MaxStreamArgsChars int
 	// MaxToolCalls bounds reconstructed tool calls per response.
@@ -267,11 +282,19 @@ type Limits struct {
 func DefaultLimits() Limits {
 	return Limits{
 		MaxArgsChars:       1_000_000,
+		MaxMediaChars:      48_000_000,
 		MaxStreamArgsChars: 8_000_000,
 		MaxToolCalls:       1024,
 		MaxStreamBlocks:    1024,
 		MaxFrameBytes:      8_000_000,
 	}
+}
+
+func (l Limits) mediaChars() int {
+	if l.MaxMediaChars > 0 {
+		return l.MaxMediaChars
+	}
+	return l.MaxArgsChars
 }
 
 // EnforcePolicy applies the strict/lossy policy. Strict refuses any planned

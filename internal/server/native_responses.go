@@ -17,7 +17,8 @@ import (
 // handleResponses serves POST /v1/responses (and the /responses alias) by
 // natively forwarding to an openai-responses upstream. Stateful generation
 // fields (previous_response_id, conversation, background, store, ...) pass
-// through untouched: the router keeps no conversation store. Responses->Chat,
+// through untouched, except an ID issued by the router's own optional store
+// (see responseStore), which is expanded. Responses->Chat,
 // Responses->Anthropic and Responses->Gemini routes translate via
 // serveResponsesTranslated, serveResponsesToAnthropic and
 // serveResponsesToGemini; cross-dialect routes without a codec are refused
@@ -130,6 +131,15 @@ func (s *Server) dispatchResponsesPrepared(w http.ResponseWriter, r *http.Reques
 			Msg:  fmt.Sprintf("Upstream dialect %q is not implemented for this ingress; use a same-protocol route", dest)})
 		return 400
 	}
+	if mode != "native" {
+		var keep func()
+		var serr *protocol.RouterError
+		if w, effBody, keep, serr = s.responses.record(w, r, effBody); serr != nil {
+			s.writeIngressError(w, config.DialectOpenAIResponses, *serr)
+			return serr.Status
+		}
+		defer keep()
+	}
 	effBody, vfApplied, vfErr := s.applyVisionFallback(r.Context(), config.DialectOpenAIResponses, snap, model, prov, effBody)
 	if vfErr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *vfErr)
@@ -180,11 +190,10 @@ func (s *Server) dispatchResponsesPrepared(w http.ResponseWriter, r *http.Reques
 	return s.serveNativeForward(w, r, prov, upstreamBody, wantStream, true, url, config.DialectOpenAIResponses, dest, sess, lossHeader)
 }
 
-// handleResponsesSubresource answers any verb under /v1/responses/* with an
-// explicit Responses-shape 404. There is no conversation store and no
-// subresource verbs in this build.
+// handleResponsesSubresource relays stored-response calls (retrieve, delete,
+// cancel, input_items), after looking at the router's own optional store.
 func (s *Server) handleResponsesSubresource(w http.ResponseWriter, r *http.Request) {
-	s.logUnsupportedEndpoint(r, 404)
-	s.writeIngressError(w, config.DialectOpenAIResponses, protocol.RouterError{Status: 404,
-		Code: "not_found", Msg: "Not implemented in this build: no Responses subresources"})
+	if !s.serveStoredResponse(w, r) {
+		s.relayAccount(w, r, transport.FamilyOpenAI)
+	}
 }

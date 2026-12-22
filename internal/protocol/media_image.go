@@ -82,14 +82,14 @@ func validateInlinePayload(mimePath, dataPath, mime, data string, lim Limits) (s
 	if !inlineMediaMIME.MatchString(mime) {
 		return bad("'" + mimePath + "' must be a media type")
 	}
-	if len(data) > lim.MaxArgsChars {
+	if len(data) > lim.mediaChars() {
 		return bad("'" + dataPath + "' exceeds the size bound")
 	}
 	canon, valid := canonicalInlineBase64(data)
 	if !valid {
 		return bad("'" + dataPath + "' must be base64")
 	}
-	if len(canon) > lim.MaxArgsChars {
+	if len(canon) > lim.mediaChars() {
 		return bad("'" + dataPath + "' exceeds the size bound")
 	}
 	return strings.ToLower(mime), canon, nil

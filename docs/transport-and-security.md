@@ -133,7 +133,7 @@ Several limits remain, and full milestone 4 parity is not complete.
 
 Raw-listener admission operates at HTTP/1 socket scope only and does not cap per-stream multiplexing. Its HTTP 503 response is an empty minimal reply sent before the server knows the requested endpoint, so it carries no ingress error envelope. By contrast, the handler-level HTTP 503 selects the Anthropic, Gemini, or OpenAI error envelope by request path. The synchronous 500ms bounded write on raw-listener rejection is a documented limitation that offers best-effort delivery rather than a full non-blocking contract.
 
-The router enforces strict validation on usage accounting. Ordinary tool JSON numbers stay exact without `float64` round-trip conversion. The router validates standard Anthropic `usage` input, output, and cache scalar fields with cumulative accounting, where the terminal `message_delta` output count is authoritative, and refuses non-null unmapped usage members.
+The router enforces strict validation on usage accounting. Ordinary tool JSON numbers stay exact without `float64` round-trip conversion. The router validates standard Anthropic `usage` input, output, and cache scalar fields with cumulative accounting, where the terminal `message_delta` output count is authoritative, and on strict routes refuses non-null unmapped usage members.
 
 Streaming usage has a specific limitation because Chat and Responses report prompt tokens only in their terminal usage event. OpenAI Chat sends `"usage": null` on every earlier chunk, and the terminal event may never arrive if the stream is interrupted. Anthropic-ingress streams backed by Chat or Responses upstreams emit `message_start.usage: {input_tokens: 0, output_tokens: 0}` as an explicit placeholder because input accounting is unknown until the terminal upstream usage event arrives. These paths stream incrementally without buffering the whole generation, and the corrected terminal `message_delta` carries the authoritative cumulative totals. Only accumulators that apply the terminal delta totals are covered.
 
@@ -141,11 +141,11 @@ The forward path, which translates an Anthropic upstream to a Chat downstream, e
 
 On the reverse stream, receiving a valid finish reason, terminal usage, and `[DONE]` ends the stream without waiting for upstream EOF. The router ignores trailing bytes in the same response body and closes the upstream body for resource cleanup.
 
-This release covers only the ordinary text and function-tools scope and does not claim full feature-matrix parity, milestones 4 through 6, or production validation.
+Translation covers text, images, audio, PDFs, client tools, structured output, and reasoning controls, as set out in [Endpoints and protocol translation](endpoints-and-translation.md). Hosted tools and stored objects need a native route.
 
 ## Scope and deferred work
 
-The router implements four native paths and the twelve-bridge matrix between Chat and Anthropic, Chat and Responses, Anthropic and Responses, Chat and Gemini, Responses and Gemini, and Anthropic and Gemini. These routes cover the claimed ordinary text and function-tools scope. The router also implements `count_tokens` passthrough (Anthropic) and cross-dialect translation (OpenAI Responses and Gemini), as well as raw-listener admission.
+The router implements four native paths and the twelve-bridge matrix between Chat and Anthropic, Chat and Responses, Anthropic and Responses, Chat and Gemini, Responses and Gemini, and Anthropic and Gemini. The router also counts tokens on every pair, relays the vendor APIs listed in [Relayed APIs](endpoints-and-translation.md#relayed-apis), and applies raw-listener admission.
 
 The Go daemon is the production router service. Remaining deferred work is limited to further discovery enrichment, reasoning variants, media and tool variants, broader search replacement beyond the opt-in Responses-to-Chat SearXNG binding, and the native coding-agent tool matrix.
 
@@ -164,14 +164,14 @@ The router integrates several milestone 4 foundations:
 
 Further discovery enrichment, reasoning variants, media and tool variants, broader search replacement beyond the opt-in Responses-to-Chat SearXNG binding, the native coding-agent tool matrix, and full CLI parity remain deferred.
 
-Token counting follows strict startup and request rules:
+Token counting asks the upstream and never estimates. See [Token counting](endpoints-and-translation.md#token-counting).
 
-- The router accepts `count_tokens = true` on `anthropic`, `openai-responses`, and `gemini` providers and rejects `count_tokens = true` on `openai-chat` providers at startup.
-- Explicit `count_tokens = false` disables `count_tokens` on any dialect.
-- On `anthropic` providers, explicit `count_tokens = true` enables counting on any Anthropic base URL and omitting `count_tokens` auto-enables only on the exact first-party host `https://api.anthropic.com`; leaving `count_tokens` undeclared on any other Anthropic-compatible base URL returns HTTP 400 with no local estimate.
-- On `openai-responses` and `gemini` providers, token counting is opt-in: omitting `count_tokens` returns HTTP 400 with no local estimate (since many compatible proxies lack `/responses/input_tokens` or `:countTokens`), while setting `count_tokens = true` enables translated counting.
-- Route dialect overrides in `[[models]]` enforce both gates: both the resolved route destination (`anthropic`, `openai-responses`, or `gemini`) and the provider's `count_tokens` policy must permit counting. First-party `https://api.anthropic.com` auto-detection applies only when both the provider default dialect and the route destination are `anthropic`.
-- Translated `count_tokens` routes translate the Anthropic request body (where `max_tokens` is optional and `stream = true` is rejected) through the destination's IR pipeline under the provider's `strict` or `lossy` compatibility policy: `openai-responses` posts to `{base_url}/responses/input_tokens` (mapping `input_tokens` back to `{"input_tokens": N}`), and `gemini` posts `{"generateContentRequest": {...}}` with the upstream model resource name to `{base_url}/models/{model}:countTokens` (mapping `totalTokens` to `{"input_tokens": N}`). Header isolation, credential selection, and upstream error sanitization follow the destination dialect's normal rules; upstream errors preserve the status and forward only retry hint headers.
-- `openai-chat` routes have no standard token-counting endpoint and return HTTP 400 `count_tokens_unsupported` with no local estimate (local llama.cpp, Strata, and Basalt counting via `/apply-template` + `/tokenize` remains deferred).
+Relayed APIs follow these rules:
+
+- Client credentials are never forwarded. The provider's own credential replaces them, on WebSockets too.
+- Account resources need `account_apis = true` on the provider, because every router client shares the upstream account's objects.
+- Upstream redirects are refused, so credentials never follow a redirect to another host.
+- Uploads are streamed once and never retried after the body was sent.
+- The optional response store keeps prompts and answers in memory only, separated by client key.
 
 Requests that require unsupported or disabled features receive explicit HTTP 400, 404, or 501 errors, never silent approximation.

@@ -79,7 +79,7 @@ func TestCountTokensEnabled(t *testing.T) {
 		{"absent port", mk(config.DialectAnthropic, "https://api.anthropic.com:443", nil), false},
 		{"absent userinfo", mk(config.DialectAnthropic, "https://user@api.anthropic.com", nil), false},
 		{"absent http", mk(config.DialectAnthropic, "http://api.anthropic.com", nil), false},
-		{"non-anthropic true", mk(config.DialectOpenAIChat, "https://api.anthropic.com", &tr), false},
+		{"chat true", mk(config.DialectOpenAIChat, "https://proxy.example/v1", &tr), true},
 	}
 	for _, tc := range cases {
 		if got := CountTokensEnabled(tc.p); got != tc.want {

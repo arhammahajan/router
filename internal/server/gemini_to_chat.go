@@ -107,7 +107,8 @@ func (s *Server) serveGeminiToChat(w http.ResponseWriter, r *http.Request, p *co
 			res.Stream.Close()
 		}
 	}()
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := relaxUpstream(p, dest, res, kept, lim)
+	defer loss.trailer(w)
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateChatJSONToGeminiWithPolicy(res.Body, call.name, lim, p.IsLossy())
 		if rerr != nil {
@@ -121,13 +122,11 @@ func (s *Server) serveGeminiToChat(w http.ResponseWriter, r *http.Request, p *co
 		}
 		forwardRetryHints(w, res.Header)
 		w.Header().Set("Content-Type", "application/json")
-		if lossHeader != "" {
-			w.Header().Set("X-Model-Router-Loss", lossHeader)
-		}
+		loss.set(w)
 		s.writeJSON(w, 200, translated)
 		return 200
 	}
-	return s.copyGeminiToChatStream(w, r, res, call.name, alt == "sse", lossHeader, p.IsLossy(), p.Kind == provider.KindLlamaSwap)
+	return s.copyGeminiToChatStream(w, r, res, call.name, alt == "sse", loss, p.IsLossy(), p.Kind == provider.KindLlamaSwap)
 }
 
 // geminiDownstreamCommitter is a minimal explicit lazy writer/commit wrapper
@@ -144,7 +143,7 @@ type geminiDownstreamCommitter struct {
 	w           http.ResponseWriter
 	rc          *http.ResponseController
 	timeout     time.Duration
-	lossHeader  string
+	loss        *lossReport
 	retryHeader http.Header
 	probe       *telemetry.RequestProbe
 	sse         bool
@@ -167,9 +166,7 @@ func (c *geminiDownstreamCommitter) Write(p []byte) (int, error) {
 			c.w.Header().Set("Content-Type", "application/json")
 		}
 		c.w.Header().Set("Cache-Control", "no-cache")
-		if c.lossHeader != "" {
-			c.w.Header().Set("X-Model-Router-Loss", c.lossHeader)
-		}
+		c.loss.set(c.w)
 		forwardRetryHints(c.w, c.retryHeader)
 		c.w.WriteHeader(200)
 		c.committed = true
@@ -191,7 +188,7 @@ func (c *geminiDownstreamCommitter) Write(p []byte) (int, error) {
 // repairs/retries. Post-commit failures keep 200: SSE emits one sanitized
 // error frame, the array ends without ']' so the client detects truncation.
 // Neither framing fabricates a finish, usage or success marker.
-func (s *Server) copyGeminiToChatStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, sse bool, lossHeader string, allowPrivateDrop, stripLlamaSwapLoading bool) int {
+func (s *Server) copyGeminiToChatStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, sse bool, loss *lossReport, allowPrivateDrop, stripLlamaSwapLoading bool) int {
 	lim := protocol.DefaultLimits()
 	var translate func(io.Reader, io.Writer, func()) *protocol.RouterError
 	if sse {
@@ -201,7 +198,7 @@ func (s *Server) copyGeminiToChatStream(w http.ResponseWriter, r *http.Request, 
 		tr := &protocol.ChatToGeminiJSONArrayTranslator{PublicModel: publicModel, Limits: lim, AllowPrivateReasoningDrop: allowPrivateDrop, StripLlamaSwapLoadingState: stripLlamaSwapLoading}
 		translate = tr.Translate
 	}
-	return s.copyGeminiDownstream(w, r, res, sse, lossHeader, translate)
+	return s.copyGeminiDownstream(w, r, res, sse, loss, translate)
 }
 
 // copyGeminiDownstream is the canonical Gemini downstream copy flow shared
@@ -215,7 +212,7 @@ func (s *Server) copyGeminiToChatStream(w http.ResponseWriter, r *http.Request, 
 // with one sanitized data:{error} frame (SSE) or an unclosed array (JSON),
 // never STOP/DONE/usage fabrication, no goroutines, no whole-generation
 // buffer, no dry-run/retry/repair.
-func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, res *transport.Result, sse bool, lossHeader string, translate func(io.Reader, io.Writer, func()) *protocol.RouterError) int {
+func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, res *transport.Result, sse bool, loss *lossReport, translate func(io.Reader, io.Writer, func()) *protocol.RouterError) int {
 	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	rc := http.NewResponseController(w)
 	// The write deadline always resets for keep-alive reuse, including the
@@ -225,7 +222,7 @@ func (s *Server) copyGeminiDownstream(w http.ResponseWriter, r *http.Request, re
 	}
 	committer := &geminiDownstreamCommitter{
 		w: w, rc: rc, timeout: timeout,
-		lossHeader: lossHeader, retryHeader: res.Header, sse: sse,
+		loss: loss, retryHeader: res.Header, sse: sse,
 		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}

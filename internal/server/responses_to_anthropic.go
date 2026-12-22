@@ -91,7 +91,8 @@ func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Reques
 		// can enable thinking.
 		AllowPrivateReasoningDrop: true,
 	}
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := relaxUpstream(p, dest, res, kept, lim)
+	defer loss.trailer(w)
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateAnthropicJSONToResponsesWithPlanAndOptions(res.Body, model.Name, lim, gen.ToolPlan, anthPolicy)
 		if rerr != nil {
@@ -106,13 +107,11 @@ func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Reques
 		}
 		forwardRetryHints(w, res.Header)
 		w.Header().Set("Content-Type", "application/json")
-		if lossHeader != "" {
-			w.Header().Set("X-Model-Router-Loss", lossHeader)
-		}
+		loss.set(w)
 		s.writeJSON(w, 200, enriched)
 		return 200
 	}
-	return s.copyResponsesToAnthropicStream(w, r, res, model.Name, lossHeader, gen, anthPolicy)
+	return s.copyResponsesToAnthropicStream(w, r, res, model.Name, loss, gen, anthPolicy)
 }
 
 // copyResponsesToAnthropicStream translates an upstream Anthropic SSE stream
@@ -120,7 +119,7 @@ func (s *Server) serveResponsesToAnthropic(w http.ResponseWriter, r *http.Reques
 // writes. It never buffers the whole generation and never repairs/retries.
 // The Responses downstream committer, validated tools/tool_choice echo and
 // single response.failed fallback are shared with the Chat-source path.
-func (s *Server) copyResponsesToAnthropicStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel, lossHeader string, gen *protocol.Generation, anthPolicy protocol.AnthropicResponsePolicy) int {
+func (s *Server) copyResponsesToAnthropicStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, loss *lossReport, gen *protocol.Generation, anthPolicy protocol.AnthropicResponsePolicy) int {
 	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
 	rc := http.NewResponseController(w)
 	// The write deadline always resets for keep-alive reuse, including the
@@ -130,7 +129,7 @@ func (s *Server) copyResponsesToAnthropicStream(w http.ResponseWriter, r *http.R
 	}
 	committer := &responsesStreamCommitter{
 		w: w, rc: rc, timeout: timeout,
-		lossHeader: lossHeader, retryHeader: res.Header,
+		loss: loss, retryHeader: res.Header,
 		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}

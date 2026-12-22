@@ -151,12 +151,10 @@ func TestGeminiReasonMalformedBothModes(t *testing.T) {
 		_, _ = w.Write([]byte(gemReasonChatOK))
 	}
 	for _, th := range []string{
-		`"thinkingLevel":"XHIGH"`,
 		`"thinkingBudget":100,"thinkingLevel":"LOW"`,
 		`"thinkingBudget":true`,
 		`"thinkingBudget":1.5`,
 		`"thinkingBudget":-2`,
-		`"thinkingLevel":"xhigh"`,
 		`"bogus":1`,
 	} {
 		for _, model := range []string{"gem-chat", "gem-chat-lossy"} {
@@ -215,10 +213,9 @@ func TestGeminiReasonToResponsesExactAndDrop(t *testing.T) {
 	} else if reas, ok := wire["reasoning"].(map[string]any); !ok || reas["effort"] != "none" {
 		t.Fatalf("off wire: %v", wire)
 	}
-	// XHIGH is malformed on both providers.
-	for _, model := range []string{"gem-resp", "gem-resp-lossy"} {
-		if status, _, data, _ := post(model, `"thinkingLevel":"XHIGH"`); status != 400 {
-			t.Fatalf("XHIGH %s status=%d body=%s", model, status, data)
-		}
+	if status, _, data, wire := post("gem-resp", `"thinkingLevel":"XHIGH"`); status != 200 {
+		t.Fatalf("XHIGH status=%d body=%s", status, data)
+	} else if reas, ok := wire["reasoning"].(map[string]any); !ok || reas["effort"] != "xhigh" {
+		t.Fatalf("XHIGH wire: %v", wire)
 	}
 }

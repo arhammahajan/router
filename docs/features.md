@@ -15,15 +15,15 @@ Tracks shipped and planned work for `router`. Check the code for current behavio
 | --- | --- |
 | Router and engine behavior | Code, `internal/protocol/*_test.go` (including the vendored agentgateway translation corpus in `internal/protocol/agentgateway_corpus_test.go` and `internal/protocol/testdata/agentgateway/`), and `internal/server/*_test.go` |
 | Standalone `router` CLI | `cmd/router`, `internal/routercli/routerctl` |
-| Proposed router diagnostics | §1 |
-| Proposed harness plugins | §2 |
+| Router diagnostics | §1 |
+| Harness plugins | `integrations/`, §2 |
 
 ## Tracker
 
 | ID | Area | Item | Status | Section |
 | --- | --- | --- | --- | --- |
 | RTR-1 | router | Explain model routing and effective capabilities | Shipped | §1 |
-| RTR-2 | integrations | Rich coding agent harness plugins | Proposed | §2 |
+| RTR-2 | integrations | Rich coding agent harness plugins | Shipped | §2 |
 
 ## 0. Shipped baseline
 
@@ -63,14 +63,14 @@ the output.
 
 ## 2. Rich coding agent harness plugins (RTR-2)
 
-**Proposed.**
+**Shipped** for [Pi](../integrations/pi/router.ts) and
+[OpenCode](../integrations/opencode/router/server.ts).
 
-Provide rich plugins for supported coding agent harnesses that consume the live
-model catalog directly from `router` (`/v1/models`) instead of relying on static
-per-harness model lists.
+The plugins read the live model list from `/v1/models`, so neither harness needs
+a hand-written one. Each model gets its real display name, context and output
+limits, input types, and only the thinking levels its route accepts. Requests use
+the model's native protocol and carry the session ID for upstream affinity.
 
-- Expose model-specific thinking/reasoning toggles, supported effort levels, and
-  context window limits derived from router capability metadata.
-- Track live `llama.cpp`, Strata, and Basalt servers in real time so loaded local models
-  appear with their actual model display name and dynamically updated context
-  size as slots or models change.
+Both plugins re-read the list every 60 seconds, so local models appear, and
+their context size changes, as servers load them. Set `ROUTER_REFRESH_SECONDS`
+to change the interval; `0` turns it off.

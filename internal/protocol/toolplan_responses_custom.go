@@ -308,9 +308,8 @@ func decodeResponsesCustomCall(prefix string, obj map[string]json.RawMessage, lo
 			}
 		}
 	}
-	if rawCaller, ok := obj["caller"]; ok && !isNull(rawCaller) {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("'%s.caller' programmatic invocation requires a same-protocol route", prefix)}
+	if rerr := checkToolCaller(prefix+".caller", obj["caller"], lose); rerr != nil {
+		return nil, rerr
 	}
 	if rawS, ok := obj["status"]; ok && !isNull(rawS) {
 		var s string
@@ -337,7 +336,7 @@ func decodeResponsesCustomCall(prefix string, obj map[string]json.RawMessage, lo
 }
 
 // decodeResponsesCustomCallOutput validates one custom_tool_call_output item.
-func decodeResponsesCustomCallOutput(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits, plan *ToolPlan, customResults map[string]bool) (*Message, *RouterError) {
+func decodeResponsesCustomCallOutput(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits, plan *ToolPlan, customResults map[string]bool, dest contentDest) (*Message, *RouterError) {
 	for k := range obj {
 		switch k {
 		case "type", "id", "call_id", "output", "status", "name", "namespace", "caller":
@@ -366,52 +365,15 @@ func decodeResponsesCustomCallOutput(prefix string, obj map[string]json.RawMessa
 			}
 		}
 	}
-	if rawCaller, ok := obj["caller"]; ok && !isNull(rawCaller) {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("'%s.caller' programmatic invocation requires a same-protocol route", prefix)}
+	if rerr := checkToolCaller(prefix+".caller", obj["caller"], lose); rerr != nil {
+		return nil, rerr
 	}
-	content := ""
-	if rawOut, ok := obj["output"]; ok && !isNull(rawOut) {
-		var s string
-		if err := json.Unmarshal(rawOut, &s); err == nil {
-			content = s
-		} else {
-			var parts []map[string]json.RawMessage
-			if err := json.Unmarshal(rawOut, &parts); err != nil {
-				return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: fmt.Sprintf("'%s.output' must be a string or an array of text parts", prefix)}
-			}
-			var sb strings.Builder
-			for pi, p := range parts {
-				if p == nil {
-					return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-						Msg: fmt.Sprintf("'%s.output' must contain content part objects", prefix)}
-				}
-				var typ string
-				if rawT, ok := p["type"]; ok && !isNull(rawT) {
-					_ = json.Unmarshal(rawT, &typ)
-				}
-				if typ != "input_text" {
-					return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-						Msg: fmt.Sprintf("'%s.output[%d]' block type %q requires a same-protocol route", prefix, pi, typ)}
-				}
-				var text string
-				if rawT, ok := p["text"]; !ok || isNull(rawT) || json.Unmarshal(rawT, &text) != nil {
-					return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-						Msg: fmt.Sprintf("'%s.output[%d].text' must be a string", prefix, pi)}
-				}
-				sb.WriteString(text)
-			}
-			content = sb.String()
-			lose(prefix+".output", "tool result parts are concatenated to text", true)
-		}
-	}
-	if len(content) > lim.MaxArgsChars {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-			Msg: fmt.Sprintf("'%s.output' exceeds the size bound", prefix)}
+	content, media, rerr := decodeResponsesToolOutput(prefix, obj["output"], lose, lim, dest)
+	if rerr != nil {
+		return nil, rerr
 	}
 	customResults[callID] = true
-	return &Message{Role: RoleTool, Results: []ToolResult{{CallID: callID, Content: content}}}, nil
+	return &Message{Role: RoleTool, Results: []ToolResult{{CallID: callID, Content: content, Blocks: media}}}, nil
 }
 
 // decodeResponsesCustomRef validates a named custom choice reference.

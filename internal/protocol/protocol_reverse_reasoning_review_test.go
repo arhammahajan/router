@@ -128,19 +128,23 @@ func TestRvrProtoMalformedInnerCodeNoLoss(t *testing.T) {
 	}
 }
 
-func TestRvrProtoSummaryNeverPartiallyAdmits(t *testing.T) {
+func TestRvrProtoSummaryIsDiagnosedLoss(t *testing.T) {
 	for _, raw := range []string{
 		`{"model":"m","input":"Hi","reasoning":{"summary":"detailed"}}`,
 		`{"model":"m","input":"Hi","reasoning":{"generate_summary":"auto"}}`,
 		`{"model":"m","input":"Hi","reasoning":{"effort":"medium","summary":"detailed"}}`,
 		`{"model":"m","input":"Hi","reasoning":{"effort":"medium","generate_summary":"auto"}}`,
 	} {
-		_, losses, rerr := DecodeResponsesRequest([]byte(raw), DefaultLimits())
-		if rerr == nil || rerr.Status != 400 || rerr.Code != CodeInvalidGeneration {
-			t.Fatalf("summary must hard-refuse: %s got %v", raw, rerr)
-		}
-		if len(losses) != 0 {
-			t.Fatalf("refusal must not produce losses: %s", raw)
+		for _, decode := range []func([]byte, Limits) (*Generation, []Loss, *RouterError){
+			DecodeResponsesRequest, DecodeResponsesForAnthropic, DecodeResponsesForGemini,
+		} {
+			g, losses, rerr := decode([]byte(raw), DefaultLimits())
+			if rerr != nil || len(losses) != 1 || !strings.Contains(losses[0].Field, "summary") {
+				t.Fatalf("summary must be one diagnosed loss: %s got %v %v", raw, rerr, losses)
+			}
+			if g.Reasoning.IsPresent() != strings.Contains(raw, "effort") {
+				t.Fatalf("effort must survive a dropped summary: %s got %+v", raw, g.Reasoning)
+			}
 		}
 	}
 }
@@ -175,10 +179,9 @@ func TestRvrProtoGatesLiteralNoClamp(t *testing.T) {
 	}
 }
 
-func TestRvrProtoOtherDestRetainsRefusal(t *testing.T) {
+func TestRvrProtoOtherDestDecodesEffort(t *testing.T) {
 	// Both Anthropic and Gemini decode Responses effort into the closed
-	// Responses-origin intent for PlanEffort; summaries still refuse in
-	// both destinations.
+	// Responses-origin intent for PlanEffort.
 	ga, lossesA, rerrA := DecodeResponsesForAnthropic([]byte(`{"model":"m","input":"Hi","reasoning":{"effort":"medium"}}`), DefaultLimits())
 	if rerrA != nil {
 		t.Fatalf("anthropic dest must decode effort: %v", rerrA)
@@ -189,14 +192,6 @@ func TestRvrProtoOtherDestRetainsRefusal(t *testing.T) {
 	if lvl, ok := ga.Reasoning.Level(); !ok || lvl != "medium" || ga.Reasoning.Origin() != "reasoning.effort" {
 		t.Fatalf("anthropic intent: %+v", ga.Reasoning)
 	}
-	for _, raw := range []string{
-		`{"model":"m","input":"Hi","reasoning":{"summary":"detailed"}}`,
-		`{"model":"m","input":"Hi","reasoning":{"effort":"medium","summary":"detailed"}}`,
-	} {
-		if _, _, rerr := DecodeResponsesForAnthropic([]byte(raw), DefaultLimits()); rerr == nil || rerr.Status != 400 || rerr.Code != CodeInvalidGeneration {
-			t.Fatalf("anthropic summary must refuse: %s got %v", raw, rerr)
-		}
-	}
 	g, losses, rerr := DecodeResponsesForGemini([]byte(`{"model":"m","input":"Hi","reasoning":{"effort":"medium"}}`), DefaultLimits())
 	if rerr != nil {
 		t.Fatalf("gemini dest must decode effort: %v", rerr)
@@ -206,13 +201,5 @@ func TestRvrProtoOtherDestRetainsRefusal(t *testing.T) {
 	}
 	if lvl, ok := g.Reasoning.Level(); !ok || lvl != "medium" || g.Reasoning.Origin() != "reasoning.effort" {
 		t.Fatalf("gemini intent: %+v", g.Reasoning)
-	}
-	for _, raw := range []string{
-		`{"model":"m","input":"Hi","reasoning":{"summary":"detailed"}}`,
-		`{"model":"m","input":"Hi","reasoning":{"effort":"medium","summary":"detailed"}}`,
-	} {
-		if _, _, rerr := DecodeResponsesForGemini([]byte(raw), DefaultLimits()); rerr == nil || rerr.Status != 400 {
-			t.Fatalf("gemini summary must refuse: %s got %v", raw, rerr)
-		}
 	}
 }

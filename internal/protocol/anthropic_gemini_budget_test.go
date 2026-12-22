@@ -81,20 +81,21 @@ func TestAnthGemBudgetDecodeAdmits(t *testing.T) {
 	if !found {
 		t.Fatalf("display loss missing: %v", losses)
 	}
-	// Responses still refuses; bare adaptive/between_tools refuse everywhere
-	// (adaptive with an explicit effort decodes to the named intent).
-	if _, _, rerr := DecodeAnthropicForResponses([]byte(raw), DefaultLimits()); rerr == nil || rerr.Status != 400 {
-		t.Fatalf("responses must refuse: %v", rerr)
+	// Responses decodes the same budget for the planner to diagnose; bare
+	// adaptive and between_tools are diagnosed losses everywhere.
+	if g, _, rerr := DecodeAnthropicForResponses([]byte(raw), DefaultLimits()); rerr != nil || !g.Reasoning.IsBudget() {
+		t.Fatalf("responses must decode the budget: %v", rerr)
 	}
-	for _, bad := range []string{
+	for _, mode := range []string{
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"adaptive"}}`,
 		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"between_tools"}}`,
 	} {
 		for _, dec := range []func([]byte, Limits) (*Generation, []Loss, *RouterError){
 			DecodeAnthropicRequest, DecodeAnthropicForResponses, DecodeAnthropicForGemini,
 		} {
-			if _, _, rerr := dec([]byte(bad), DefaultLimits()); rerr == nil || rerr.Status != 400 {
-				t.Fatalf("adaptive/between_tools must refuse: %s got %v", bad, rerr)
+			g, losses, rerr := dec([]byte(mode), DefaultLimits())
+			if rerr != nil || g.Reasoning.IsPresent() || len(losses) != 1 || losses[0].Field != "thinking" {
+				t.Fatalf("mode must be one diagnosed loss: %s got %v %v", mode, losses, rerr)
 			}
 		}
 	}

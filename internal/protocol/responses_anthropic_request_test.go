@@ -162,9 +162,13 @@ func TestRFAExplicitImplicitStrict(t *testing.T) {
 	if strings.Contains(string(out), "strict") {
 		t.Fatalf("Anthropic wire must not carry strict: %s", out)
 	}
-	// Explicit true is refused: Anthropic strict guarantees are not reviewed.
-	decodeRFAExpect(t, `{"model":"m","input":"Hi",
-		"tools":[{"type":"function","name":"a","strict":true}]}`, 400, CodeInvalidGeneration)
+	// Explicit true is exact for a closed schema.
+	g, losses = mustDecodeRFA(t, `{"model":"m","input":"Hi",
+		"tools":[{"type":"function","name":"a","strict":true,"parameters":{"type":"object","properties":{},"additionalProperties":false}}]}`)
+	out, rerr = EncodeAnthropicRequest(g, "up")
+	if rerr != nil || len(losses) != 0 || !strings.Contains(string(out), `"strict":true`) {
+		t.Fatalf("explicit true must reach Anthropic: %s %v %v", out, losses, rerr)
+	}
 	// Malformed strict is a 400.
 	decodeRFAExpect(t, `{"model":"m","input":"Hi",
 		"tools":[{"type":"function","name":"a","strict":"yes"}]}`, 400, CodeInvalidRequest)
@@ -328,7 +332,7 @@ func TestRFAHistoryIdentity(t *testing.T) {
 
 func TestRFAMediaReasoningRefused(t *testing.T) {
 	// Reasoning effort now decodes into the typed intent for PlanEffort;
-	// summaries and input_file still refuse before I/O.
+	// a provider-held file still refuses before I/O.
 	g, losses := mustDecodeRFA(t, `{"model":"m","input":"Hi","reasoning":{"effort":"medium"}}`)
 	if len(losses) != 0 {
 		t.Fatalf("effort decode must emit no loss: %v", losses)
@@ -336,18 +340,8 @@ func TestRFAMediaReasoningRefused(t *testing.T) {
 	if lvl, ok := g.Reasoning.Level(); !ok || lvl != "medium" || g.Reasoning.Origin() != "reasoning.effort" {
 		t.Fatalf("effort intent: %+v", g.Reasoning)
 	}
-	decodeRFAExpect(t, `{"model":"m","input":"Hi","reasoning":{"summary":"detailed"}}`, 400, CodeInvalidGeneration)
 	decodeRFAExpect(t, `{"model":"m","input":[{"type":"message","role":"user",
 		"content":[{"type":"input_file","file_id":"f"}]}]}`, 400, CodeInvalidGeneration)
-	// Image parts are validated then diagnosed as losses (never forwarded).
-	_, losses, rerr := DecodeResponsesForAnthropic([]byte(`{"model":"m","input":[
-		{"type":"message","role":"user","content":[{"type":"input_image","image_url":"https://x/y.png"}]}]}`), DefaultLimits())
-	if rerr != nil {
-		t.Fatalf("image shape must decode: %v", rerr)
-	}
-	if len(losses) == 0 {
-		t.Fatalf("image must be a loss: %v", losses)
-	}
 }
 
 func TestRFALossesBoundedValueFree(t *testing.T) {

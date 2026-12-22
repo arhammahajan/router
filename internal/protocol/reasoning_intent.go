@@ -125,7 +125,7 @@ func NewGeminiBudget(budget int64) (ReasoningIntent, bool) {
 // not a level named "none".
 func NewGeminiLevel(level string) (ReasoningIntent, bool) {
 	switch level {
-	case "minimal", "low", "medium", "high":
+	case "minimal", "low", "medium", "high", "xhigh":
 		return ReasoningIntent{kind: KindNamed, level: level, origin: GeminiLevelOrigin}, true
 	default:
 		return ReasoningIntent{}, false

@@ -104,24 +104,3 @@ func TestReviewModelOversizeImageIsLossNot400(t *testing.T) {
 	}
 	_ = kept
 }
-
-// The vertical extends the mixing rejection to images, but the message was
-// not extended with it: an image-only mix reports "mixes text".
-func TestReviewImageResponseMixMessage(t *testing.T) {
-	mixed := `{"contents":[
-		{"role":"model","parts":[{"functionCall":{"name":"f","args":{}}}]},
-		{"role":"user","parts":[
-			{"inlineData":{"mimeType":"image/png","data":"eA=="}},
-			{"functionResponse":{"name":"f","response":{}}}]}],
-		"tools":[{"functionDeclarations":[{"name":"f"}]}]}`
-	_, _, rerr := DecodeGeminiRequest([]byte(mixed), "m", false, DefaultLimits())
-	if rerr == nil || rerr.Status != 400 {
-		t.Fatalf("image+response mix must be 400, got %v", rerr)
-	}
-	if rerr.Code != CodeInvalidGeneration {
-		t.Fatalf("mixing rejection must keep CodeInvalidGeneration, got %q", rerr.Code)
-	}
-	if strings.Contains(rerr.Msg, "mixes text") {
-		t.Fatalf("image-only mix must not report \"text\": %q", rerr.Msg)
-	}
-}

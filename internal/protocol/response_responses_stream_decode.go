@@ -606,7 +606,7 @@ func (d *ResponsesStreamDecoder) onCreated(body map[string]json.RawMessage) ([]R
 		return nil, rsBad()
 	}
 	d.started = true
-	return []ResponseEvent{ResponseStart{ID: ResponseID(d.respID), Model: d.model, Source: DialectResponses}}, nil
+	return []ResponseEvent{ResponseStart{ID: ResponseID(d.respID), Model: d.model, Source: DialectResponses, Lossy: d.allowPrivateDrop}}, nil
 }
 
 func (d *ResponsesStreamDecoder) onProgress(body map[string]json.RawMessage) ([]ResponseEvent, *RouterError) {

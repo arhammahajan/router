@@ -153,15 +153,16 @@ func TestAnthropicEnabledMalformedBeforeLoss(t *testing.T) {
 	}
 }
 
-func TestAnthropicEnabledResponsesGeminiRefusal(t *testing.T) {
-	// Well-formed enabled budget keeps the existing hard refusal for
-	// Responses (no budget control). Gemini admits the well-formed Budget
-	// intent at decode; the shared planner gates the exact wire on the
-	// pinned canonical native fact. Adaptive/between_tools stay refused
-	// everywhere.
+func TestAnthropicEnabledResponsesGemini(t *testing.T) {
+	// Responses and Gemini both decode the Budget intent; the shared planner
+	// decides whether the wire can carry it, and Responses never can.
 	good := `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"enabled","budget_tokens":1024}}`
-	if _, _, rerr := DecodeAnthropicForResponses([]byte(good), DefaultLimits()); rerr == nil || rerr.Status != 400 || rerr.Code != CodeInvalidGeneration {
-		t.Fatalf("enabled must refuse Responses: got %v", rerr)
+	r, _, rerr := DecodeAnthropicForResponses([]byte(good), DefaultLimits())
+	if rerr != nil || !r.Reasoning.IsBudget() {
+		t.Fatalf("Responses must decode the budget: %v", rerr)
+	}
+	if p, l := PlanEffort(r.Reasoning, enabledCaps(t, nil), OrdinaryResponsesRoute()); p.IsPresent() || len(l) != 1 {
+		t.Fatalf("Responses must drop the budget with a loss: %+v %v", p, l)
 	}
 	g, losses, rerr := DecodeAnthropicForGemini([]byte(good), DefaultLimits())
 	if rerr != nil {
@@ -175,18 +176,6 @@ func TestAnthropicEnabledResponsesGeminiRefusal(t *testing.T) {
 	}
 	if len(losses) != 0 {
 		t.Fatalf("no-display gemini must be lossless at decode: %v", losses)
-	}
-	for _, raw := range []string{
-		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"adaptive"}}`,
-		`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"between_tools"}}`,
-	} {
-		for _, decode := range []func([]byte, Limits) (*Generation, []Loss, *RouterError){
-			DecodeAnthropicRequest, DecodeAnthropicForResponses, DecodeAnthropicForGemini,
-		} {
-			if _, _, rerr := decode([]byte(raw), DefaultLimits()); rerr == nil || rerr.Status != 400 {
-				t.Fatalf("adaptive/between_tools must refuse: %s got %v", raw, rerr)
-			}
-		}
 	}
 }
 

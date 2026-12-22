@@ -78,18 +78,23 @@ func (d *gdecDecoder) functionResponse(path string, raw json.RawMessage) (*ToolR
 	if err := validateToolName(name); err != nil {
 		return nil, d.bad(fmt.Sprintf("'%s.functionResponse.name' %s", path, err.Error()))
 	}
+	var media []ContentBlock
 	if v, ok := obj["parts"]; ok && !isNull(v) {
 		var arr []json.RawMessage
 		if err := json.Unmarshal(v, &arr); err != nil {
 			return nil, d.bad(fmt.Sprintf("'%s.functionResponse.parts' must be an array", path))
 		}
 		for i, e := range arr {
-			if rerr := gdecValidateFunctionResponsePart(fmt.Sprintf("%s.functionResponse.parts[%d]", path, i), e); rerr != nil {
+			pp := indexed(path+".functionResponse.parts", i)
+			block, rerr := gdecFunctionResponseMedia(pp, e, d.lim)
+			if rerr != nil {
 				return nil, rerr
 			}
-		}
-		if len(arr) > 0 {
-			d.lose(path+".functionResponse.parts", "multimodal function results have no equivalent", false)
+			if block == nil {
+				d.lose(pp, "media type has no established equivalent on this destination", false)
+			} else if block = bridgeResultBlock(d.dest.content(), pp, *block, d.lose); block != nil {
+				media = append(media, *block)
+			}
 		}
 	}
 	if v, ok := obj["willContinue"]; ok && !isNull(v) {
@@ -111,7 +116,6 @@ func (d *gdecDecoder) functionResponse(path string, raw json.RawMessage) (*ToolR
 		}
 		d.lose(path+".functionResponse.scheduling", "generator scheduling has no equivalent", false)
 	}
-	content := "{}"
 	rv, ok := obj["response"]
 	if !ok || isNull(rv) {
 		return nil, d.bad(fmt.Sprintf("'%s.functionResponse.response' is required", path))
@@ -120,7 +124,10 @@ func (d *gdecDecoder) functionResponse(path string, raw json.RawMessage) (*ToolR
 	if rerr != nil {
 		return nil, rerr
 	}
-	content = string(compacted)
+	content := string(compacted)
+	if len(media) > 0 {
+		media = append([]ContentBlock{textBlock(content)}, media...)
+	}
 	// Correlate to the pending model call: an explicit id must match a
 	// pending call and the names must cohere; a missing id matches by name
 	// only when unambiguous.
@@ -139,7 +146,7 @@ func (d *gdecDecoder) functionResponse(path string, raw json.RawMessage) (*ToolR
 					return nil, d.bad(fmt.Sprintf("'%s.functionResponse.id' names a call with a conflicting name", path))
 				}
 				d.pending = append(d.pending[:i], d.pending[i+1:]...)
-				return &ToolResult{CallID: p.id, Content: content}, nil
+				return &ToolResult{CallID: p.id, Content: content, Blocks: media}, nil
 			}
 		}
 		return nil, d.bad(fmt.Sprintf("'%s.functionResponse.id' has no matching functionCall", path))
@@ -159,7 +166,7 @@ func (d *gdecDecoder) functionResponse(path string, raw json.RawMessage) (*ToolR
 	}
 	p := d.pending[matches[0]]
 	d.pending = append(d.pending[:matches[0]], d.pending[matches[0]+1:]...)
-	return &ToolResult{CallID: p.id, Content: content}, nil
+	return &ToolResult{CallID: p.id, Content: content, Blocks: media}, nil
 }
 
 // gdecCompactObject validates that raw is a JSON object and returns its
@@ -345,10 +352,19 @@ func (d *gdecDecoder) toolConfig(raw json.RawMessage, g *Generation) *RouterErro
 		return d.bad("'toolConfig.functionCallingConfig' must be an object")
 	}
 	calling, rerr := gdecObject(cm, map[string]bool{
-		"mode": true, "allowedFunctionNames": true,
+		"mode": true, "allowedFunctionNames": true, "streamFunctionCallArguments": true,
 	}, "toolConfig.functionCallingConfig")
 	if rerr != nil {
 		return rerr
+	}
+	if v, ok := calling["streamFunctionCallArguments"]; ok && !isNull(v) {
+		var stream bool
+		if err := json.Unmarshal(v, &stream); err != nil {
+			return d.bad("'toolConfig.functionCallingConfig.streamFunctionCallArguments' must be bool")
+		}
+		if stream {
+			d.lose("toolConfig.functionCallingConfig.streamFunctionCallArguments", "arguments arrive complete, not in parts", false)
+		}
 	}
 	where := "toolConfig.functionCallingConfig"
 	mode := ""

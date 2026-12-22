@@ -228,7 +228,9 @@ func decodeAnthropicResponseWithOptions(raw []byte, lim Limits, policy Anthropic
 	if rerr != nil {
 		return Response{}, rerr
 	}
-	return NewResponse(ResponseID(id), model, DialectAnthropic, items, usage, finish)
+	resp, rerr := NewResponse(ResponseID(id), model, DialectAnthropic, items, usage, finish)
+	resp.Lossy = policy.AllowGatewayBillingDrop
+	return resp, rerr
 }
 
 // decodeAnthropicFinish maps an Anthropic stop_reason onto the closed IR

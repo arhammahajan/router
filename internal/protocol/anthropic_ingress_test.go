@@ -149,30 +149,6 @@ func TestAnthropicDecodeChoiceModes(t *testing.T) {
 	decodeAnthropicExpect(t, `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"tool_choice":{"type":"tool","name":"ghost"}}`, 400)
 }
 
-func TestAnthropicDecodeRejectsMixedOrder(t *testing.T) {
-	// Text after a tool_use cannot be preserved by the Chat destination.
-	decodeAnthropicExpect(t, `{"model":"m","max_tokens":8,"messages":[
-		{"role":"assistant","content":[
-			{"type":"tool_use","id":"c1","name":"a","input":{}},
-			{"type":"text","text":"late"}]}]}`, 400)
-	// Text mixed with tool results cannot be split in a guessed order.
-	decodeAnthropicExpect(t, `{"model":"m","max_tokens":8,"messages":[
-		{"role":"user","content":[
-			{"type":"text","text":"here"},
-			{"type":"tool_result","tool_use_id":"c1","content":"x"}]},
-		{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"a","input":{}}]}]}`, 400)
-	// ... even in lossy mode: mixed order is a validation error, not a loss.
-	raw := `{"model":"m","max_tokens":8,"messages":[
-		{"role":"assistant","content":[
-			{"type":"text","text":"first"},
-			{"type":"tool_use","id":"c1","name":"a","input":{}},
-			{"type":"text","text":"second"}]}]}`
-	_, losses, rerr := DecodeAnthropicRequest([]byte(raw), DefaultLimits())
-	if rerr == nil || rerr.Status != 400 {
-		t.Fatalf("mixed order must 400 in lossy-capable decode, got %v (%v)", rerr, losses)
-	}
-}
-
 func TestAnthropicDecodeHistoryIdentity(t *testing.T) {
 	call := `{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"a","input":{}}]}`
 	hist := func(body string) string {
@@ -227,11 +203,9 @@ func TestAnthropicDecodeNativeToolsRejected(t *testing.T) {
 	decodeAnthropicExpect(t, `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],
 		"messages2":[]}`, 400)
 	decodeAnthropicExpect(t, `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":[
-		{"type":"image","source":{"type":"base64","data":"eA==","media_type":"image/png"}}]}]}`, 400)
+		{"type":"image","source":{"type":"file","file_id":"f1"}}]}]}`, 400)
 	decodeAnthropicExpect(t, `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":[
 		{"type":"thinking","thinking":"h","signature":"s"}]}]}`, 400)
-	decodeAnthropicExpect(t, `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":[
-		{"type":"text","text":"x","citations":[{"type":"char_location","cited_text":"y"}]}]}]}`, 400)
 }
 
 func TestAnthropicDecodeNestedValidation(t *testing.T) {

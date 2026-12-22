@@ -71,6 +71,8 @@ Configure the HTTP listener, ingress authentication, limits, and timeouts in `[s
 | `body_read_timeout` | Timeout for reading request bodies. |
 | `write_timeout` | Timeout for writing responses. |
 | `stream_keepalive_interval` | Optional interval in seconds between WHATWG SSE keepalive comments (`: keepalive\n\n`) emitted to downstream clients during long silent pauses on committed `2xx` `text/event-stream` streams. Defaults to `0` (disabled, zero wrapper overhead). Must be a finite number `>= 0`. Never commits HTTP 200 early, never writes to non-SSE or error responses, and waits for a clean SSE event boundary on native passthrough streams. |
+| `response_store_ttl` | Seconds to keep answers of translated Responses requests, so that `previous_response_id` works on them. Defaults to `0` (off). The store holds prompts and answers in memory only. See [Stored responses](endpoints-and-translation.md#stored-responses). |
+| `response_store_max_bytes` | Memory bound of that store. The oldest answers go first. Defaults to 64 MiB. |
 | `bearer_session_compat` | Enables keyless bearer session compatibility on Chat and Gemini generation ingress. Defaults to `false`. Setting this key to `true` requires zero effective ingress API keys. |
 
 `ROUTER_API_KEY` and `ROUTER_API_KEYS` supply environment variable fallback for ingress API keys. The former `MODEL_ROUTER_API_KEY` and `MODEL_ROUTER_API_KEYS` names remain supported as legacy aliases. When `auth_mode = "none"`, the router ignores those environment variables, while configured `api_keys` still conflict with `auth_mode = "none"`. When `auth_mode = "required"`, the router requires at least one effective ingress key.
@@ -248,7 +250,8 @@ Custom `[providers.<name>]` entries also accept:
 | Key | Description |
 | --- | --- |
 | `dialect` | Upstream protocol dialect. Supported values are `openai-chat`, `openai-responses`, `anthropic`, and `gemini`. All four dialects execute natively. |
-| `count_tokens` | Enables token counting (`POST /v1/messages/count_tokens`). `count_tokens = true` is valid on `anthropic`, `openai-responses`, and `gemini` providers and rejected at startup on `openai-chat`. Explicit `count_tokens = false` hard-disables counting on any dialect. When omitted, only exact first-party `https://api.anthropic.com` (`anthropic` dialect) auto-enables; `openai-responses` and `gemini` providers are opt-in and require explicit `count_tokens = true`. |
+| `count_tokens` | Allows [token counting](endpoints-and-translation.md#token-counting) on this provider. Defaults to on for the exact hosts `api.anthropic.com`, `api.openai.com`, and `generativelanguage.googleapis.com`, and off elsewhere. `false` always turns it off. Also accepted on `cliproxyapi` and `bifrost`. |
+| `account_apis` | Relays the provider's [account resources](endpoints-and-translation.md#account-resources): files, batches, stored responses, and similar. Defaults to `false`, because every router client then shares that upstream account's data. Also accepted on `cliproxyapi` and `bifrost`. |
 
 ### Session affinity
 
@@ -670,6 +673,15 @@ given.
 | `context_fallback` | Context window published when discovery has no value. If omitted, an unobserved context window stays unknown. |
 | `[providers.llama_cpp.limit_overrides.<upstream-model-id>]`, `[providers.strata.limit_overrides.<upstream-model-id>]`, `[providers.basalt.limit_overrides.<upstream-model-id>]` | Overrides reported limits for an exact upstream model ID before the router applies a prefix or alias. |
 
+### Native Responses on local servers
+
+Recent llama.cpp servers, also behind llama-swap, have their own `/v1/responses`.
+By default the router does not use it and translates Responses requests to Chat,
+which also covers custom tools, namespaced tools, and search replacement. Set
+`native_responses = true` in `[providers.llama_cpp]`, `[providers.strata]`, or
+`[providers.llama_swap]` to forward Responses requests unchanged instead. Basalt
+uses its own endpoint by default; set `false` to translate.
+
 ### Probes and generated providers
 
 - The router probes each server at `/health`, `/v1/models`, and optional `/props?autoload=false`.
@@ -794,7 +806,8 @@ plus these llama-swap-specific keys (also overridable per entry in `servers`):
   `POST /v1/messages` directly to its managed backend processes, generated
   `llama_swap` providers support OpenAI Chat (default) and Anthropic Messages
   natively, and translate OpenAI Responses and Gemini ingress through OpenAI
-  Chat. Native Chat requests apply the llama.cpp `reasoning_effort` mapper when
+  Chat. See [Native Responses on local servers](#native-responses-on-local-servers)
+  to use the server's own Responses endpoint. Native Chat requests apply the llama.cpp `reasoning_effort` mapper when
   `reasoning_effort` is present and stay byte-identical otherwise.
 - **`sendLoadingState` streams:** When llama-swap has `sendLoadingState: true`,
   it emits pre-start `chat.completion.chunk` frames carrying only

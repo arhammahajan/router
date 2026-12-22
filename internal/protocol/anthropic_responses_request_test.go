@@ -90,7 +90,6 @@ func TestAFRRequestKindAssertions(t *testing.T) {
 	mustFailAnthropicForResponses(t, strings.Replace(base, "%s", `,"stop_sequences":[1]`, 1), 400, CodeInvalidRequest)
 	mustFailAnthropicForResponses(t, strings.Replace(base, "%s", `,"mystery":1`, 1), 400, CodeInvalidGeneration)
 	mustFailAnthropicForResponses(t, strings.Replace(base, "%s", `,"stream":null`, 1), 400, CodeInvalidRequest)
-	mustFailAnthropicForResponses(t, strings.Replace(base, "%s", `,"thinking":{"type":"enabled","budget_tokens":100}`, 1), 400, CodeInvalidGeneration)
 	mustFailAnthropicForResponses(t, strings.Replace(base, "%s", `,"thinking":{"type":"disabled","budget_tokens":5}`, 1), 400, CodeInvalidRequest)
 	mustFailAnthropicForResponses(t, strings.Replace(base, "%s", `,"service_tier":"platinum"`, 1), 400, CodeInvalidRequest)
 	// Unknown nested member inside a text block is a validation error.
@@ -141,10 +140,11 @@ func TestAFRLossesDestinationSpecific(t *testing.T) {
 }
 
 func TestAFRStrictRetention(t *testing.T) {
-	// Explicit true/false map exactly onto the Responses contract.
+	// Explicit true/false map exactly when OpenAI strict mode accepts the
+	// schema.
 	g, losses := mustDecodeAnthropicForResponses(t, `{"model":"m","max_tokens":8,
 		"messages":[{"role":"user","content":"hi"}],
-		"tools":[{"name":"t1","input_schema":{"type":"object"},"strict":true},
+		"tools":[{"name":"t1","input_schema":{"type":"object","properties":{},"additionalProperties":false},"strict":true},
 		         {"name":"t2","input_schema":{"type":"object"},"strict":false}]}`)
 	if len(losses) != 0 {
 		t.Fatalf("explicit strict must be exact, no loss: %v", losses)
@@ -301,19 +301,6 @@ func TestAFRHistoryAndFidelity(t *testing.T) {
 	if g2.Messages[1].Results[0].Content != "ab" {
 		t.Fatalf("concat content wrong: %+v", g2.Messages[1].Results)
 	}
-	// Mixed order is refused in both modes.
-	mustFailAnthropicForResponses(t, `{"model":"m","max_tokens":8,"messages":[
-		{"role":"assistant","content":[
-			{"type":"text","text":"a"},
-			{"type":"tool_use","id":"c1","name":"t","input":{}},
-			{"type":"text","text":"b"}]}],
-		"tools":[{"name":"t","input_schema":{"type":"object"},"strict":false}]}`,
-		400, CodeInvalidGeneration)
-	mustFailAnthropicForResponses(t, `{"model":"m","max_tokens":8,"messages":[
-		{"role":"user","content":[
-			{"type":"text","text":"a"},
-			{"type":"tool_result","tool_use_id":"c1","content":"x"}]}]}`,
-		400, CodeInvalidGeneration)
 }
 
 func TestAFRNativeToolsRefused(t *testing.T) {
@@ -323,6 +310,6 @@ func TestAFRNativeToolsRefused(t *testing.T) {
 		"tools":[{"type":"web_search_20260210","name":"s"}]}`, 400, CodeInvalidGeneration)
 	mustFailAnthropicForResponses(t, `{"model":"m","max_tokens":8,"messages":[
 		{"role":"assistant","content":[
-			{"type":"tool_use","id":"c1","name":"bash","input":{},"caller":{"type":"direct"}}]}]}`,
+			{"type":"tool_use","id":"c1","name":"bash","input":{},"toolset_name":"x"}]}]}`,
 		400, CodeInvalidGeneration)
 }

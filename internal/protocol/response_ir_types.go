@@ -417,6 +417,8 @@ type ResponseStart struct {
 	// Gemini sets it explicitly: provider iff modelVersion observed,
 	// router iff absent (Model == "").
 	ModelOrigin IdentityOrigin
+	// Lossy mirrors Response.Lossy for the stream.
+	Lossy bool
 }
 
 func (ResponseStart) responseEvent() {}
@@ -745,6 +747,10 @@ type Response struct {
 	// verbatim (tool-result correlation requires it); this set proves
 	// router ownership without rewriting provider IDs.
 	RouterMintedCalls map[CallID]struct{}
+	// Lossy records that the source was decoded under the lossy policy, so
+	// encoders may fit it to their dialect (fitResponse) instead of
+	// refusing what they cannot express exactly.
+	Lossy bool
 }
 
 // NewResponse builds a complete generation, enforcing item identity

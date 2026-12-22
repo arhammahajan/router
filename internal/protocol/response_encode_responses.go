@@ -35,6 +35,7 @@ func EncodeResponsesSearchResponse(resp Response, publicModel string, trace Resp
 }
 
 func encodeResponsesResponse(resp Response, publicModel string, trace *ResponsesSearchTrace) ([]byte, *RouterError) {
+	resp = fitResponse(resp, DialectResponses)
 	if rerr := CheckRepresentable(resp, DialectResponses); rerr != nil {
 		return nil, rerr
 	}

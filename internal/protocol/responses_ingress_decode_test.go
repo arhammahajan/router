@@ -193,18 +193,8 @@ func TestResponsesOptionalCachedWebSearch(t *testing.T) {
 	}
 }
 
-func TestResponsesDecodeImageLossAndFileRefusal(t *testing.T) {
-	_, losses, rerr := DecodeResponsesRequest([]byte(`{"model":"m","input":[
-		{"type":"message","role":"user","content":[
-			{"type":"input_text","text":"see "},
-			{"type":"input_image","image_url":"https://example.com/i.png"}]}]}`), DefaultLimits())
-	if rerr != nil {
-		t.Fatalf("image should be a loss, not an error: %v", rerr)
-	}
-	if len(losses) != 1 || !strings.Contains(losses[0].Field, "input_image") {
-		t.Fatalf("bad losses: %v", losses)
-	}
-	_, _, rerr = DecodeResponsesRequest([]byte(`{"model":"m","input":[
+func TestResponsesDecodeFileIDRefusal(t *testing.T) {
+	_, _, rerr := DecodeResponsesRequest([]byte(`{"model":"m","input":[
 		{"type":"message","role":"user","content":[{"type":"input_file","file_id":"f_1"}]}]}`), DefaultLimits())
 	if rerr == nil {
 		t.Fatal("file input should require a same-protocol route")
@@ -217,15 +207,13 @@ func TestResponsesStatelessRefusals(t *testing.T) {
 	// closed Responses-origin intent and is planned like the forward unit.
 	// Source: reasoning.py emit_effort + effort branch (Chat<->Responses same
 	// enum exact) and protocol.py closed reasoning{effort,summary,
-	// generate_summary}. Summaries and other-destination effort still refuse
-	// (see TestRCDecodeSummariesRetainRefusalBothModes).
+	// generate_summary}.
 	cases := []string{
 		`{"model":"m","input":"Hi","previous_response_id":"resp_1"}`,
 		`{"model":"m","input":"Hi","conversation":"conv_1"}`,
 		`{"model":"m","input":"Hi","conversation":{"id":"conv_1"}}`,
 		`{"model":"m","input":"Hi","prompt":{"id":"pmpt_1"}}`,
 		`{"model":"m","input":"Hi","background":true}`,
-		`{"model":"m","input":"Hi","metadata":{"k":"v"}}`,
 	}
 	for _, raw := range cases {
 		_, _, rerr := DecodeResponsesRequest([]byte(raw), DefaultLimits())

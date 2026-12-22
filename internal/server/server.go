@@ -53,6 +53,7 @@ type Server struct {
 	// unsupportedLog rate-limits unsupported_endpoint journal lines with
 	// bounded memory and no background goroutines.
 	unsupportedLog *unsupportedEndpointLimiter
+	responses      *responseStore // nil unless configured
 	// onQueueWait is an optional test hook invoked right before blocking on
 	// the generation queue (nil in production).
 	onQueueWait func()
@@ -78,6 +79,7 @@ func NewWithRegistry(cfg *config.Config, reg *router.Registry) *Server {
 		gens:           make(chan struct{}, cfg.Server.MaxGenerations),
 		sticky:         router.NewStickyStore(0, nil),
 		unsupportedLog: newUnsupportedEndpointLimiter(nil, 0, 0),
+		responses:      newResponseStore(cfg.Server),
 	}
 	if cfg.VisionFallback != nil && cfg.VisionFallback.CacheSize > 0 {
 		s.visionCache = newVisionDescriptionCache(cfg.VisionFallback.CacheSize)
@@ -602,6 +604,10 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		s.writeChatError(w, protocol.RouterError{Status: 405, Code: protocol.CodeInvalidRequest, Msg: "Method not allowed"})
 		return
 	}
+	if isGeminiClient(r) {
+		s.serveGeminiList(w, r)
+		return
+	}
 	if !s.authed(r) {
 		s.writeChatError(w, protocol.RouterError{Status: 401, Code: protocol.CodeUnauthorized, Msg: "Invalid API key"})
 		return
@@ -609,7 +615,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	// One pinned snapshot + one clock sample per report via the shared
 	// listing builder: no network, filesystem, store lock or worker.
 	rows, _ := s.buildListing()
-	s.writeOpenAIModels(w, rows)
+	s.writeModels(w, r, rows)
 }
 
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
@@ -1105,7 +1111,8 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 		// translated Anthropic responses so strict routes can enable thinking.
 		AllowPrivateReasoningDrop: true,
 	}
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := relaxUpstream(p, dest, res, kept, lim)
+	defer loss.trailer(w)
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateAnthropicJSONToChatWithPlanAndOptions(res.Body, model.Name, lim, gen.ToolPlan, anthPolicy)
 		if rerr != nil {
@@ -1114,9 +1121,7 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 		}
 		forwardRetryHints(w, res.Header)
 		w.Header().Set("Content-Type", "application/json")
-		if lossHeader != "" {
-			w.Header().Set("x-model-router-loss", lossHeader)
-		}
+		loss.set(w)
 		s.writeJSON(w, 200, translated)
 		return 200
 	}
@@ -1127,7 +1132,7 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 	}
 	committer := &chatDownstreamCommitter{
 		w: w, rc: rc, timeout: timeout,
-		lossHeader: lossHeader, retryHeader: res.Header,
+		loss: loss, retryHeader: res.Header,
 		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}
@@ -1160,9 +1165,7 @@ func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *conf
 			// streams commit HTTP 200 without any synthetic success marker.
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.Header().Set("Cache-Control", "no-cache")
-			if lossHeader != "" {
-				w.Header().Set("X-Model-Router-Loss", lossHeader)
-			}
+			loss.set(w)
 			forwardRetryHints(w, res.Header)
 			w.WriteHeader(200)
 			return 200

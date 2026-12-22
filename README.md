@@ -48,7 +48,11 @@ Run `router help` to print the full command list.
 | `POST /v1/chat/completions`, `/chat/completions` | Chat Completions native passthrough or translation to Anthropic, Responses, or Gemini |
 | `POST /v1/responses`, `/responses` | Responses native passthrough or translation to Chat, Anthropic, or Gemini |
 | `POST /v1/messages`, `/messages` | Anthropic Messages native passthrough or translation to Chat, Responses, or Gemini |
-| `POST /v1/messages/count_tokens`, `/messages/count_tokens` | Anthropic token-count passthrough (Anthropic) or translation (Responses, Gemini) when enabled |
+| `POST /v1/messages/count_tokens`, `/v1/responses/input_tokens`, Gemini `:countTokens` | Token counting for every upstream dialect, local servers included |
+| `POST /v1/embeddings`, `/v1/images/*`, `/v1/audio/*`, `/v1/moderations`, `/v1/rerank`, Gemini `:embedContent` and similar | Relayed to the provider of the named model |
+| `/v1/files`, `/v1/batches`, `/v1/messages/batches`, `/v1beta/files`, and other account resources | Relayed to providers with `account_apis = true` |
+| `/v1/realtime`, Gemini Live | WebSocket relay |
+| `/v1/projects/.../publishers/...` | Vertex AI paths for Gemini and Claude models |
 | `POST /v1beta/models/{name}:generateContent`, `:streamGenerateContent` | Gemini native passthrough or translation to Chat, Responses, or Anthropic |
 | `GET /v1/models`, `/models` | Header-authenticated canonical model list with `metadata.router` |
 | `GET /muse-code/models`, `/v1/muse-code/models` | Header-authenticated Muse model projection from cached snapshots |

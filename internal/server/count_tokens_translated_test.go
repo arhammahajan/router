@@ -442,7 +442,7 @@ func TestCountTokensStrictVsLossyPolicy(t *testing.T) {
 	}
 	h.mu.Unlock()
 
-	// Responses strict refuses enabled thinking (hard refusal, same as generation).
+	// Responses strict refuses enabled thinking (no budget control, same as generation).
 	h.reset()
 	status, _, data = postNative(t, h.router.URL+"/v1/messages/count_tokens",
 		`{"model":"resp-model","messages":[{"role":"user","content":"Hi"}],"thinking":{"type":"enabled","budget_tokens":1024}}`, nil)
@@ -467,9 +467,9 @@ func TestCountTokensStrictVsLossyPolicy(t *testing.T) {
 		t.Fatalf("expected stop_sequences in X-Model-Router-Loss, got %q", hdr.Get("X-Model-Router-Loss"))
 	}
 
-	// Gemini strict refuses top_k (diagnosed loss) and tool.strict=true with 0 upstream I/O.
+	// Gemini strict refuses service_tier (diagnosed loss) and tool.strict=true with 0 upstream I/O.
 	for _, body := range []string{
-		`{"model":"gem-model","messages":[{"role":"user","content":"Hi"}],"top_k":5}`,
+		`{"model":"gem-model","messages":[{"role":"user","content":"Hi"}],"service_tier":"auto"}`,
 		`{"model":"gem-model","messages":[{"role":"user","content":"Hi"}],"tools":[{"name":"fn","strict":true,"input_schema":{"type":"object"}}]}`,
 	} {
 		h.reset()
@@ -485,15 +485,15 @@ func TestCountTokensStrictVsLossyPolicy(t *testing.T) {
 		}
 	}
 
-	// Gemini lossy drops top_k, calls upstream, and reports X-Model-Router-Loss.
+	// Gemini lossy drops service_tier, calls upstream, and reports X-Model-Router-Loss.
 	h.reset()
 	status, hdr, data = postNative(t, h.router.URL+"/v1/messages/count_tokens",
-		`{"model":"gem-lossy-model","messages":[{"role":"user","content":"Hi"}],"top_k":5}`, nil)
+		`{"model":"gem-lossy-model","messages":[{"role":"user","content":"Hi"}],"service_tier":"auto"}`, nil)
 	if status != 200 || string(data) != `{"input_tokens":88}` {
 		t.Fatalf("gemini lossy: status=%d body=%s", status, data)
 	}
-	if !strings.Contains(hdr.Get("X-Model-Router-Loss"), "top_k") {
-		t.Fatalf("expected top_k in X-Model-Router-Loss, got %q", hdr.Get("X-Model-Router-Loss"))
+	if !strings.Contains(hdr.Get("X-Model-Router-Loss"), "service_tier") {
+		t.Fatalf("expected service_tier in X-Model-Router-Loss, got %q", hdr.Get("X-Model-Router-Loss"))
 	}
 }
 

@@ -351,7 +351,7 @@ func CheckRepresentableWithPolicy(resp Response, dest Dialect, allowAnthropicRea
 			}
 		}
 	}
-	if source == DialectResponses && dest == DialectAnthropic {
+	if source == DialectResponses && dest == DialectAnthropic && !resp.Lossy {
 		for _, item := range resp.Items {
 			if _, refusal := item.(RefusalItem); refusal {
 				return unrep("response.output.refusal")
@@ -562,7 +562,7 @@ func CheckUsageRepresentableWithPolicy(usage ResponseUsage, source, dest Dialect
 				return unrep("response.usage.cache_creation_input_tokens")
 			}
 		case DialectAnthropic:
-			if source != DialectResponses && source != DialectAnthropic {
+			if source != DialectResponses && source != DialectAnthropic && !allowAnthropicReasoningProjection {
 				return unrep("response.usage.cache_creation_input_tokens")
 			}
 		case DialectResponses:

@@ -17,7 +17,6 @@
 package protocol
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -32,125 +31,9 @@ import (
 func DecodeChatForResponses(raw []byte, lim Limits) (*Generation, []Loss, *RouterError) {
 	return decodeChatSource(raw, lim, chatSourcePolicy{
 		dest:            chatDestResponses,
-		decodeTool:      cfrDecodeTool,
 		validateLoss:    cfrValidateLossField,
 		storeLossReason: "stateless Responses translation forces store=false",
 	})
-}
-
-// cfrDecodeTool validates one function or native custom tool for the
-// Responses destination. Function tools keep the existing strict-loss
-// contract. Custom tools (type custom with a custom object) are the
-// native freeform vertical: text and preserved grammar, exact with no
-// loss. Any other type is refused specifically, in both modes.
-func cfrDecodeTool(i int, item map[string]json.RawMessage, lim Limits, lose func(string, string)) (*ToolDef, *RouterError) {
-	var typ string
-	if raw, ok := item["type"]; ok && !isNull(raw) {
-		if err := json.Unmarshal(raw, &typ); err != nil {
-			return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: tools[%d].type", i)}
-		}
-	}
-	if typ == "custom" {
-		for k := range item {
-			switch k {
-			case "type", "custom":
-			default:
-				return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-					Msg: fmt.Sprintf("Unsupported or invalid request field for translation: tools[%d].%s", i, k)}
-			}
-		}
-		name, desc, format, rerr := parseChatCustomSpec(i, item, lim)
-		if rerr != nil {
-			return nil, rerr
-		}
-		return &ToolDef{Kind: ToolKindCustom, Name: name, Description: desc, Format: format}, nil
-	}
-	for k := range item {
-		switch k {
-		case "type", "function":
-		default:
-			return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: tools[%d].%s", i, k)}
-		}
-	}
-	if typ != "" && typ != "function" {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("Tool type %q has no Chat bridge mapping; ordinary function tools only", typ)}
-	}
-	rawFn, ok := item["function"]
-	if !ok || isNull(rawFn) {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-			Msg: fmt.Sprintf("'tools[%d].function' is required", i)}
-	}
-	var fn map[string]json.RawMessage
-	if err := json.Unmarshal(rawFn, &fn); err != nil {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-			Msg: fmt.Sprintf("'tools[%d].function' must be an object", i)}
-	}
-	var name string
-	if rawN, ok := fn["name"]; ok && !isNull(rawN) {
-		_ = json.Unmarshal(rawN, &name)
-	}
-	if err := validateToolName(name); err != nil {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-			Msg: fmt.Sprintf("'tools[%d].function.name' %s", i, err.Error())}
-	}
-	var desc string
-	if rawD, ok := fn["description"]; ok && !isNull(rawD) {
-		if err := json.Unmarshal(rawD, &desc); err != nil {
-			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-				Msg: fmt.Sprintf("'tools[%d].function.description' must be a string", i)}
-		}
-	}
-	schema := json.RawMessage(`{"type":"object"}`)
-	if rawP, ok := fn["parameters"]; ok && !isNull(rawP) {
-		if len(rawP) > lim.MaxArgsChars {
-			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-				Msg: fmt.Sprintf("'tools[%d].function.parameters' exceeds the size bound", i)}
-		}
-		var v any
-		dec := json.NewDecoder(bytes.NewReader(rawP))
-		dec.UseNumber()
-		if err := dec.Decode(&v); err != nil {
-			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-				Msg: fmt.Sprintf("'tools[%d].function.parameters' must be valid JSON", i)}
-		}
-		if _, isObj := v.(map[string]any); !isObj {
-			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-				Msg: fmt.Sprintf("'tools[%d].function.parameters' must be a JSON object", i)}
-		}
-		var compact bytes.Buffer
-		if err := json.Compact(&compact, rawP); err != nil {
-			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-				Msg: fmt.Sprintf("'tools[%d].function.parameters' must be valid JSON", i)}
-		}
-		schema = append(json.RawMessage(nil), compact.Bytes()...)
-	}
-	for k := range fn {
-		switch k {
-		case "name", "description", "parameters", "strict":
-		default:
-			return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: tools[%d].function.%s", i, k)}
-		}
-	}
-	if rawS, ok := fn["strict"]; ok {
-		if isNull(rawS) {
-			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-				Msg: fmt.Sprintf("'tools[%d].function.strict' must be bool", i)}
-		}
-		var b bool
-		if err := json.Unmarshal(rawS, &b); err != nil {
-			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-				Msg: fmt.Sprintf("'tools[%d].function.strict' must be bool", i)}
-		}
-		// No IR slot for strict in the reviewed scope: diagnose, never drop.
-		// The encoder emits strict:false as the portable non-strict fallback;
-		// a source true is a diagnosed weakening, enforced by strict policy.
-		lose(fmt.Sprintf("tools[%d].function.strict", i), "no reviewed bridge mapping")
-	}
-	return &ToolDef{Kind: ToolKindFunction, Name: name, Description: desc, Schema: schema}, nil
 }
 
 // cfrValidateLossField strictly validates a known-but-unbridged Chat field

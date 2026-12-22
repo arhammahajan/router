@@ -65,6 +65,10 @@ import (
 // One instance serves one generation; translators create a fresh
 // encoder per Translate call.
 type GeminiEventEncoder struct {
+	// lossy is set by a ResponseStart decoded under the lossy policy.
+	lossy bool
+	// refused notes a refusal rendered as text.
+	refused     bool
 	publicModel string
 	lim         Limits
 	sse         bool
@@ -155,6 +159,13 @@ func geminiEncodeWriteFailed(rerr *RouterError) *EncodeError {
 func (e *GeminiEventEncoder) Encode(w io.Writer, flush func(), ev ResponseEvent) *EncodeError {
 	if e.failed {
 		return geminiEncodeWriteFailed(&RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Downstream write failed"})
+	}
+	if start, ok := ev.(ResponseStart); ok && start.Lossy {
+		e.lossy = true
+		e.source = start.Source
+	}
+	if e.lossy {
+		ev = fitEvent(ev, e.source, DialectGemini)
 	}
 	switch v := ev.(type) {
 	case ResponseStart:
@@ -268,6 +279,11 @@ func (e *GeminiEventEncoder) encodeIdentity(v ProviderIdentityEvent) *EncodeErro
 func (e *GeminiEventEncoder) onBlockOpen(v BlockOpen) *EncodeError {
 	if _, dup := e.blocks[v.Item]; dup {
 		return geminiEncodeSemantic(&RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream opened a duplicate response block"})
+	}
+	if v.Kind == BlockRefusal && e.lossy {
+		// The refusal reads as text; the terminal reports SAFETY.
+		v.Kind = BlockText
+		e.refused = true
 	}
 	switch v.Kind {
 	case BlockText:
@@ -517,6 +533,11 @@ func (e *GeminiEventEncoder) onCompletion(w io.Writer, flush func(), v Completio
 	full, rerr := e.fullPolicyResponse()
 	if rerr != nil {
 		return geminiEncodeSemantic(rerr)
+	}
+	full.Lossy = e.lossy
+	full = fitResponse(full, DialectGemini)
+	if e.refused && len(full.Items) == 0 && full.Finish.Kind == FinishStop {
+		full.Finish.Kind = FinishContentFilter
 	}
 	if rerr := CheckRepresentable(full, DialectGemini); rerr != nil {
 		return geminiEncodeSemantic(rerr)

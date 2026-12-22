@@ -26,7 +26,7 @@ func TestBearerCompatReviewOriginLiteral(t *testing.T) {
 		if in.Origin() != "x-model-router-reasoning-effort" {
 			t.Fatalf("origin: %q", in.Origin())
 		}
-		if _, ok := NewGeminiLevel(lvl); ok && (lvl == "xhigh" || lvl == "max") {
+		if _, ok := NewGeminiLevel(lvl); ok && lvl == "max" {
 			t.Fatalf("GeminiLevel must never accept %s", lvl)
 		}
 	}

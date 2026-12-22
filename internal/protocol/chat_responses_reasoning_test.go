@@ -58,15 +58,12 @@ func TestCFREffortMalformed(t *testing.T) {
 
 func TestCFREffortThinkingConflict(t *testing.T) {
 	raw := `{"model":"m","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"medium","extra_body":{"thinking":{"type":"enabled","budget_tokens":100}}}`
-	_, _, rerr := DecodeChatForResponses([]byte(raw), DefaultLimits())
-	if rerr == nil || rerr.Status != 400 || rerr.Code != CodeInvalidGeneration {
-		t.Fatalf("conflict must fail pre-I/O with invalid_generation_parameter, got %v", rerr)
+	g, losses, rerr := DecodeChatForResponses([]byte(raw), DefaultLimits())
+	if rerr != nil || g.Reasoning.Origin() != "reasoning_effort" || len(losses) != 1 || losses[0].Field != "extra_body.thinking" {
+		t.Fatalf("effort must win and thinking be diagnosed: %+v %v %v", g, losses, rerr)
 	}
-	if !strings.Contains(rerr.Msg, "reasoning_effort") {
-		t.Fatalf("conflict diagnostic must name origin: %v", rerr.Msg)
-	}
-	// Thinking alone remains a diagnosed loss, not a 400.
-	_, losses, rerr := DecodeChatForResponses([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"extra_body":{"thinking":{"type":"enabled","budget_tokens":100}}}`), DefaultLimits())
+	// Thinking alone is the same diagnosed loss.
+	_, losses, rerr = DecodeChatForResponses([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"extra_body":{"thinking":{"type":"enabled","budget_tokens":100}}}`), DefaultLimits())
 	if rerr != nil {
 		t.Fatalf("thinking alone must not 400: %v", rerr)
 	}

@@ -43,7 +43,10 @@ func GenerationEndpoint(baseURL, dialect string) (string, error) {
 		}
 		return base + "/responses", nil
 	case DialectGemini:
-		if strings.HasSuffix(base, "/v1beta") || strings.HasSuffix(base, "/v1") {
+		// Vertex AI puts models under a publisher:
+		// .../v1/projects/P/locations/L/publishers/google/models/M:method.
+		if strings.HasSuffix(base, "/v1beta") || strings.HasSuffix(base, "/v1") ||
+			strings.HasSuffix(base, "/publishers/google") {
 			return base, nil
 		}
 		return base + "/v1beta", nil

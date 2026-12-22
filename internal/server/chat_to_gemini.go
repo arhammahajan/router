@@ -101,7 +101,8 @@ func (s *Server) serveChatToGemini(w http.ResponseWriter, r *http.Request, p *co
 			res.Stream.Close()
 		}
 	}()
-	lossHeader := protocol.EncodeLosses(kept)
+	loss := relaxUpstream(p, dest, res, kept, lim)
+	defer loss.trailer(w)
 	if !gen.Stream {
 		translated, rerr := protocol.TranslateGeminiJSONToChatWithPlanAndPolicy(res.Body, model.Name, lim, gen.ToolPlan, p.IsLossy())
 		if rerr != nil {
@@ -115,13 +116,11 @@ func (s *Server) serveChatToGemini(w http.ResponseWriter, r *http.Request, p *co
 		}
 		forwardRetryHints(w, res.Header)
 		w.Header().Set("Content-Type", "application/json")
-		if lossHeader != "" {
-			w.Header().Set("X-Model-Router-Loss", lossHeader)
-		}
+		loss.set(w)
 		s.writeJSON(w, 200, translated)
 		return 200
 	}
-	return s.copyChatToGeminiStream(w, r, res, model.Name, gen.StreamIncludeUsage, lossHeader, gen.ToolPlan, p.IsLossy())
+	return s.copyChatToGeminiStream(w, r, res, model.Name, gen.StreamIncludeUsage, loss, gen.ToolPlan, p.IsLossy())
 }
 
 // copyChatToGeminiStream translates an upstream Gemini stream into Chat
@@ -138,7 +137,7 @@ func (s *Server) serveChatToGemini(w http.ResponseWriter, r *http.Request, p *co
 // whole generation and never repairs/retries. Post-commit failures terminate
 // the stream silently without [DONE]; the translator emits only reviewed
 // Chat chunks, so the boundary adds no error frame.
-func (s *Server) copyChatToGeminiStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, includeUsage bool, lossHeader string, plan *protocol.ToolPlan, lossyDrops bool) int {
+func (s *Server) copyChatToGeminiStream(w http.ResponseWriter, r *http.Request, res *transport.Result, publicModel string, includeUsage bool, loss *lossReport, plan *protocol.ToolPlan, lossyDrops bool) int {
 	media := upstreamMediaType(res.Header.Get("Content-Type"))
 	lim := protocol.DefaultLimits()
 	var translate func(io.Reader, io.Writer, func()) *protocol.RouterError
@@ -170,7 +169,7 @@ func (s *Server) copyChatToGeminiStream(w http.ResponseWriter, r *http.Request, 
 	// finish chunk. No duplicated committer.
 	committer := &chatDownstreamCommitter{
 		w: w, rc: rc, timeout: timeout,
-		lossHeader: lossHeader, retryHeader: res.Header,
+		loss: loss, retryHeader: res.Header,
 		probe: telemetry.ProbeFromContext(r.Context()),
 	}
 	tracker := &anthropicStreamReadTracker{src: res.Stream}

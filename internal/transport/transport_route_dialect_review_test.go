@@ -200,7 +200,7 @@ func TestRdReviewCountTokensURLAndGate(t *testing.T) {
 	}
 	chat := rdReviewProvider(config.DialectOpenAIChat, "")
 	if CountTokensEnabled(chat) {
-		t.Fatal("chat provider must never count, even as an override destination")
+		t.Fatal("chat provider must not count without opting in")
 	}
 	off := rdReviewProvider(config.DialectAnthropic, "")
 	off.CountTokens = func() *bool { b := false; return &b }()

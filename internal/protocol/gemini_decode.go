@@ -287,7 +287,7 @@ func decodeGeminiRequest(raw []byte, publicModel string, stream bool, lim Limits
 			seenResults[r.CallID] = true
 		}
 	}
-	return g, boundLosses(losses), nil
+	return g, BoundLosses(losses), nil
 }
 
 // gdecDecoder carries the per-request decode state: the destination
@@ -489,12 +489,11 @@ func (d *gdecDecoder) messages(raw json.RawMessage) ([]Message, *RouterError) {
 	return out, nil
 }
 
-// modelTurn decodes one model content. All text parts must precede all
-// functionCall parts; interleaved text after a call is rejected rather than
-// reordered into the IR split.
+// modelTurn decodes one model content. Text after a functionCall moves before
+// the calls as a diagnosed approximation. Hosted-tool parts are omitted with
+// a diagnosed loss.
 func (d *gdecDecoder) modelTurn(ci int, parts []map[string]json.RawMessage) (*Message, *RouterError) {
 	m := &Message{Role: RoleAssistant}
-	seenCall := false
 	for pi, p := range parts {
 		if p == nil {
 			return nil, d.bad("'contents' parts must be objects")
@@ -534,15 +533,12 @@ func (d *gdecDecoder) modelTurn(ci int, parts []map[string]json.RawMessage) (*Me
 			if err := json.Unmarshal(part["text"], &s); err != nil {
 				return nil, d.bad(fmt.Sprintf("'%s.text' must be a string", path))
 			}
-			if seenCall && s != "" {
-				return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-					Msg: fmt.Sprintf("'%s' interleaves text with function calls; mixed order requires a same-protocol route", path)}
-			}
-			if s != "" {
+			if s != "" && len(m.ToolCalls) > 0 {
+				moveTextBeforeCalls(m, s, path, d.lose)
+			} else if s != "" {
 				m.Texts = append(m.Texts, TextContent{Text: s})
 			}
 		case "functionCall":
-			seenCall = true
 			tc, rerr := d.functionCall(path, part["functionCall"])
 			if rerr != nil {
 				return nil, rerr
@@ -572,17 +568,15 @@ func (d *gdecDecoder) modelTurn(ci int, parts []map[string]json.RawMessage) (*Me
 	return m, nil
 }
 
-// userTurn decodes one user content into tool messages plus at most one
-// user message. Text/media and functionResponse in the same content are
-// rejected rather than split in a guessed order. The typed blocks retain
-// the input order for every supported media destination.
+// userTurn decodes one user content into tool messages plus at most one user
+// message. Function responses come first, directly after the calls they
+// answer; content that preceded one moves after it as a diagnosed
+// approximation. The typed blocks retain the order of text and media.
 func (d *gdecDecoder) userTurn(ci int, parts []map[string]json.RawMessage) ([]Message, *RouterError) {
 	var out []Message
 	var sb strings.Builder
 	var ordered []ContentBlock
-	hasText := false
 	hasMedia := false
-	hasResponse := false
 	for pi, p := range parts {
 		if p == nil {
 			return nil, d.bad("'contents' parts must be objects")
@@ -623,7 +617,6 @@ func (d *gdecDecoder) userTurn(ci int, parts []map[string]json.RawMessage) ([]Me
 				return nil, d.bad(fmt.Sprintf("'%s.text' must be a string", path))
 			}
 			if s != "" {
-				hasText = true
 				sb.WriteString(s)
 				ordered = append(ordered, ContentBlock{Kind: ContentKindText, Text: s})
 			}
@@ -656,7 +649,9 @@ func (d *gdecDecoder) userTurn(ci int, parts []map[string]json.RawMessage) ([]Me
 			}
 			d.lose(path+".inlineData", "media input has no reviewed bridge mapping", false)
 		case "functionResponse":
-			hasResponse = true
+			if len(ordered) > 0 {
+				d.lose(path, "function responses move before the content that preceded them", true)
+			}
 			tool, rerr := d.functionResponse(path, part["functionResponse"])
 			if rerr != nil {
 				return nil, rerr
@@ -664,15 +659,22 @@ func (d *gdecDecoder) userTurn(ci int, parts []map[string]json.RawMessage) ([]Me
 			out = append(out, Message{Role: RoleTool, Results: []ToolResult{*tool}})
 		case "":
 			d.lose(path, "part metadata has no equivalent on this destination", false)
+		case "fileData":
+			block, rerr := gdecRemoteFile(path+".fileData", part["fileData"])
+			if rerr != nil {
+				return nil, rerr
+			}
+			if block == nil {
+				d.lose(path+".fileData", "media input has no reviewed bridge mapping", false)
+			} else if block = bridgeContentBlock(d.dest.content(), path+".fileData", *block, d.lose); block != nil {
+				hasMedia = true
+				ordered = append(ordered, *block)
+			}
 		default:
 			if rerr := d.loseDataPart(path, kind, part[kind]); rerr != nil {
 				return nil, rerr
 			}
 		}
-	}
-	if (hasText || hasMedia) && hasResponse {
-		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("'contents[%d]' mixes function responses with text or media; mixed order requires a same-protocol route", ci)}
 	}
 	if hasMedia {
 		var texts []TextContent
@@ -702,8 +704,8 @@ func (d *gdecDecoder) loseDataPart(path, kind string, raw json.RawMessage) *Rout
 		if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 			return d.bad(fmt.Sprintf("'%s.%s' must be an object", path, kind))
 		}
-		return &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("'%s.%s' requires a same-protocol route", path, kind)}
+		d.lose(path+"."+kind, "hosted tool history has no equivalent on this destination", false)
+		return nil
 	default:
 		return &RouterError{Status: 400, Code: CodeInvalidGeneration,
 			Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", path+"."+kind)}

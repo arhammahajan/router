@@ -17,7 +17,9 @@ import (
 	"strings"
 
 	"github.com/arhammahajan/router/internal/capability"
+	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/transport"
 )
 
 const goIndexName = "routerd"
@@ -46,6 +48,15 @@ type listingRow struct {
 	display      string
 	contract     capability.Contract
 	meta         map[string]json.RawMessage
+	counts       bool // the provider can count tokens for this route
+}
+
+func (row listingRow) geminiMethods() []string {
+	methods := []string{"generateContent", "streamGenerateContent"}
+	if row.counts {
+		methods = append(methods, "countTokens")
+	}
+	return methods
 }
 
 // buildListing pins one snapshot plus one clock sample and renders every
@@ -90,6 +101,7 @@ func (s *Server) buildListing() ([]listingRow, float64) {
 			display:      listingDisplay(lm.Model.Name, meta),
 			contract:     rendered,
 			meta:         meta,
+			counts:       transport.CountTokensAllowed(lm.Provider, eff),
 		})
 	}
 	return rows, wall
@@ -109,23 +121,75 @@ func listingDisplay(canonical string, meta map[string]json.RawMessage) string {
 
 // --- OpenAI view ---
 
-func (s *Server) writeOpenAIModels(w http.ResponseWriter, rows []listingRow) {
-	type modelEntry struct {
-		ID       string          `json:"id"`
-		Object   string          `json:"object"`
-		OwnedBy  string          `json:"owned_by"`
-		Metadata json.RawMessage `json:"metadata"`
+type modelEntry struct {
+	ID       string          `json:"id"`
+	Object   string          `json:"object"`
+	OwnedBy  string          `json:"owned_by"`
+	Metadata json.RawMessage `json:"metadata"`
+	// Anthropic members, set only for clients that send anthropic-version.
+	Type        string `json:"type,omitempty"`
+	DisplayName string `json:"display_name,omitempty"`
+	CreatedAt   string `json:"created_at,omitempty"`
+}
+
+func modelEntryFor(row listingRow, anthropic bool) modelEntry {
+	merged, _ := json.Marshal(row.meta)
+	entry := modelEntry{ID: row.name, Object: "model", OwnedBy: "router", Metadata: merged}
+	if anthropic {
+		entry.Type, entry.DisplayName = "model", row.display
+		entry.CreatedAt = "1970-01-01T00:00:00Z" // Anthropic's own value for an unknown date
 	}
+	return entry
+}
+
+// writeModels lists models in the shape the client's SDK expects. OpenAI and
+// Anthropic share the path and most of the shape, so an Anthropic client gets
+// the OpenAI list with Anthropic's members added.
+func (s *Server) writeModels(w http.ResponseWriter, r *http.Request, rows []listingRow) {
+	anthropic := r.Header.Get("Anthropic-Version") != ""
 	data := make([]modelEntry, 0, len(rows))
 	for _, row := range rows {
-		merged, _ := json.Marshal(row.meta)
-		data = append(data, modelEntry{ID: row.name, Object: "model", OwnedBy: "router", Metadata: merged})
+		data = append(data, modelEntryFor(row, anthropic))
 	}
-	if data == nil {
-		data = []modelEntry{}
+	out := map[string]any{"object": "list", "data": data}
+	if anthropic {
+		out["has_more"], out["first_id"], out["last_id"] = false, nil, nil
+		if len(data) > 0 {
+			out["first_id"], out["last_id"] = data[0].ID, data[len(data)-1].ID
+		}
 	}
-	body, _ := json.Marshal(map[string]any{"object": "list", "data": data})
+	body, _ := json.Marshal(out)
 	s.writeJSON(w, 200, body)
+}
+
+// serveModel answers GET /v1/models/{id} for OpenAI and Anthropic clients.
+func (s *Server) serveModel(w http.ResponseWriter, r *http.Request, name string) int {
+	ingress := config.DialectOpenAIChat
+	if r.Header.Get("Anthropic-Version") != "" {
+		ingress = config.DialectAnthropic
+	}
+	if !s.authed(r) {
+		s.writeIngressError(w, ingress, *errInvalidKey)
+		return 401
+	}
+	rows, _ := s.buildListing()
+	for _, row := range rows {
+		if row.name == name {
+			body, _ := json.Marshal(modelEntryFor(row, ingress == config.DialectAnthropic))
+			s.writeJSON(w, 200, body)
+			return 200
+		}
+	}
+	s.writeIngressError(w, ingress, protocol.RouterError{Status: 404, Code: "model_not_found",
+		Msg: fmt.Sprintf("Model %q is not served by this router", name)})
+	return 404
+}
+
+// isGeminiClient recognizes Gemini SDKs on the model paths that Google's
+// stable v1 API shares with OpenAI and Anthropic. A ?key= alone does not
+// count: query keys never authenticate the shared paths.
+func isGeminiClient(r *http.Request) bool {
+	return r.Header.Get("X-Goog-Api-Key") != "" || r.Header.Get("X-Goog-Api-Client") != ""
 }
 
 // handleModelsAlias serves GET /models (OpenAI shape, headers-only auth).
@@ -136,12 +200,7 @@ func (s *Server) handleModelsAlias(w http.ResponseWriter, r *http.Request) {
 			Msg: "Unknown route or unsupported Gemini method; generateContent and streamGenerateContent are supported"})
 		return
 	}
-	if !s.authed(r) {
-		s.writeChatError(w, protocol.RouterError{Status: 401, Code: protocol.CodeUnauthorized, Msg: "Invalid API key"})
-		return
-	}
-	rows, _ := s.buildListing()
-	s.writeOpenAIModels(w, rows)
+	s.handleModels(w, r)
 }
 
 // --- Muse view ---
@@ -266,7 +325,7 @@ func geminiResourceFor(row listingRow) map[string]any {
 		"baseModelId":                row.name,
 		"displayName":                row.display,
 		"description":                fmt.Sprintf("Routed to provider '%s' (%s) by router.", row.providerName, row.eff),
-		"supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"},
+		"supportedGenerationMethods": row.geminiMethods(),
 	}
 	if v, ok := row.contract.Get("limits.max_input_tokens"); ok {
 		if n, ok := v.Int(); ok && n != 0 {
@@ -450,22 +509,23 @@ func (s *Server) handleGeminiModelsList(w http.ResponseWriter, r *http.Request) 
 }
 
 // parseGeminiGetPath parses an escaped GET resource path after trailing "/"
-// normalization. Only /v1beta/models... is a discovery path; other versions
-// and prefixes return ok=false. The name is percent-decoded exactly once;
+// normalization, with or without an API version. The name is percent-decoded exactly once;
 // control characters reject the path.
 func parseGeminiGetPath(escaped string) (kind, name string, isList bool, ok bool) {
 	trimmed := strings.TrimRight(escaped, "/")
 	if trimmed == "" {
 		trimmed = "/"
 	}
-	if trimmed == "/v1beta/models" {
+	rest := trimmed[1:]
+	for _, prefix := range []string{"v1beta/", "v1/"} {
+		if after, ok := strings.CutPrefix(rest, prefix); ok {
+			rest = after
+			break
+		}
+	}
+	if rest == "models" {
 		return "", "", true, true
 	}
-	const prefix = "/v1beta/"
-	if !strings.HasPrefix(trimmed, prefix) {
-		return "", "", false, false
-	}
-	rest := trimmed[len(prefix):]
 	var k string
 	for _, cand := range []string{"models", "tunedModels"} {
 		head := cand + "/"
@@ -507,6 +567,9 @@ func (s *Server) serveGeminiGetDispatch(w http.ResponseWriter, r *http.Request) 
 	}
 	if isList {
 		return true, s.serveGeminiList(w, r)
+	}
+	if kind == "models" && !strings.HasPrefix(escaped, "/v1beta/") && !isGeminiClient(r) {
+		return true, s.serveModel(w, r, name)
 	}
 	return true, s.serveGeminiGet(w, r, kind, name)
 }

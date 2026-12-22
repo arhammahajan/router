@@ -304,8 +304,8 @@ func TestResponsesSubresource404(t *testing.T) {
 		t.Fatalf("subresource must be 404, got %d body %s", status, data)
 	}
 	// Responses shares the OpenAI error envelope with a machine code.
-	if !strings.Contains(string(data), "not_found") {
-		t.Fatalf("expected not_found code: %s", data)
+	if !strings.Contains(string(data), "account_api_unavailable") {
+		t.Fatalf("expected account_api_unavailable code: %s", data)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
