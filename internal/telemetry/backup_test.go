@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -222,6 +223,7 @@ func TestBackupManagerErrorAndScheduler(t *testing.T) {
 		BackupKeep:          2,
 	})
 	bmSched.interval = 20 * time.Millisecond
+	bmSched.checkEvery = 5 * time.Millisecond
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -235,5 +237,79 @@ func TestBackupManagerErrorAndScheduler(t *testing.T) {
 
 	if schedStore.calls.Load() < 2 {
 		t.Fatalf("expected >= 2 scheduled backups, got %d", schedStore.calls.Load())
+	}
+}
+
+// The schedule follows the newest backup file, not process uptime.
+func TestBackupSchedulerFollowsLastBackup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ages []time.Duration // of existing backups; negative is in the future
+		want int32
+	}{
+		{"none yet", nil, 1},
+		{"recent", []time.Duration{23 * time.Hour, 50 * time.Hour}, 0},
+		{"overdue", []time.Duration{25 * time.Hour}, 1},
+		{"future file ignored, recent", []time.Duration{-48 * time.Hour, time.Hour}, 0},
+		{"future file ignored, overdue", []time.Duration{-48 * time.Hour, 30 * time.Hour}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for i, age := range tc.ages {
+				f := filepath.Join(dir, fmt.Sprintf("telemetry-backup-20260101-00000%d.db", i))
+				if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				at := time.Now().Add(-age)
+				if err := os.Chtimes(f, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store := &fakeBackupStore{}
+			m := NewBackupManager(store, "t.db", &config.TelemetryConfig{BackupDir: dir, BackupIntervalHours: 24})
+			m.checkEvery = 5 * time.Millisecond
+			if len(tc.ages) > 0 && m.Status().LastBackupTS == 0 {
+				t.Error("status forgot the backup made before this start")
+			}
+			m.Start(context.Background())
+			time.Sleep(120 * time.Millisecond) // many checks, at most one backup
+			m.Stop()
+			if got := store.calls.Load(); got != tc.want {
+				t.Fatalf("backups made = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBackupSchedulerSpacesRetries(t *testing.T) {
+	store := &fakeBackupStore{fail: true}
+	m := NewBackupManager(store, "t.db", &config.TelemetryConfig{BackupDir: t.TempDir(), BackupIntervalHours: 24})
+	m.checkEvery = 5 * time.Millisecond
+	m.Start(context.Background())
+	time.Sleep(80 * time.Millisecond)
+	m.Stop()
+	if got := store.calls.Load(); got != 1 {
+		t.Fatalf("attempts = %d, want 1 until the retry delay passes", got)
+	}
+}
+
+// A process killed midway leaves a partial file. It is not a backup, and the
+// next run clears it.
+func TestBackupPartialFileIsNotABackup(t *testing.T) {
+	dir := t.TempDir()
+	partial := filepath.Join(dir, "telemetry-backup-20260101-000000.db"+backupPartial)
+	if err := os.WriteFile(partial, []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewBackupManager(&fakeBackupStore{}, "t.db", &config.TelemetryConfig{BackupDir: dir, BackupIntervalHours: 24})
+	if !m.due(time.Now()) {
+		t.Fatal("a partial file must not count as a backup")
+	}
+	if _, err := m.RunBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || strings.Contains(entries[0].Name(), backupPartial) {
+		t.Fatalf("files = %v (%v), want one finished backup", entries, err)
 	}
 }

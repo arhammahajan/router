@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,6 +18,14 @@ import (
 const (
 	backupFilePrefix = "telemetry-backup-"
 	backupFileSuffix = ".db"
+	// backupPartial marks a backup still being written. A process killed
+	// midway must not leave a file that counts as a backup.
+	backupPartial = ".partial"
+	// backupCheckEvery is how often the scheduler looks for a due backup, and
+	// how soon after startup it first looks.
+	backupCheckEvery = time.Minute
+	// backupRetryAfter spaces attempts after a failed one.
+	backupRetryAfter = 15 * time.Minute
 )
 
 // BackupInfo describes one rotated SQLite backup file.
@@ -50,6 +59,7 @@ type BackupManager struct {
 	dir           string
 	intervalHours int
 	interval      time.Duration
+	checkEvery    time.Duration
 	keep          int
 
 	runMu     sync.Mutex // serializes backup creation + rotation
@@ -94,6 +104,7 @@ func NewBackupManager(store BackupStore, dbPath string, cfg *config.TelemetryCon
 		dir:           filepath.Clean(dir),
 		intervalHours: intervalHours,
 		interval:      time.Duration(intervalHours) * time.Hour,
+		checkEvery:    backupCheckEvery,
 		keep:          keep,
 	}
 }
@@ -128,8 +139,14 @@ func (m *BackupManager) RunBackup(ctx context.Context) (BackupInfo, error) {
 		return BackupInfo{}, err
 	}
 
-	if err := m.store.BackupTo(ctx, destPath); err != nil {
-		_ = os.Remove(destPath)
+	partial := destPath + backupPartial
+	m.removePartials()
+	err = m.store.BackupTo(ctx, partial)
+	if err == nil {
+		err = os.Rename(partial, destPath)
+	}
+	if err != nil {
+		_ = os.Remove(partial)
 		m.recordError(err)
 		return BackupInfo{}, fmt.Errorf("backup write: %w", err)
 	}
@@ -159,6 +176,14 @@ func (m *BackupManager) RunBackup(ctx context.Context) (BackupInfo, error) {
 	m.lastError = ""
 	m.mu.Unlock()
 	return info, nil
+}
+
+// removePartials deletes what interrupted backups left behind.
+func (m *BackupManager) removePartials() {
+	left, _ := filepath.Glob(filepath.Join(m.dir, backupFilePrefix+"*"+backupFileSuffix+backupPartial+"*"))
+	for _, f := range left {
+		_ = os.Remove(f)
+	}
 }
 
 func (m *BackupManager) recordError(err error) {
@@ -326,6 +351,9 @@ func (m *BackupManager) Status() BackupStatus {
 		}
 		backups = []BackupInfo{}
 	}
+	if lastTS == 0 && len(backups) > 0 {
+		lastTS = backups[0].CreatedAt // made before this process started
+	}
 	return BackupStatus{
 		Dir:           m.dir,
 		IntervalHours: m.intervalHours,
@@ -336,8 +364,25 @@ func (m *BackupManager) Status() BackupStatus {
 	}
 }
 
-// Start begins periodic backups if IntervalHours > 0. Safe to call multiple
-// times; subsequent calls while running are no-ops.
+// due reports whether the newest backup is at least one interval old. It reads
+// the files, so restarts and sleep do not postpone a backup, and a manual
+// backup counts. Files dated in the future (a corrected clock) are ignored.
+func (m *BackupManager) due(now time.Time) bool {
+	backups, err := m.ListBackups()
+	if err != nil {
+		return true // let RunBackup report what is wrong
+	}
+	for _, b := range backups {
+		if made := time.UnixMilli(b.CreatedAt); !made.After(now) {
+			return now.Sub(made) >= m.interval
+		}
+	}
+	return true
+}
+
+// Start begins periodic backups if IntervalHours > 0. An overdue backup runs
+// shortly after startup. Safe to call multiple times; subsequent calls while
+// running are no-ops.
 func (m *BackupManager) Start(ctx context.Context) {
 	if m == nil || m.intervalHours <= 0 || m.interval <= 0 {
 		return
@@ -358,14 +403,21 @@ func (m *BackupManager) Start(ctx context.Context) {
 
 	go func() {
 		defer m.wg.Done()
-		ticker := time.NewTicker(m.interval)
+		ticker := time.NewTicker(m.checkEvery)
 		defer ticker.Stop()
+		var retryAt time.Time
 		for {
 			select {
 			case <-runCtx.Done():
 				return
 			case <-ticker.C:
-				_, _ = m.RunBackup(runCtx)
+			}
+			if now := time.Now(); now.Before(retryAt) || !m.due(now) {
+				continue
+			}
+			if _, err := m.RunBackup(runCtx); err != nil && runCtx.Err() == nil {
+				log.Printf("telemetry backup failed: %v", err)
+				retryAt = time.Now().Add(backupRetryAfter)
 			}
 		}
 	}()
