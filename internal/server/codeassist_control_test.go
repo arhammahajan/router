@@ -802,3 +802,22 @@ func codeAssistLogLines(s string) []string {
 	}
 	return out
 }
+
+// The client picks models by label, so shared display names fall back to the
+// unique route names.
+func TestCodeAssistAvailableModelsDuplicateDisplayNames(t *testing.T) {
+	cfg := codeAssistTestConfig([]config.Model{
+		{Name: "a/m", Provider: "up", Upstream: "m", Metadata: json.RawMessage(`{"display_name":"Same"}`)},
+		{Name: "b/m", Provider: "up", Upstream: "m", Metadata: json.RawMessage(`{"display_name":"Same"}`)},
+		{Name: "c/m", Provider: "up", Upstream: "m", Metadata: json.RawMessage(`{"display_name":"Other"}`)},
+	}, nil)
+	var got fetchAvailableModelsResponse
+	if err := json.Unmarshal(New(cfg).codeAssistAvailableModels(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"a/m": "a/m", "b/m": "b/m", "c/m": "Other"} {
+		if got.Models[id].DisplayName != want {
+			t.Errorf("%s display name = %q, want %q", id, got.Models[id].DisplayName, want)
+		}
+	}
+}

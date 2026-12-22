@@ -6,10 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"runtime"
-	"sync"
 	"time"
-	"weak"
 
 	"github.com/arhammahajan/router/internal/capability"
 )
@@ -128,13 +125,6 @@ var (
 	codeAssistEmptyResponse = []byte("{}")
 )
 
-// codeAssistOmitLast deduplicates cap-omission log lines per Server without
-// holding strong references to reclaimed test servers.
-var (
-	codeAssistOmitMu   sync.Mutex
-	codeAssistOmitLast = map[weak.Pointer[Server]]int{}
-)
-
 func mustMarshalJSON(v any) []byte {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -201,6 +191,13 @@ func (s *Server) codeAssistAvailableModels() []byte {
 		}
 	}
 
+	// The client selects models by label, so a shared display name would make
+	// one of them unreachable.
+	labels := make(map[string]int, len(eligible))
+	for _, row := range eligible {
+		labels[row.display]++
+	}
+
 	models := make(map[string]codeAssistModel)
 	modelIDs := make([]string, 0, len(eligible))
 	emittedModels := 0
@@ -218,8 +215,12 @@ func (s *Server) codeAssistAvailableModels() []byte {
 			break
 		}
 
+		label := row.display
+		if labels[label] > 1 {
+			label = row.name
+		}
 		base := codeAssistModelFor(row, caps)
-		base.DisplayName = row.display
+		base.DisplayName = label
 		base.Model = fmt.Sprintf("MODEL_PLACEHOLDER_M%d", len(modelIDs))
 		models[row.name] = base
 		modelIDs = append(modelIDs, row.name)
@@ -227,7 +228,7 @@ func (s *Server) codeAssistAvailableModels() []byte {
 		for _, e := range variants {
 			id := row.name + "#" + e.level
 			v := base
-			v.DisplayName = row.display + " (" + e.label + ")"
+			v.DisplayName = label + " (" + e.label + ")"
 			v.Model = fmt.Sprintf("MODEL_PLACEHOLDER_M%d", len(modelIDs))
 			models[id] = v
 			modelIDs = append(modelIDs, id)
@@ -320,27 +321,11 @@ func codeAssistModelFor(row listingRow, caps capability.ReasoningCapabilities) c
 	return m
 }
 
+// logCodeAssistOmitted logs only when the count changes: clients refetch the
+// list often.
 func (s *Server) logCodeAssistOmitted(omitted int) {
-	wp := weak.Make(s)
-	codeAssistOmitMu.Lock()
-	if omitted == 0 {
-		delete(codeAssistOmitLast, wp)
-		codeAssistOmitMu.Unlock()
+	if s.codeAssistOmitted.Swap(int64(omitted)) == int64(omitted) || omitted == 0 {
 		return
 	}
-	prev, had := codeAssistOmitLast[wp]
-	if had && prev == omitted {
-		codeAssistOmitMu.Unlock()
-		return
-	}
-	codeAssistOmitLast[wp] = omitted
-	if !had {
-		runtime.AddCleanup(s, func(k weak.Pointer[Server]) {
-			codeAssistOmitMu.Lock()
-			delete(codeAssistOmitLast, k)
-			codeAssistOmitMu.Unlock()
-		}, wp)
-	}
-	codeAssistOmitMu.Unlock()
 	log.Printf("codeassist fetchAvailableModels: omitted %d models beyond %d entry cap", omitted, codeAssistMaxEntries)
 }

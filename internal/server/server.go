@@ -15,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/arhammahajan/router/internal/capability"
@@ -54,6 +55,9 @@ type Server struct {
 	// bounded memory and no background goroutines.
 	unsupportedLog *unsupportedEndpointLimiter
 	responses      *responseStore // nil unless configured
+	// codeAssistOmitted is the last logged count of models left out of the
+	// Code Assist model list.
+	codeAssistOmitted atomic.Int64
 	// onQueueWait is an optional test hook invoked right before blocking on
 	// the generation queue (nil in production).
 	onQueueWait func()
