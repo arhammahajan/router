@@ -102,11 +102,13 @@ func (s *Server) nativeNotFound(w http.ResponseWriter, r *http.Request) bool {
 	p := r.URL.Path
 	if strings.HasPrefix(p, "/v1/responses/") || strings.HasPrefix(p, "/responses/") ||
 		p == "/v1/responses/" || p == "/responses/" {
+		s.logUnsupportedEndpoint(r, 404)
 		s.writeResponsesError(w, protocol.RouterError{Status: 404, Code: "not_found",
 			Msg: "Not implemented in this build: no Responses subresources"})
 		return true
 	}
 	if strings.HasPrefix(p, "/v1/messages/") || strings.HasPrefix(p, "/messages/") {
+		s.logUnsupportedEndpoint(r, 404)
 		s.writeAnthropicError(w, 404, "not_found_error", "Not implemented in this build")
 		return true
 	}
@@ -116,6 +118,7 @@ func (s *Server) nativeNotFound(w http.ResponseWriter, r *http.Request) bool {
 		p == "/v1beta/models" || p == "/v1beta/tunedModels" ||
 		p == "/v1/models" || p == "/v1/tunedModels" ||
 		p == "/models" || p == "/tunedModels" {
+		s.logUnsupportedEndpoint(r, 404)
 		s.writeGeminiError(w, protocol.RouterError{Status: 404, Code: "model_not_found",
 			Msg: "Unknown route or unsupported Gemini method; generateContent and streamGenerateContent are supported"})
 		return true

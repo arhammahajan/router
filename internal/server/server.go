@@ -50,6 +50,9 @@ type Server struct {
 	// visionCache is the bounded per-Server LRU cache for opt-in lossy
 	// vision fallback image descriptions; nil when disabled or cache_size == 0.
 	visionCache *visionDescriptionCache
+	// unsupportedLog rate-limits unsupported_endpoint journal lines with
+	// bounded memory and no background goroutines.
+	unsupportedLog *unsupportedEndpointLimiter
 }
 
 // New builds a Server from validated config. It performs no I/O: it
@@ -64,13 +67,14 @@ func New(cfg *config.Config) *Server {
 // subsequent requests; each request still pins one snapshot.
 func NewWithRegistry(cfg *config.Config, reg *router.Registry) *Server {
 	s := &Server{
-		cfg:    cfg,
-		reg:    reg,
-		up:     transport.NewClient(),
-		mux:    http.NewServeMux(),
-		conns:  make(chan struct{}, cfg.Server.MaxConnections),
-		gens:   make(chan struct{}, cfg.Server.MaxGenerations),
-		sticky: router.NewStickyStore(0, nil),
+		cfg:            cfg,
+		reg:            reg,
+		up:             transport.NewClient(),
+		mux:            http.NewServeMux(),
+		conns:          make(chan struct{}, cfg.Server.MaxConnections),
+		gens:           make(chan struct{}, cfg.Server.MaxGenerations),
+		sticky:         router.NewStickyStore(0, nil),
+		unsupportedLog: newUnsupportedEndpointLimiter(nil, 0, 0),
 	}
 	if cfg.VisionFallback != nil && cfg.VisionFallback.CacheSize > 0 {
 		s.visionCache = newVisionDescriptionCache(cfg.VisionFallback.CacheSize)
@@ -579,6 +583,7 @@ func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
 	if s.nativeNotFound(w, r) {
 		return
 	}
+	s.logUnsupportedEndpoint(r, 404)
 	if strings.HasPrefix(r.URL.Path, "/v1/messages") || r.URL.Path == "/messages" {
 		s.writeAnthropicError(w, 404, "not_found", "Not implemented in this build")
 		return

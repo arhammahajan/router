@@ -111,6 +111,8 @@ Retry and rate-limit hint headers are the only upstream headers forwarded on err
 
 Structured logs record only the route, dialect, status, and duration. Logs never contain message content, session values, or secrets.
 
+Requests to unsupported or unimplemented endpoints (404 subresource/catch-all routes and 404/501 Gemini routes) also emit one sanitized journal line: `unsupported_endpoint method=<method> path=<normalized> status=<code> client=<quoted client>`. The path is normalized from `EscapedPath` using a fixed allowlist of API words and Gemini method names (replacing every other segment with `{id}` and capping segment count and total length), the HTTP method is allowlisted (falling back to `OTHER`), query strings (including `?key=`), headers, and bodies are never logged, and the client name reuses `telemetry.SanitizeClientName` quoted with `%q`. Repeated calls with the same `(method, path, status, client)` are rate-limited to one line per minute inside a bounded key table (coalescing overflow keys into a single bounded bucket) and report suppressed calls via `repeated=N` on the next line. The `/` index, supported endpoints, and `405` wrong-method calls on supported endpoints do not emit this line, and no telemetry rows are written for it.
+
 ## Behavior changes compared to Python
 
 The Go router introduces nine intentional behavior changes compared to the Python baseline:
