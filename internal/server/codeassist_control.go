@@ -90,11 +90,15 @@ type codeAssistEffort struct {
 	label string
 }
 
+// codeAssistEfforts holds the efforts offered as model variants, lowest first.
 var codeAssistEfforts = []codeAssistEffort{
+	{level: "none", label: "None"},
 	{level: "minimal", label: "Minimal"},
 	{level: "low", label: "Low"},
 	{level: "medium", label: "Medium"},
 	{level: "high", label: "High"},
+	{level: "xhigh", label: "XHigh"},
+	{level: "max", label: "Max"},
 }
 
 var codeAssistStandardTier = codeAssistTier{

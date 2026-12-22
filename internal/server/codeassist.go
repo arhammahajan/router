@@ -2,12 +2,14 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,15 +22,6 @@ import (
 
 var (
 	codeAssistCredentialHeaders = []string{"Authorization", "X-Api-Key", "Api-Key", "X-Goog-Api-Key"}
-	codeAssistLevelSuffixes     = []struct {
-		suffix string
-		level  string
-	}{
-		{"-minimal", "MINIMAL"},
-		{"-low", "LOW"},
-		{"-medium", "MEDIUM"},
-		{"-high", "HIGH"},
-	}
 )
 
 func (s *Server) registerCodeAssistRoutes() {
@@ -394,20 +387,26 @@ func (s *Server) cleanCodeAssistRequest(
 		}
 	}
 
-	// 3. -level suffix and antigravity thinkingConfig cleanup.
-	level := ""
-	if base, lvl, ok := splitCodeAssistLevel(s.reg.Current(), model); ok {
+	// 3. -effort suffix and antigravity thinkingConfig cleanup.
+	if base, effort, ok := splitCodeAssistEffort(s.reg.Current(), model); ok {
 		model = base
-		level = lvl
-	}
-	if userAgent == "antigravity" || level != "" {
-		changed, err := cleanCodeAssistThinking(inner, userAgent == "antigravity", level)
-		if err != nil {
+		*req = *req.WithContext(context.WithValue(req.Context(), codeAssistEffortCtxKey{}, effort))
+		// Routing rules read the body before the upstream is known, so it
+		// carries the Gemini form too.
+		if err := editThinkingConfig(inner, func(tc map[string]json.RawMessage) {
+			setThinkingEffort(tc, effort, nil)
+		}); err != nil {
 			return "", nil, err
 		}
-		if changed {
-			dirty = true
+		dirty = true
+	} else if userAgent == "antigravity" {
+		if err := editThinkingConfig(inner, func(tc map[string]json.RawMessage) {
+			delete(tc, "thinkingBudget")
+			delete(tc, "thinking_budget")
+		}); err != nil {
+			return "", nil, err
 		}
+		dirty = true
 	}
 
 	if !dirty {
@@ -499,16 +498,73 @@ func isFunctionResponsePart(part map[string]json.RawMessage) bool {
 	return hasFR
 }
 
-// splitCodeAssistLevel undoes the effort variants of the model list: name-high
-// is name at level high when only name is a route.
-func splitCodeAssistLevel(snap *router.Snapshot, model string) (base, level string, ok bool) {
-	for _, s := range codeAssistLevelSuffixes {
-		base, found := strings.CutSuffix(model, s.suffix)
+// splitCodeAssistEffort undoes the effort variants of the model list: name-high
+// is name at effort high when only name is a route.
+func splitCodeAssistEffort(snap *router.Snapshot, model string) (base, effort string, ok bool) {
+	for _, e := range codeAssistEfforts {
+		base, found := strings.CutSuffix(model, "-"+e.level)
 		if found && codeAssistExactRoute(snap, base) && !codeAssistExactRoute(snap, model) {
-			return base, s.level, true
+			return base, e.level, true
 		}
 	}
 	return "", "", false
+}
+
+type codeAssistEffortCtxKey struct{}
+
+// codeAssistEffortFrom returns the effort picked through a model variant.
+func codeAssistEffortFrom(ctx context.Context) string {
+	effort, _ := ctx.Value(codeAssistEffortCtxKey{}).(string)
+	return effort
+}
+
+// applyCodeAssistEffort fits the picked effort to one upstream. Translated
+// upstreams get it as an intent, because Gemini has no max. The published
+// efforts pick the Gemini level that stands in for max.
+func applyCodeAssistEffort(body []byte, effort, dest string, published []string) ([]byte, protocol.ReasoningIntent, error) {
+	intent := protocol.AbsentReasoning()
+	var inner map[string]json.RawMessage
+	if err := json.Unmarshal(body, &inner); err != nil {
+		return nil, intent, err
+	}
+	err := editThinkingConfig(inner, func(tc map[string]json.RawMessage) {
+		if dest == config.DialectGemini {
+			setThinkingEffort(tc, effort, published)
+			return
+		}
+		clearThinkingControls(tc)
+		intent, _ = protocol.NewCompatEffort(effort)
+	})
+	if err != nil {
+		return nil, intent, err
+	}
+	out, err := json.Marshal(inner)
+	return out, intent, err
+}
+
+func clearThinkingControls(tc map[string]json.RawMessage) {
+	for _, k := range []string{"thinkingBudget", "thinking_budget", "thinkingLevel", "thinking_level"} {
+		delete(tc, k)
+	}
+}
+
+func setThinkingEffort(tc map[string]json.RawMessage, effort string, published []string) {
+	clearThinkingControls(tc)
+	if effort == "none" {
+		// Asking for thoughts makes no sense with thinking off.
+		delete(tc, "includeThoughts")
+		delete(tc, "include_thoughts")
+		tc["thinkingBudget"] = json.RawMessage("0")
+		return
+	}
+	wire, ok := protocol.GeminiThinkingLevelWire(effort)
+	if !ok {
+		wire = "HIGH"
+		if slices.Contains(published, "xhigh") {
+			wire = "XHIGH"
+		}
+	}
+	tc["thinkingLevel"] = json.RawMessage(`"` + wire + `"`)
 }
 
 func codeAssistExactRoute(snap *router.Snapshot, name string) bool {
@@ -549,101 +605,56 @@ func isRawNull(raw json.RawMessage) bool {
 	return len(t) == 0 || bytes.Equal(t, []byte("null"))
 }
 
-func cleanCodeAssistThinking(inner map[string]json.RawMessage, isAntigravity bool, level string) (bool, error) {
-	gcKey := "generationConfig"
-	rawGC, hasGC := inner["generationConfig"]
-	if !hasGC {
-		if alt, ok := inner["generation_config"]; ok {
-			gcKey = "generation_config"
-			rawGC = alt
-			hasGC = true
-		}
+// editThinkingConfig applies edit to generationConfig.thinkingConfig and drops
+// the member when nothing meaningful is left. Malformed values stay for the
+// Gemini decoder to reject.
+func editThinkingConfig(inner map[string]json.RawMessage, edit func(map[string]json.RawMessage)) error {
+	gcKey, gc, ok := objectMember(inner, "generationConfig", "generation_config")
+	if !ok {
+		return nil
 	}
-	var gc map[string]json.RawMessage
-	if !hasGC || isRawNull(rawGC) {
-		if level == "" {
-			return false, nil
+	tcKey, tc, ok := objectMember(gc, "thinkingConfig", "thinking_config")
+	if !ok {
+		return nil
+	}
+	edit(tc)
+	if isEmptyOrFalseThoughtsOnly(tc) {
+		if _, had := gc[tcKey]; !had {
+			return nil
 		}
-		gcKey = "generationConfig"
-		gc = make(map[string]json.RawMessage)
+		delete(gc, tcKey)
 	} else {
-		if err := json.Unmarshal(rawGC, &gc); err != nil || gc == nil {
-			// Leave malformed generationConfig for the Gemini decoder to reject.
-			return false, nil
-		}
-	}
-
-	tcKey := "thinkingConfig"
-	rawTC, hasTC := gc["thinkingConfig"]
-	if !hasTC {
-		if alt, ok := gc["thinking_config"]; ok {
-			tcKey = "thinking_config"
-			rawTC = alt
-			hasTC = true
-		}
-	}
-	var tc map[string]json.RawMessage
-	if !hasTC || isRawNull(rawTC) {
-		if level == "" {
-			return false, nil
-		}
-		tcKey = "thinkingConfig"
-		tc = make(map[string]json.RawMessage)
-	} else {
-		if err := json.Unmarshal(rawTC, &tc); err != nil || tc == nil {
-			// Leave malformed thinkingConfig for the Gemini decoder to reject.
-			return false, nil
-		}
-	}
-
-	tcChanged := false
-	if isAntigravity || level != "" {
-		if _, ok := tc["thinkingBudget"]; ok {
-			delete(tc, "thinkingBudget")
-			tcChanged = true
-		}
-		if _, ok := tc["thinking_budget"]; ok {
-			delete(tc, "thinking_budget")
-			tcChanged = true
-		}
-	}
-	if level != "" {
-		delete(tc, "thinking_level")
-		levelBytes, err := json.Marshal(level)
+		raw, err := json.Marshal(tc)
 		if err != nil {
-			return false, err
+			return err
 		}
-		tc["thinkingLevel"] = levelBytes
-		tcChanged = true
+		gc[tcKey] = raw
 	}
+	raw, err := json.Marshal(gc)
+	if err != nil {
+		return err
+	}
+	inner[gcKey] = raw
+	return nil
+}
 
-	if isAntigravity && isEmptyOrFalseThoughtsOnly(tc) {
-		if hasTC {
-			delete(gc, tcKey)
-			gcBytes, err := json.Marshal(gc)
-			if err != nil {
-				return false, err
-			}
-			inner[gcKey] = gcBytes
-			return true, nil
+// objectMember reads an object member under either spelling. A missing or null
+// member reads as empty; ok is false when it is not an object.
+func objectMember(obj map[string]json.RawMessage, camel, snake string) (key string, val map[string]json.RawMessage, ok bool) {
+	key = camel
+	raw, has := obj[camel]
+	if !has {
+		if alt, hasAlt := obj[snake]; hasAlt {
+			key, raw, has = snake, alt, true
 		}
-		return false, nil
 	}
-
-	if !tcChanged {
-		return false, nil
+	if !has || isRawNull(raw) {
+		return key, map[string]json.RawMessage{}, true
 	}
-	tcBytes, err := json.Marshal(tc)
-	if err != nil {
-		return false, err
+	if json.Unmarshal(raw, &val) != nil {
+		return key, nil, false
 	}
-	gc[tcKey] = tcBytes
-	gcBytes, err := json.Marshal(gc)
-	if err != nil {
-		return false, err
-	}
-	inner[gcKey] = gcBytes
-	return true, nil
+	return key, val, true
 }
 
 func isEmptyOrFalseThoughtsOnly(tc map[string]json.RawMessage) bool {

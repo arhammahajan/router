@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 )
 
@@ -1224,5 +1225,104 @@ func TestCodeAssistOverloadAndEndpointClassification(t *testing.T) {
 		if strings.Contains(string(rawDB), secret) {
 			t.Fatalf("overload telemetry DB leaked %q", secret)
 		}
+	}
+}
+
+// A picked effort reaches each upstream in that upstream's own terms.
+func TestCodeAssistEffortAcrossUpstreams(t *testing.T) {
+	const contents = `"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":32000,"thinkingConfig":{"includeThoughts":true,"thinkingBudget":1024}}`
+	efforts := []string{"none", "low", "high", "xhigh", "max"}
+	upstreams := map[string]struct {
+		reply string
+		read  func(map[string]any) any
+		want  []any // by effort
+	}{
+		"router-alpha": {
+			`{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`,
+			func(m map[string]any) any {
+				tc, _ := m["generationConfig"].(map[string]any)["thinkingConfig"].(map[string]any)
+				if level, ok := tc["thinkingLevel"]; ok {
+					return level
+				}
+				return tc["thinkingBudget"]
+			},
+			[]any{0.0, "LOW", "HIGH", "XHIGH", "XHIGH"},
+		},
+		"router-chat": {
+			`{"id":"c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
+			func(m map[string]any) any { return m["reasoning_effort"] },
+			[]any{"none", "low", "high", "xhigh", "max"},
+		},
+		"router-resp": {
+			`{"id":"r","object":"response","created_at":1,"status":"completed","model":"m","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2},"output":[{"type":"message","id":"m1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok","annotations":[]}]}]}`,
+			func(m map[string]any) any {
+				r, _ := m["reasoning"].(map[string]any)
+				return r["effort"]
+			},
+			[]any{"none", "low", "high", "xhigh", "max"},
+		},
+	}
+	cfg := codeAssistCfg(t, "none", nil)
+	cfg.Models[1].Fallbacks = []string{"router-alpha"}
+	if cfg.CapabilityOverrides == nil {
+		cfg.CapabilityOverrides = map[string]capability.Overrides{}
+	}
+	for _, name := range []string{"router-alpha", "router-chat", "router-resp", "router-anth"} {
+		cfg.CapabilityOverrides[name] = capability.Overrides{
+			"reasoning.supported":     capability.BoolValue(true),
+			"reasoning.effort.values": mustStringList(t, efforts),
+		}
+	}
+	h := newNativeHarness(t, cfg)
+	send := func(model string) map[string]any {
+		t.Helper()
+		status, _, data := postNative(t, h.router.URL+"/v1internal:generateContent",
+			`{"model":"`+model+`","userAgent":"antigravity","request":{`+contents+`}}`, nil)
+		if status != 200 {
+			t.Fatalf("%s: status=%d body=%s", model, status, data)
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		var wire map[string]any
+		if err := json.Unmarshal(h.lastBody, &wire); err != nil {
+			t.Fatal(err)
+		}
+		return wire
+	}
+	for name, up := range upstreams {
+		h.handler = func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(up.reply))
+		}
+		for i, effort := range efforts {
+			if got := up.read(send(name + "-" + effort)); got != up.want[i] {
+				t.Errorf("%s at %s: upstream got %v, want %v", name, effort, got, up.want[i])
+			}
+		}
+	}
+
+	h.handler = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"m","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`))
+	}
+	low, _ := json.Marshal(send("router-anth-low"))
+	top, _ := json.Marshal(send("router-anth-max"))
+	off, _ := json.Marshal(send("router-anth-none"))
+	t.Logf("anthropic low=%s max=%s none=%s", low, top, off)
+	if string(low) == string(top) || string(top) == string(off) || string(low) == string(off) {
+		t.Errorf("anthropic efforts are not distinct: low=%s max=%s none=%s", low, top, off)
+	}
+
+	// The Chat attempt fails, and the Gemini fallback needs its own form.
+	h.handler = func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "chat/completions") {
+			w.WriteHeader(503)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(upstreams["router-alpha"].reply))
+	}
+	if got := upstreams["router-alpha"].read(send("router-chat-max")); got != "XHIGH" {
+		t.Errorf("fallback to Gemini at max: upstream got %v, want XHIGH", got)
 	}
 }

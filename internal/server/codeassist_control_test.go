@@ -527,7 +527,7 @@ func TestCodeAssistAvailableModelsEffortVariantsAndCollisions(t *testing.T) {
 	// beta-low collides with the listed route beta-low; alpha-high collides with alpha-high.
 	wantOrder := []string{
 		"beta-low",
-		"beta", "beta-minimal", "beta-medium", "beta-high",
+		"beta", "beta-none", "beta-minimal", "beta-medium", "beta-high", "beta-xhigh",
 		"alpha", "alpha-low",
 		"alpha-high",
 		"no-efforts",
@@ -830,7 +830,7 @@ func TestCodeAssistVariantsRoundTrip(t *testing.T) {
 		models = append(models, config.Model{Name: name, Provider: "up", Upstream: "m"})
 		efforts[name] = capability.Overrides{
 			"reasoning.supported":     capability.BoolValue(true),
-			"reasoning.effort.values": mustStringList(t, []string{"low", "high"}),
+			"reasoning.effort.values": mustStringList(t, []string{"none", "low", "high", "xhigh", "max"}),
 		}
 	}
 	s := New(codeAssistTestConfig(models, efforts))
@@ -839,14 +839,14 @@ func TestCodeAssistVariantsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range models {
-		if base, _, ok := splitCodeAssistLevel(s.reg.Current(), m.Name); ok {
+		if base, _, ok := splitCodeAssistEffort(s.reg.Current(), m.Name); ok {
 			t.Errorf("route %q was split to %q", m.Name, base)
 		}
-		for id, want := range map[string]string{m.Name + "-low": "LOW", m.Name + "-high": "HIGH"} {
+		for id, want := range map[string]string{m.Name + "-none": "none", m.Name + "-low": "low", m.Name + "-high": "high", m.Name + "-xhigh": "xhigh", m.Name + "-max": "max"} {
 			if _, listed := got.Models[id]; !listed {
 				t.Errorf("%q is not listed", id)
 			}
-			if base, level, ok := splitCodeAssistLevel(s.reg.Current(), id); !ok || base != m.Name || level != want {
+			if base, level, ok := splitCodeAssistEffort(s.reg.Current(), id); !ok || base != m.Name || level != want {
 				t.Errorf("split(%q) = %q, %q, %v", id, base, level, ok)
 			}
 		}

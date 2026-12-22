@@ -258,10 +258,12 @@ The adapter reads the body, then calls `handleGemini` with
    `functionResponse`. `agy` sends `model`, which the decoder rejects.
 3. For `userAgent: "antigravity"` only, removing `thinkingConfig.thinkingBudget`.
    It echoes the router's model list and is not a user choice. If the model ID
-   ends in `-minimal`, `-low`, `-medium` or `-high`, the full ID is not a route
-   and the shorter name is, the suffix is removed and becomes
-   `thinkingConfig.thinkingLevel`. An empty or `includeThoughts: false`-only
-   `thinkingConfig` is removed.
+   is `name-<effort>`, the full ID is not a route and `name` is, the suffix is
+   removed and the effort applies to each upstream attempt. Translated
+   upstreams get the exact effort. Gemini gets `thinkingBudget: 0` for `none`
+   and `thinkingLevel` otherwise; it has no `max`, so `XHIGH` is sent if the
+   model publishes `xhigh`, else `HIGH`. A `thinkingConfig` left empty or with
+   only `includeThoughts: false` is removed.
 
 Everything else in `request` keeps its original bytes.
 
@@ -292,20 +294,19 @@ and the helper lists `commandModelIds`, `tabModelIds`, `mqueryModelIds`,
   `MODEL_PLACEHOLDER_M<n>`. The client rejects unknown enums; values up to
   M1500 were tested, so the list stops at 1500 entries.
 - `maxTokens` and `maxOutputTokens` are omitted when unknown.
-- A model with known efforts gets its plain entry plus one entry per supported
-  level among minimal, low, medium and high: ID `name-high`, display name
+- A model with known efforts gets its plain entry plus one entry per published
+  effort among none, minimal, low, medium, high, xhigh and max: ID `name-high`, display name
   `name (High)`. The client's `--effort` finds variants by this ID pattern; it
   does not work with another separator. Selecting `name` by itself picks
   `name-medium` when that entry exists.
 
 ### Limits
 
-- `xhigh`, `max` and `none` efforts are not offered: Gemini's `thinkingLevel`
-  has no such values.
 - The `cliproxyapi` provider translates Gemini ingress to Chat even with
   `passthrough = true`, so these requests are translated too. A custom provider
   with `dialect = "gemini"` gets the inner request natively.
 - Requests are read before they queue for a generation slot, because the model
   is in the body.
-- Live checks covered `agy` 1.6.2 only. gemini-cli, the Antigravity desktop app
+- Live checks covered `agy` 1.6.2 only, with efforts `none`, `low`, `high` and
+  `max` on translated routes. gemini-cli, the Antigravity desktop app
   and images are covered by unit tests or not at all.

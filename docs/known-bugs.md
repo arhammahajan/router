@@ -6,6 +6,7 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 
 ## Open
 
+- **KB-35 (high, router): translated streams fail when a Chat upstream reports running usage on every chunk.** `ChatStreamDecoder.handleUsage` refuses usage before the finish marker with 502 "Upstream stream sent usage before completion". One of the backends behind `opencode-go/deepseek-v4.1-flash` sends cumulative `usage` on each chunk, so the `claude-opus-5-6` route fails intermittently on Gemini and Code Assist ingress. Native Chat and non-streaming requests work. Reproduced on 2026-12-23 with the build installed before RTR-8, using a 1,700-token prompt.
 - **KB-33 (low, router): an oversized native response gets a Chat-shaped error on every ingress.** `copyNativeBody` calls `writeChatError` when the upstream body exceeds `max_body_bytes`, so Anthropic, Gemini and Code Assist clients receive an OpenAI error object with the 502. Found by reading the code during RTR-8.
 - **KB-34 (low, router): some response writers treat an interim 1xx status as final.** `WriteHeader` in `visionLossResponseWriter`, `attemptResponseWriter` and `responseCapture` would record a 1xx and ignore or misreport the real status. No path is known to send a 1xx through them today. Found by reading the code during RTR-8.
 
