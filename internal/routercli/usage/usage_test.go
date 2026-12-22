@@ -226,3 +226,25 @@ func TestRenderJSONTypedShape(t *testing.T) {
 		t.Fatalf("json totals wrong: %s", out)
 	}
 }
+
+func TestAggregateEmptyProviderAndModelOverload(t *testing.T) {
+	ts := tsFor(2026, 11, 19, 10, 0)
+	entries := []Entry{
+		entry(ts, "gpt-4o", 200, 100, 20, 10),
+		{TS: ts + 1, Ingress: "openai-chat", Status: 503},
+		{TS: ts + 2, Ingress: "gemini", Status: 503},
+	}
+	s := Aggregate(entries, now, 0)
+	if s.Total.Requests != 3 || s.Total.Errors != 2 {
+		t.Fatalf("total wrong: %+v", s.Total)
+	}
+	if len(s.Days) != 1 || s.Days[0].Requests != 3 || s.Days[0].Errors != 2 {
+		t.Fatalf("days wrong: %+v", s.Days)
+	}
+	if len(s.Models) != 1 || s.Models[0].Model != "gpt-4o" {
+		t.Fatalf("models should omit blank model entries: %+v", s.Models)
+	}
+	if len(s.Providers) != 1 || s.Providers[0].Provider != "p" {
+		t.Fatalf("providers should omit blank provider entries: %+v", s.Providers)
+	}
+}

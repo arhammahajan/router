@@ -301,28 +301,34 @@ func (s *Store) QueryCacheMetrics(ctx context.Context, rangeStr string, endMS in
 		r := recs[i]
 		totalAgg.add(r)
 
-		rk := routeKey{model: r.Model, provider: r.Provider}
-		ra, ok := routes[rk]
-		if !ok {
-			ra = &routeAcc{sessions: map[string]struct{}{}}
-			routes[rk] = ra
-		}
-		ra.agg.add(r)
-		if r.SessionKey != "" {
-			ra.sessions[r.SessionKey] = struct{}{}
+		if r.Model != "" || r.Provider != "" {
+			rk := routeKey{model: r.Model, provider: r.Provider}
+			ra, ok := routes[rk]
+			if !ok {
+				ra = &routeAcc{sessions: map[string]struct{}{}}
+				routes[rk] = ra
+			}
+			ra.agg.add(r)
+			if r.SessionKey != "" {
+				ra.sessions[r.SessionKey] = struct{}{}
+			}
 		}
 
-		pa, ok := provs[r.Provider]
-		if !ok {
-			pa = &provAcc{kind: r.ProviderKind, sessions: map[string]struct{}{}}
-			provs[r.Provider] = pa
+		if r.Provider != "" {
+			pa, ok := provs[r.Provider]
+			if !ok {
+				pa = &provAcc{kind: r.ProviderKind, sessions: map[string]struct{}{}}
+				provs[r.Provider] = pa
+			}
+			if pa.kind == "" && r.ProviderKind != "" {
+				pa.kind = r.ProviderKind
+			}
+			pa.agg.add(r)
+			if r.SessionKey != "" {
+				pa.sessions[r.SessionKey] = struct{}{}
+			}
 		}
-		if pa.kind == "" && r.ProviderKind != "" {
-			pa.kind = r.ProviderKind
-		}
-		pa.agg.add(r)
 		if r.SessionKey != "" {
-			pa.sessions[r.SessionKey] = struct{}{}
 			sessionReqs++
 			bySessionRecs[r.SessionKey] = append(bySessionRecs[r.SessionKey], r)
 		}

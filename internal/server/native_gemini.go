@@ -187,6 +187,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 			Msg: "Overall upstream request deadline exceeded; generation may have been accepted and billed."})
 		return
 	default:
+		s.recordAdmissionReject(r, config.DialectGemini, "max_generations", call.name, start)
 		fail(503, protocol.RouterError{Status: 503, Code: protocol.CodeOverloaded,
 			Msg: "Server is overloaded, try again later"})
 		return

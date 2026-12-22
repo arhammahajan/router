@@ -194,6 +194,7 @@ func (s *Server) startPreamble(w http.ResponseWriter, r *http.Request, ingress s
 			return fail(504, protocol.RouterError{Status: 504, Code: "request_deadline_exceeded",
 				Msg: "Overall upstream request deadline exceeded; generation may have been accepted and billed."})
 		default:
+			s.recordAdmissionReject(r, ingress, "max_generations", "", start)
 			return fail(503, protocol.RouterError{Status: 503, Code: protocol.CodeOverloaded,
 				Msg: "Server is overloaded, try again later"})
 		}

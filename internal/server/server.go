@@ -146,12 +146,51 @@ func (s *Server) Handler() http.Handler {
 		case s.conns <- struct{}{}:
 			defer func() { <-s.conns }()
 		default:
-			s.writeIngressError(w, overloadIngress(r.URL.Path), protocol.RouterError{Status: 503, Code: protocol.CodeOverloaded,
+			start := time.Now()
+			ingress := overloadIngress(r.URL.Path)
+			if model, ok := isGenerationEndpoint(r); ok {
+				s.recordAdmissionReject(r, ingress, "max_connections", model, start)
+			} else {
+				log.Printf("route=%s overloaded limit=max_connections request_id=%s", admissionRouteName(ingress), telemetry.NewRequestID(start))
+			}
+			s.writeIngressError(w, ingress, protocol.RouterError{Status: 503, Code: protocol.CodeOverloaded,
 				Msg: "Server is overloaded, try again later"})
 			return
 		}
 		s.mux.ServeHTTP(w, r)
 	})
+}
+
+func admissionRouteName(ingress string) string {
+	switch ingress {
+	case config.DialectOpenAIChat:
+		return "chat"
+	case config.DialectAnthropic:
+		return "anthropic"
+	case config.DialectOpenAIResponses:
+		return "responses"
+	case config.DialectGemini:
+		return "gemini"
+	default:
+		return "chat"
+	}
+}
+
+func isGenerationEndpoint(r *http.Request) (string, bool) {
+	if r == nil || r.URL == nil {
+		return "", false
+	}
+	switch r.URL.Path {
+	case "/v1/chat/completions", "/chat/completions",
+		"/v1/messages", "/messages",
+		"/v1/responses", "/responses":
+		return "", true
+	}
+	if call, ok := parseGeminiPath(r.URL.EscapedPath()); ok &&
+		(call.method == "generateContent" || call.method == "streamGenerateContent") {
+		return call.name, true
+	}
+	return "", false
 }
 
 // overloadIngress selects the error envelope for handler-level 503s by
@@ -648,6 +687,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	default:
 		status = 503
+		s.recordAdmissionReject(r, config.DialectOpenAIChat, "max_generations", "", start)
 		s.writeChatError(w, protocol.RouterError{Status: 503, Code: protocol.CodeOverloaded,
 			Msg: "Server is overloaded, try again later"})
 		return

@@ -1,10 +1,15 @@
 package server
 
 import (
+	"log"
 	"net"
 	"sync"
 	"time"
 )
+
+// admissionLogInterval bounds raw-socket overload summary logging to at most
+// about one line per second.
+const admissionLogInterval = time.Second
 
 // admissionRejectWriteTimeout bounds the overload 503 write so a slow or
 // non-reading peer cannot stall the accept loop. Python never stalls the
@@ -41,12 +46,24 @@ func LimitListenerWithCapacity(ln net.Listener, maxConns int) net.Listener {
 	if maxConns <= 0 {
 		maxConns = 1
 	}
-	return &admissionListener{inner: ln, sem: make(chan struct{}, maxConns)}
+	return &admissionListener{
+		inner:    ln,
+		sem:      make(chan struct{}, maxConns),
+		interval: admissionLogInterval,
+		now:      time.Now,
+		logf:     log.Printf,
+	}
 }
 
 type admissionListener struct {
-	inner net.Listener
-	sem   chan struct{}
+	inner    net.Listener
+	sem      chan struct{}
+	rejectMu sync.Mutex
+	rejected int64
+	lastLog  time.Time
+	interval time.Duration
+	now      func() time.Time
+	logf     func(format string, args ...any)
 }
 
 func (l *admissionListener) Accept() (net.Conn, error) {
@@ -60,8 +77,24 @@ func (l *admissionListener) Accept() (net.Conn, error) {
 			return &countedConn{Conn: c, release: func() { <-l.sem }}, nil
 		default:
 			rejectAdmission(c)
+			l.logRejection()
 		}
 	}
+}
+
+func (l *admissionListener) logRejection() {
+	now := l.now()
+	l.rejectMu.Lock()
+	l.rejected++
+	if !l.lastLog.IsZero() && now.Sub(l.lastLog) < l.interval {
+		l.rejectMu.Unlock()
+		return
+	}
+	n := l.rejected
+	l.rejected = 0
+	l.lastLog = now
+	l.rejectMu.Unlock()
+	l.logf("listener overloaded limit=max_connections rejected=%d", n)
 }
 
 func (l *admissionListener) Close() error {

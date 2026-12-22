@@ -1038,7 +1038,7 @@ func (tm *TargetManager) queryAllTimeCounts(ctx context.Context) map[string]int6
 	out := map[string]int64{}
 	tm.store.mu.RLock()
 	defer tm.store.mu.RUnlock()
-	rows, err := tm.store.db.QueryContext(ctx, `SELECT provider, COUNT(*) FROM requests GROUP BY provider`)
+	rows, err := tm.store.db.QueryContext(ctx, `SELECT provider, COUNT(*) FROM requests WHERE provider != '' GROUP BY provider`)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
