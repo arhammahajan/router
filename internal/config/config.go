@@ -94,7 +94,8 @@ type Server struct {
 	StreamKeepaliveInterval float64 // seconds; 0 = disabled
 	ResponseStoreTTL        float64 // seconds; 0 = no store for translated Responses
 	ResponseStoreMaxBytes   int64
-	BearerSessionCompat     bool // opt-in bearer-session compatibility (requires zero effective API keys)
+	CodeAssistLightModel    string // listed model ID for Code Assist background work; "" = default model
+	BearerSessionCompat     bool   // opt-in bearer-session compatibility (requires zero effective API keys)
 }
 
 // Retry holds the [retry] table.
@@ -655,13 +656,14 @@ var serverKeys = map[string]bool{
 	"stream_keepalive_interval": true,
 	"response_store_ttl":        true, "response_store_max_bytes": true,
 	"allow_dynamic_routes": true, "bearer_session_compat": true,
+	"code_assist_light_model": true,
 }
 
 func fillServer(srv *Server, t map[string]any) error {
 	if err := rejectUnknown(t, serverKeys, "server",
 		" (supported: host, port, auth_mode, api_keys, allow_dynamic_routes, "+
 			"max_body_bytes, max_connections, max_generations, generation_queue_timeout, header/body/write timeouts, "+
-			"stream_keepalive_interval, response_store_ttl, response_store_max_bytes, bearer_session_compat)"); err != nil {
+			"stream_keepalive_interval, response_store_ttl, response_store_max_bytes, bearer_session_compat, code_assist_light_model)"); err != nil {
 		return err
 	}
 	if v, ok := t["host"]; ok {
@@ -684,6 +686,13 @@ func fillServer(srv *Server, t map[string]any) error {
 			return fmt.Errorf("server.auth_mode must be 'none' or 'required'")
 		}
 		srv.AuthMode = s
+	}
+	if v, ok := t["code_assist_light_model"]; ok {
+		s, ok := asString(v)
+		if !ok || strings.TrimSpace(s) == "" {
+			return fmt.Errorf("server: 'code_assist_light_model' must be a non-empty string")
+		}
+		srv.CodeAssistLightModel = strings.TrimSpace(s)
 	}
 	var configured []string
 	if v, ok := t["api_keys"]; ok {

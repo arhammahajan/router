@@ -293,12 +293,25 @@ and the helper lists `commandModelIds`, `tabModelIds`, `mqueryModelIds`,
 - Each model needs `displayName` and a unique `model` enum
   `MODEL_PLACEHOLDER_M<n>`. The client rejects unknown enums; values up to
   M1500 were tested, so the list stops at 1500 entries.
+  The number is derived from the model ID, because the client saves the
+  selected model as this enum and catalog order changes between restarts.
 - `maxTokens` and `maxOutputTokens` are omitted when unknown.
-- A model with known efforts gets its plain entry plus one entry per published
-  effort among none, minimal, low, medium, high, xhigh and max: ID `name-high`, display name
-  `name (High)`. The client's `--effort` finds variants by this ID pattern; it
-  does not work with another separator. Selecting `name` by itself picks
-  `name-medium` when that entry exists.
+- A model with known efforts gets one entry per published effort among none,
+  minimal, low, medium, high, xhigh and max: ID `name-high`, display name
+  `name (High)`. The desktop app folds these into one row with an effort
+  selector, except Minimal, which keeps its own row. There is no plain entry,
+  because the app would show it as a duplicate. The client's `--effort` finds
+  variants by this ID pattern; it does not work with another separator.
+  Selecting `name` by itself still works and picks `name-medium`, or the lowest
+  effort when there is no medium.
+- `defaultAgentModelId` is the first model at its published default effort, else
+  medium, else high, else its lowest.
+- `tieredModelIds` (`flashLite`, `flash`, `pro`) names models for the client's
+  background work. Chat titles use `flashLite`; without the field the desktop
+  app sends them to the last listed model. `flashLite` comes from
+  `server.code_assist_light_model`.
+- `gpt-image-*` and `codex-auto-review` are left out of the list. Requests that
+  name them still work.
 
 ### Limits
 
@@ -308,5 +321,6 @@ and the helper lists `commandModelIds`, `tabModelIds`, `mqueryModelIds`,
 - Requests are read before they queue for a generation slot, because the model
   is in the body.
 - Live checks covered `agy` 1.6.2 only, with efforts `none`, `low`, `high` and
-  `max` on translated routes. gemini-cli, the Antigravity desktop app
-  and images are covered by unit tests or not at all.
+  `max` on translated routes, and one tool-call chat in the Antigravity
+  desktop app 2.42.0. gemini-cli and images are covered by unit tests or not
+  at all.

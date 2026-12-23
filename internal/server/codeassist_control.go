@@ -3,9 +3,13 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/arhammahajan/router/internal/capability"
@@ -83,6 +87,15 @@ type fetchAvailableModelsResponse struct {
 	MqueryModelIDs        []string                   `json:"mqueryModelIds"`
 	WebSearchModelIDs     []string                   `json:"webSearchModelIds"`
 	CommitMessageModelIDs []string                   `json:"commitMessageModelIds"`
+	TieredModelIDs        *codeAssistModelTiers      `json:"tieredModelIds,omitempty"`
+}
+
+// codeAssistModelTiers names the models for the client's own background work.
+// Without it the desktop app sends chat titles to the last listed model.
+type codeAssistModelTiers struct {
+	FlashLite []string `json:"flashLite"`
+	Flash     []string `json:"flash"`
+	Pro       []string `json:"pro"`
 }
 
 type codeAssistEffort struct {
@@ -187,7 +200,7 @@ func (s *Server) codeAssistAvailableModels() []byte {
 
 	eligible := make([]listingRow, 0, len(rows))
 	for _, row := range rows {
-		if isTextGenerationModel(row.contract) {
+		if isTextGenerationModel(row.contract) && !codeAssistHidden(row.name) {
 			eligible = append(eligible, row)
 		}
 	}
@@ -202,6 +215,7 @@ func (s *Server) codeAssistAvailableModels() []byte {
 	models := make(map[string]codeAssistModel)
 	modelIDs := make([]string, 0, len(eligible))
 	emittedModels := 0
+	defaultID := ""
 
 	for _, row := range eligible {
 		caps := capability.ReasoningFor(row.contract)
@@ -212,7 +226,7 @@ func (s *Server) codeAssistAvailableModels() []byte {
 			}
 			variants = append(variants, e)
 		}
-		if len(modelIDs)+1+len(variants) > codeAssistMaxEntries {
+		if len(modelIDs)+max(1, len(variants)) > codeAssistMaxEntries {
 			break
 		}
 
@@ -222,20 +236,26 @@ func (s *Server) codeAssistAvailableModels() []byte {
 		}
 		base := codeAssistModelFor(row, caps)
 		base.DisplayName = label
-		base.Model = fmt.Sprintf("MODEL_PLACEHOLDER_M%d", len(modelIDs))
-		models[row.name] = base
-		modelIDs = append(modelIDs, row.name)
-
+		// The client folds variants into one row with an effort selector. A
+		// plain entry beside them would show the model twice.
+		if len(variants) == 0 {
+			models[row.name] = base
+			modelIDs = append(modelIDs, row.name)
+		}
 		for _, e := range variants {
 			id := row.name + "-" + e.level
 			v := base
 			v.DisplayName = label + " (" + e.label + ")"
-			v.Model = fmt.Sprintf("MODEL_PLACEHOLDER_M%d", len(modelIDs))
 			models[id] = v
 			modelIDs = append(modelIDs, id)
 		}
+		if emittedModels == 0 {
+			defaultID = codeAssistDefaultID(row.name, variants, caps)
+		}
 		emittedModels++
 	}
+
+	assignCodeAssistSlots(models)
 
 	s.logCodeAssistOmitted(len(eligible) - emittedModels)
 
@@ -249,21 +269,72 @@ func (s *Server) codeAssistAvailableModels() []byte {
 		CommitMessageModelIDs: []string{},
 	}
 	if len(modelIDs) > 0 {
-		first := modelIDs[0]
-		resp.DefaultAgentModelID = first
+		resp.DefaultAgentModelID = defaultID
 		resp.AgentModelSorts = []codeAssistModelSort{{
 			DisplayName: "Recommended",
 			Groups:      []codeAssistModelSortGroup{{ModelIDs: modelIDs}},
 		}}
-		single := []string{first}
+		single := []string{defaultID}
 		resp.CommandModelIDs = single
 		resp.TabModelIDs = single
 		resp.MqueryModelIDs = single
 		resp.WebSearchModelIDs = single
 		resp.CommitMessageModelIDs = single
+
+		// Unset or not currently listed: the default model at its lowest effort.
+		light := s.cfg.Server.CodeAssistLightModel
+		if _, listed := models[light]; !listed {
+			light = modelIDs[0]
+		}
+		resp.TieredModelIDs = &codeAssistModelTiers{FlashLite: []string{light}, Flash: single, Pro: single}
 	}
 	body, _ := json.Marshal(resp)
 	return body
+}
+
+// assignCodeAssistSlots gives each entry its placeholder enum. The client saves
+// the user's selection as that enum, and catalog order changes between
+// restarts, so the number comes from the model ID instead of its position.
+func assignCodeAssistSlots(models map[string]codeAssistModel) {
+	taken := make(map[uint32]bool, len(models))
+	for _, id := range slices.Sorted(maps.Keys(models)) {
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(id))
+		slot := h.Sum32() % codeAssistMaxEntries
+		for taken[slot] {
+			slot = (slot + 1) % codeAssistMaxEntries
+		}
+		taken[slot] = true
+		m := models[id]
+		m.Model = fmt.Sprintf("MODEL_PLACEHOLDER_M%d", slot)
+		models[id] = m
+	}
+}
+
+// codeAssistHidden drops models that cannot hold a chat but whose upstream
+// reports nothing that says so. Requests naming them still work.
+func codeAssistHidden(name string) bool {
+	return strings.HasPrefix(name, "gpt-image-") || name == "codex-auto-review"
+}
+
+// codeAssistDefaultID picks the listed entry that stands for a model when the
+// user has not chosen an effort.
+func codeAssistDefaultID(name string, variants []codeAssistEffort, caps capability.ReasoningCapabilities) string {
+	if len(variants) == 0 {
+		return name
+	}
+	preferred := []string{"medium", "high"}
+	if caps.EffortDefault != nil {
+		preferred = append([]string{*caps.EffortDefault}, preferred...)
+	}
+	for _, level := range preferred {
+		for _, e := range variants {
+			if e.level == level {
+				return name + "-" + level
+			}
+		}
+	}
+	return name + "-" + variants[0].level
 }
 
 // isTextGenerationModel excludes routes whose trusted capability contract

@@ -1043,3 +1043,18 @@ func TestGenerationQueueTimeoutValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeAssistLightModel(t *testing.T) {
+	load := func(line string) (*Config, error) {
+		return Load(writeBearerCompatReviewCfg(t, bearerCompatBaseMinimal(line)))
+	}
+	cfg, err := load(`code_assist_light_model = " a/b-none "`)
+	if err != nil || cfg.Server.CodeAssistLightModel != "a/b-none" {
+		t.Fatalf("cfg=%+v err=%v", cfg, err)
+	}
+	for _, bad := range []string{`code_assist_light_model = ""`, `code_assist_light_model = 1`} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}

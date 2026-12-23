@@ -76,6 +76,9 @@ Point Antigravity's CLI at the router with the router key in the URL:
 CLOUD_CODE_URL=http://127.0.0.1:4000/ca/YOUR_ROUTER_KEY agy
 ```
 
+The Antigravity desktop app reads the same variable. Unset any `AGY_LLM_GATEWAY_*`
+variables when using it.
+
 With `auth_mode = "none"`, leave out `/ca/YOUR_ROUTER_KEY`. You still need to be
 signed in to `agy`; the router discards the Google token it sends. Startup calls
 are answered locally, so quota and account screens show placeholder data. Models
