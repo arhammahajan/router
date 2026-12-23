@@ -6,9 +6,7 @@ Severity: **high** breaks a production route, **medium** wrong behavior or misle
 
 ## Open
 
-- **KB-33 (low, router): an oversized native response gets a Chat-shaped error on every ingress.** `copyNativeBody` calls `writeChatError` when the upstream body exceeds `max_body_bytes`, so Anthropic, Gemini and Code Assist clients receive an OpenAI error object with the 502. Found by reading the code during RTR-8.
-- **KB-34 (low, router): some response writers treat an interim 1xx status as final.** `WriteHeader` in `visionLossResponseWriter`, `attemptResponseWriter` and `responseCapture` would record a 1xx and ignore or misreport the real status. No path is known to send a 1xx through them today. Found by reading the code during RTR-8.
-- **KB-37 (low, router): two Code Assist listing calls return 404.** The desktop app sends `GET /v1internal/cascadeNuxes` and `GET /v1internal/buildWithGooglePlugins`; the router answers only `/v1internal:{method}`. The app logs the failure and carries on.
+None.
 
 ## Upstream limitations (not router bugs)
 
@@ -72,3 +70,6 @@ Tracked here because they block live verification of router features.
 | KB-F42 | (was KB-35) Translated streams failed with 502 when a Chat upstream sent a running `usage` total on every chunk, as the backends of `opencode-go/deepseek-v4.1-flash` do. Usage on content chunks before the finish marker is now ignored; the final total is still required. Verified live: `agy` on `claude-opus-5-6` passed 6 of 6 runs. | `403f260` |
 | KB-F43 | (was KB-36) The Antigravity desktop app sent chat titles to the last listed model, which was `opencode-go/glm-5.3` at `max` effort. The model list lacked `tieredModelIds`, which the app uses for background work. It is now sent, and `server.code_assist_light_model` sets the light model. The placeholder numbering suspected at first was not the cause: renumbering changed nothing. | `5b73f9e` |
 | KB-F44 | A router restart could change the model selected in Antigravity. The client saves its selection as a `MODEL_PLACEHOLDER_M<n>` enum, and the router numbered entries by catalog order, which differs between starts. The number now comes from the model ID. | `5b73f9e` |
+| KB-F45 | (was KB-33) With `max_body_bytes` below 64 KiB, an upstream error body above the limit became a Chat-shaped 502 on every ingress, hiding the real status. Oversized successes were never affected. The redundant check in `copyNativeBody` is gone; the transport already bounds both cases. | `a883e79` |
+| KB-F46 | (was KB-34) Response writers for vision fallback, fallback attempts and stored responses treated an interim 1xx as the final status. Nothing sends one today, because Go's HTTP client drops them. Interim statuses now pass through, or are dropped while an attempt may still be discarded. | `a883e79` |
+| KB-F47 | (was KB-37) The Antigravity desktop app's `GET /v1internal/cascadeNuxes` and `GET /v1internal/buildWithGooglePlugins` returned 404. Both now return `{}`, also below `/ca/{key}`. | `a883e79` |
