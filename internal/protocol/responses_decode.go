@@ -315,11 +315,11 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest *des
 				}
 				droppedOptionalSearch = true
 				nsPlan.dropPlainDeclaration(origin)
-				loseDrop(origin, "optional cached web search has no Chat mapping")
+				loseDrop(origin, "optional cached web search has no "+dest.name+" mapping")
 				continue
 			}
 			if typ == "custom" {
-				name, desc, format, rerr := parseResponsesCustomSpec(origin, item, lim)
+				name, desc, format, rerr := parseResponsesCustomSpec(origin, item, lim, dest)
 				if rerr != nil {
 					return nil, nil, rerr
 				}

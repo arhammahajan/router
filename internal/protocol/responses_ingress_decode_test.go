@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -554,6 +555,39 @@ func TestResponsesDecodeUnknownNestedRejected(t *testing.T) {
 		_, _, rerr := DecodeResponsesRequest([]byte(raw), DefaultLimits())
 		if rerr == nil || rerr.Status != 400 {
 			t.Fatalf("unknown/malformed nested member must be 400 for %s, got %v", raw, rerr)
+		}
+	}
+}
+
+func TestCachedSearchLossNamesDestination(t *testing.T) {
+	body := []byte(`{"model":"m","input":"Hi","tools":[{"type":"web_search","external_web_access":false}]}`)
+	for to, name := range map[Dialect]string{DialectChat: "Chat", DialectAnthropic: "Anthropic", DialectGemini: "Gemini"} {
+		_, losses, rerr := CodecFor(DialectResponses).DecodeRequest(body, RequestOptions{To: to, Limits: DefaultLimits()})
+		if rerr != nil || len(losses) != 1 || losses[0].Reason != "optional cached web search has no "+name+" mapping" {
+			t.Errorf("%s: losses=%+v err=%v", name, losses, rerr)
+		}
+	}
+}
+
+func TestUnsupportedToolErrorNamesDestination(t *testing.T) {
+	cases := []struct {
+		from       Dialect
+		body, tool string
+	}{
+		{DialectChat, `{"model":"m","messages":[{"role":"user","content":"Hi"}],"tools":[{"type":"computer"}]}`, "computer"},
+		{DialectChat, `{"model":"m","messages":[{"role":"user","content":"Hi"}],"tools":[{"type":"custom","custom":{"name":"t","format":{"type":"x"}}}]}`, "custom"},
+		{DialectResponses, `{"model":"m","input":"Hi","tools":[{"type":"custom","name":"t","format":{"type":"x"}}]}`, "custom"},
+	}
+	for _, tc := range cases {
+		for _, to := range []Dialect{DialectChat, DialectResponses, DialectAnthropic, DialectGemini} {
+			if to == tc.from {
+				continue
+			}
+			_, _, rerr := CodecFor(tc.from).DecodeRequest([]byte(tc.body), RequestOptions{To: to, Limits: DefaultLimits()})
+			want := fmt.Sprintf("Tool type %q has no %s bridge mapping; ordinary function tools only", tc.tool, destinationFor(to).name)
+			if rerr == nil || rerr.Status != 400 || rerr.Msg != want {
+				t.Errorf("%s to %s: got %v, want %q", tc.from, to, rerr, want)
+			}
 		}
 	}
 }

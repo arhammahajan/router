@@ -16,7 +16,7 @@ import (
 // parseChatCustomSpec validates one Chat custom definition (source path
 // tools[i]) and returns its typed payload. Malformed shapes are 400s in
 // both modes; unknown format types have no bridge mapping.
-func parseChatCustomSpec(i int, item map[string]json.RawMessage, lim Limits) (name, desc string, format *CustomFormat, rerr *RouterError) {
+func parseChatCustomSpec(i int, item map[string]json.RawMessage, lim Limits, dest *destination) (name, desc string, format *CustomFormat, rerr *RouterError) {
 	for k := range item {
 		switch k {
 		case "type", "custom":
@@ -121,7 +121,7 @@ func parseChatCustomSpec(i int, item map[string]json.RawMessage, lim Limits) (na
 			format = &CustomFormat{Type: "grammar", Syntax: syntax, Definition: definition}
 		default:
 			return "", "", nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Tool type %q has no Chat bridge mapping; ordinary function tools only", "custom")}
+				Msg: fmt.Sprintf("Tool type %q has no %s bridge mapping; ordinary function tools only", "custom", dest.name)}
 		}
 	}
 	return cname, desc, format, nil

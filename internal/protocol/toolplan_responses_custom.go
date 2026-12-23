@@ -88,7 +88,7 @@ func decodeCustomArgs(raw json.RawMessage, lim Limits) (string, *RouterError) {
 }
 
 // parseResponsesCustomSpec validates one Responses custom definition.
-func parseResponsesCustomSpec(origin string, item map[string]json.RawMessage, lim Limits) (string, string, *CustomFormat, *RouterError) {
+func parseResponsesCustomSpec(origin string, item map[string]json.RawMessage, lim Limits, dest *destination) (string, string, *CustomFormat, *RouterError) {
 	for k := range item {
 		switch k {
 		case "type", "name", "description", "format":
@@ -182,7 +182,7 @@ func parseResponsesCustomSpec(origin string, item map[string]json.RawMessage, li
 			format = &CustomFormat{Type: "grammar", Syntax: syntax, Definition: definition}
 		default:
 			return "", "", nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Tool type %q has no Chat bridge mapping; ordinary function tools only", "custom")}
+				Msg: fmt.Sprintf("Tool type %q has no %s bridge mapping; ordinary function tools only", "custom", dest.name)}
 		}
 	}
 	return name, desc, format, nil

@@ -15,11 +15,10 @@
 //
 //  1. tool_use input missing/null: DELIBERATE unification to fail closed.
 //     The Chat and Responses complete decoders defaulted a missing/null
-//     input to {} while the Gemini decoder
-//     failed it. The canonical
-//     contract (response_ir_types.go: EmptyArgs) requires a present input
-//     object for a COMPLETE Anthropic tool_use, so the unified decoder
-//     fails missing/null/non-object input like the strictest proven row.
+//     input to {} while the Gemini decoder failed it. The canonical contract
+//     (response_ir_types.go: EmptyArgs) requires a present input object for
+//     a COMPLETE Anthropic tool_use, so the unified decoder fails
+//     missing/null/non-object input like the strictest proven row.
 //  2. stop_sequence: DELIBERATE provenance carry. Chat and Gemini map it
 //     (chatFinishReason, a2gemFinishReason); Responses has no form and
 //     fails it (a2rResponsesStatus). The decoder accepts it as
@@ -34,10 +33,9 @@
 //     rendered their stop mapping. The decoder records the terminal as
 //     Finish{ToolCalls, "tool_use"} with zero items; encoders decide.
 //  5. Call-ID grammar: old complete-Responses BUG, superseded. a2rDecodeContent
-//     applied validateToolName (1..64 name grammar) to the tool_use ID
-//     , while the Chat decoder,
-//     the Gemini decoder, and the Responses streaming path treat call IDs
-//     as opaque handles. The unified decoder validates IDs with
+//     applied validateToolName (1..64 name grammar) to the tool_use ID,
+//     while the Chat decoder, the Gemini decoder, and the Responses
+//     streaming path treat call IDs as opaque handles. The unified decoder validates IDs with
 //     validateCallID only (bounded, trimmed-nonempty, no name grammar);
 //     name grammar stays target-side (CheckRepresentable), never here.
 //  6. Usage allowlists: NO divergence. The Chat and Responses rows share

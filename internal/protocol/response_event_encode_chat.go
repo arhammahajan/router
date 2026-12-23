@@ -158,7 +158,7 @@ func NewChatEventEncoder(publicModel string, includeUsage bool, lim Limits) *Cha
 		publicModel:  publicModel,
 		includeUsage: includeUsage,
 		lim:          lim,
-		id:           newChatID(true),
+		id:           newChatID(),
 		created:      time.Now().Unix(),
 		blocks:       map[ItemID]*chatEventBlock{},
 		minted:       map[CallID]struct{}{},

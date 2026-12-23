@@ -52,28 +52,6 @@ func responseString(obj map[string]json.RawMessage, key string) (string, *Router
 	return s, nil
 }
 
-func streamIndex(raw json.RawMessage) (int, *RouterError) {
-	bad := &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned an invalid response"}
-	lit := strings.TrimSpace(string(raw))
-	if lit == "" {
-		return 0, bad
-	}
-	for i := 0; i < len(lit); i++ {
-		if lit[i] < '0' || lit[i] > '9' {
-			return 0, bad
-		}
-	}
-	var n json.Number
-	if err := json.Unmarshal(raw, &n); err != nil {
-		return 0, bad
-	}
-	i, err := n.Int64()
-	if err != nil || i < 0 {
-		return 0, bad
-	}
-	return int(i), nil
-}
-
 func mustRaw(m map[string]json.RawMessage) json.RawMessage {
 	out, _ := json.Marshal(m)
 	return out

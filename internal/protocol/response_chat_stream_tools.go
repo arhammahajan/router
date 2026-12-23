@@ -71,7 +71,7 @@ func (d *ChatStreamDecoder) handleToolFragment(raw json.RawMessage) ([]ResponseE
 	if !ok || isNull(rawIdx) {
 		return nil, chatStreamBad()
 	}
-	idx, rerr := streamIndex(rawIdx)
+	idx, rerr := responseInt(rawIdx)
 	if rerr != nil {
 		return nil, chatStreamBad()
 	}

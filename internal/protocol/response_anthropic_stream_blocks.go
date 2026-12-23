@@ -40,7 +40,7 @@ func (d *AnthropicStreamDecoder) handleBlockStart(data string) ([]ResponseEvent,
 	if !ok {
 		return nil, anthropicStreamBad()
 	}
-	idx, rerr := streamIndex(rawIdx)
+	idx, rerr := responseInt(rawIdx)
 	if rerr != nil {
 		return nil, anthropicStreamBad()
 	}
@@ -283,7 +283,7 @@ func (d *AnthropicStreamDecoder) handleBlockDelta(data string) ([]ResponseEvent,
 	if !ok {
 		return nil, anthropicStreamBad()
 	}
-	idx, rerr := streamIndex(rawIdx)
+	idx, rerr := responseInt(rawIdx)
 	if rerr != nil {
 		return nil, anthropicStreamBad()
 	}
@@ -436,7 +436,7 @@ func (d *AnthropicStreamDecoder) handleBlockStop(data string) ([]ResponseEvent, 
 	if !ok {
 		return nil, anthropicStreamBad()
 	}
-	idx, rerr := streamIndex(rawIdx)
+	idx, rerr := responseInt(rawIdx)
 	if rerr != nil {
 		return nil, anthropicStreamBad()
 	}

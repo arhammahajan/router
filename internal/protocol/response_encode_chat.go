@@ -92,7 +92,7 @@ func EncodeChatResponse(resp Response, publicModel string) ([]byte, *RouterError
 	}
 	usage := chatResponseUsage(resp)
 	out := map[string]any{
-		"id":      newChatID(false),
+		"id":      newChatID(),
 		"object":  "chat.completion",
 		"created": time.Now().Unix(),
 		"model":   publicModel,
@@ -165,12 +165,8 @@ func chatResponseUsage(resp Response) map[string]any {
 }
 
 // newChatID mints a nondeterministic completion ID. Conformance normalizes it.
-func newChatID(stream bool) string {
+func newChatID() string {
 	var b [12]byte
 	_, _ = rand.Read(b[:])
-	prefix := "chatcmpl-"
-	if stream {
-		prefix = "chatcmpl-"
-	}
-	return prefix + hex.EncodeToString(b[:])
+	return "chatcmpl-" + hex.EncodeToString(b[:])
 }

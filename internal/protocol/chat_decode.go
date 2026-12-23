@@ -370,7 +370,7 @@ func decodeChatRequest(raw []byte, lim Limits, dest *destination) (*Generation, 
 		names := map[string]bool{}
 		customKinds := map[string]bool{}
 		for i, item := range arr {
-			def, rerr := decodeChatTool(i, item, lim)
+			def, rerr := decodeChatTool(i, item, lim, dest)
 			if rerr != nil {
 				return nil, nil, rerr
 			}
@@ -1516,7 +1516,7 @@ func validateCallID(id string, lim Limits) error {
 // decodeChatTool validates one Chat tool: an ordinary function, or a
 // freeform custom tool that Responses carries natively and the other
 // destinations emulate as a string-valued function.
-func decodeChatTool(i int, item map[string]json.RawMessage, lim Limits) (*ToolDef, *RouterError) {
+func decodeChatTool(i int, item map[string]json.RawMessage, lim Limits, dest *destination) (*ToolDef, *RouterError) {
 	if memberString(item, "type") == "custom" {
 		for k := range item {
 			if k != "type" && k != "custom" {
@@ -1524,7 +1524,7 @@ func decodeChatTool(i int, item map[string]json.RawMessage, lim Limits) (*ToolDe
 					Msg: fmt.Sprintf("Unsupported or invalid request field for translation: tools[%d].%s", i, k)}
 			}
 		}
-		name, desc, format, rerr := parseChatCustomSpec(i, item, lim)
+		name, desc, format, rerr := parseChatCustomSpec(i, item, lim, dest)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -1550,7 +1550,7 @@ func decodeChatTool(i int, item map[string]json.RawMessage, lim Limits) (*ToolDe
 	// representation and is rejected specifically, in both modes.
 	if typ != "" && typ != "function" {
 		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("Tool type %q has no Chat bridge mapping; ordinary function tools only", typ)}
+			Msg: fmt.Sprintf("Tool type %q has no %s bridge mapping; ordinary function tools only", typ, dest.name)}
 	}
 	rawFn, ok := item["function"]
 	if !ok || isNull(rawFn) {
