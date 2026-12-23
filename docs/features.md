@@ -302,9 +302,9 @@ and the helper lists `commandModelIds`, `tabModelIds`, `mqueryModelIds`,
 
 ### Limits
 
-- The `cliproxyapi` provider translates Gemini ingress to Chat even with
-  `passthrough = true`, so these requests are translated too. A custom provider
-  with `dialect = "gemini"` gets the inner request natively.
+- The `cliproxyapi` provider gets the inner Gemini request natively only for
+  `gemini-*` models with `passthrough = true`; other models are translated to
+  Chat. A custom provider with `dialect = "gemini"` always gets it natively.
 - Requests are read before they queue for a generation slot, because the model
   is in the body.
 - Live checks covered `agy` 1.6.2 only, with efforts `none`, `low`, `high` and

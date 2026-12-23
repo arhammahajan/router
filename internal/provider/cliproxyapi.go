@@ -112,6 +112,12 @@ func (*CLIProxyAPIPlugin) AuthHeaders(p *Spec, destDialect string) map[string]st
 }
 
 func (*CLIProxyAPIPlugin) GenerationEndpoint(baseURL, destDialect string) (string, error) {
+	if destDialect == DialectGemini {
+		// CLIProxyAPI serves Gemini under /v1beta, beside the configured /v1.
+		if root, ok := strings.CutSuffix(strings.TrimRight(baseURL, "/"), "/v1"); ok {
+			baseURL = root + "/v1beta"
+		}
+	}
 	return endpoint.GenerationEndpoint(baseURL, destDialect)
 }
 

@@ -240,7 +240,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	applyRouteHeader(w, ruleDec)
-	dest := provider.ResolveDialect(config.DialectGemini, model.Dialect)
+	dest := model.EgressDialect(provider, config.DialectGemini)
 	if !model.HasFallbackConfig() {
 		if _, derr := dispatchNativeOrTranslated(config.DialectGemini, dest); derr != nil {
 			fail(derr.Status, *derr)
@@ -297,7 +297,7 @@ func (s *Server) dispatchGeminiTarget(w http.ResponseWriter, r *http.Request, mo
 		s.writeIngressError(w, config.DialectGemini, rerr)
 		return code
 	}
-	dest := provider.ResolveDialect(config.DialectGemini, model.Dialect)
+	dest := model.EgressDialect(provider, config.DialectGemini)
 	mode, derr := dispatchNativeOrTranslated(config.DialectGemini, dest)
 	if derr != nil {
 		return fail(derr.Status, *derr)
@@ -371,7 +371,7 @@ func (s *Server) dispatchGeminiTarget(w http.ResponseWriter, r *http.Request, mo
 	if alt == "sse" {
 		forwardAlt = "sse"
 	}
-	u, rerr := transport.GeminiURL(provider.BaseURL, upstreamName, call.method, forwardAlt)
+	u, rerr := transport.GeminiMethodURL(provider, upstreamName, call.method, forwardAlt)
 	if rerr != nil {
 		return fail(rerr.Status, *rerr)
 	}

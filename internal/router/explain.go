@@ -130,7 +130,7 @@ func (s *Snapshot) Explain(req RouteRequest, catInterval, llamaInterval float64,
 		return res
 	}
 
-	dest := prov.ResolveDialect(req.Ingress, model.Dialect)
+	dest := model.EgressDialect(prov, req.Ingress)
 	mode := "translated"
 	if dest == req.Ingress {
 		mode = "native"
@@ -224,7 +224,7 @@ func (s *Snapshot) resolveExplainFallbackTarget(name, ingress string) ExplainFal
 			Healthy:   false,
 		}
 	}
-	dest := p.ResolveDialect(ingress, m.Dialect)
+	dest := m.EgressDialect(p, ingress)
 	mode := "translated"
 	if dest == ingress {
 		mode = "native"

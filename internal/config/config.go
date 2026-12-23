@@ -180,6 +180,27 @@ func (m *Model) EffectiveDialect(p *Provider) string {
 	return ""
 }
 
+// EgressDialect returns the wire protocol for one request to m on p. It adds
+// one case to Provider.ResolveDialect: with passthrough on, CLIProxyAPI gets
+// Gemini requests for Gemini models unchanged, because translating them to
+// Chat loses fields such as thoughtSignature. Other models keep the
+// translation, which does not depend on the proxy account's Gemini support.
+func (m *Model) EgressDialect(p *Provider, ingress string) string {
+	if m == nil {
+		return p.ResolveDialect(ingress, "")
+	}
+	if ingress == DialectGemini && m.Dialect == "" && p != nil && p.Kind == provider.KindCLIProxyAPI &&
+		p.SupportsDialect(DialectAnthropic) && isGeminiModel(m.Upstream) {
+		return DialectGemini
+	}
+	return p.ResolveDialect(ingress, m.Dialect)
+}
+
+// isGeminiModel matches "gemini-..." after any provider prefix.
+func isGeminiModel(upstream string) bool {
+	return strings.HasPrefix(strings.ToLower(upstream[strings.LastIndexByte(upstream, '/')+1:]), "gemini-")
+}
+
 // EffectivePromptCacheHints reports whether automatic prompt-cache hints are
 // enabled for this route: an explicit route-level override wins over the
 // provider default (which itself defaults to false).

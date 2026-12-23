@@ -540,7 +540,7 @@ func (s *Server) runWithFallback(
 				}
 			}
 			if override != nil {
-				dest := cand.prov.ResolveDialect(ingress, cand.model.Dialect)
+				dest := cand.model.EgressDialect(cand.prov, ingress)
 				fbFrom := ""
 				if cand.model.Name != primaryModel.Name {
 					fbFrom = primaryModel.Name
@@ -621,7 +621,7 @@ func (s *Server) runWithFallback(
 			}
 		}
 		if override != nil {
-			dest := final.prov.ResolveDialect(ingress, final.model.Dialect)
+			dest := final.model.EgressDialect(final.prov, ingress)
 			fbFrom := ""
 			if final.model.Name != primaryModel.Name {
 				fbFrom = primaryModel.Name

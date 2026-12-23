@@ -120,7 +120,7 @@ api_key = "replace-this-proxy-key"
 | `compatibility` | Translation compatibility mode, either `strict` (default) or `lossy`. |
 | `timeout` | Generation request timeout in seconds. Defaults to `600` (`600s`). Separate from `probe_timeout`. |
 | `config_path` | Optional path to a CLIProxyAPI YAML file. When set, model-router runs the SDK service embedded in-process; when omitted, it dials an external proxy listener. |
-| `passthrough` | When `true`, natively forwards OpenAI Chat, OpenAI Responses, and Anthropic Messages requests to CLIProxyAPI (while Gemini ingress and explicit `[[models]]` overrides still translate). Defaults to `false` (all non-Chat dialects translate through OpenAI Chat). |
+| `passthrough` | When `true`, natively forwards OpenAI Chat, OpenAI Responses, and Anthropic Messages requests to CLIProxyAPI. Gemini requests are also forwarded natively for upstream models named `gemini-*`; other Gemini ingress and explicit `[[models]]` overrides still translate. The proxy account behind a Gemini model must accept Gemini format (for OpenCode Go, plugin builds after 2026-12-23). Defaults to `false` (all non-Chat dialects translate through OpenAI Chat). |
 | `refresh_seconds` | Periodic model discovery interval in seconds. Defaults to `30.0`. Setting `0` runs only the initial startup fetch. |
 | `probe_timeout` | Discovery probe timeout in seconds for fetching `{base_url}/models`. Defaults to `30.0`. Separate from the generation `timeout`. |
 
@@ -131,7 +131,8 @@ default (configurable via `refresh_seconds`) so newly loaded plugins and OAuth
 accounts become available promptly. By default the generated `cliproxyapi`
 provider speaks OpenAI Chat on the wire while model-router retains
 cross-dialect translation for all ingress dialects; setting `passthrough = true`
-adds native OpenAI Responses and Anthropic Messages passthrough.
+adds native OpenAI Responses and Anthropic Messages passthrough, and native
+Gemini passthrough for `gemini-*` models.
 
 In embedded mode, each discovery refresh also reads the proxy's in-process
 model registry and publishes what it reports under `metadata.router` for the
