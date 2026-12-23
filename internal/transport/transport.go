@@ -152,6 +152,19 @@ func GenerationEndpoint(p *config.Provider, dest string) (string, *protocol.Rout
 	return u, nil
 }
 
+// TranslatedEndpoint is the upstream URL of a translated generation. Gemini
+// puts the model and the streaming mode in the path; translated streams always
+// ask for SSE.
+func TranslatedEndpoint(p *config.Provider, dest, upstreamModel string, stream bool) (string, *protocol.RouterError) {
+	if dest != config.DialectGemini {
+		return GenerationEndpoint(p, dest)
+	}
+	if stream {
+		return GeminiMethodURL(p, upstreamModel, "streamGenerateContent", "sse")
+	}
+	return GeminiMethodURL(p, upstreamModel, "generateContent", "")
+}
+
 // CountTokensURL derives the Anthropic token-count endpoint from the same
 // suffix-tolerant base rules as generation: <messages>/count_tokens.
 func CountTokensURL(baseURL string) (string, *protocol.RouterError) {
@@ -317,24 +330,10 @@ func LocalServerURL(p *config.Provider, upstreamModel, path string) string {
 	return root + path
 }
 
-// GeminiURL builds the upstream generateContent URL for a resolved model.
-// The model is client-influenced on dynamic provider/model routes and lives
-// in the URL path, so it is validated against traversal/query injection and
-// percent-encoded preserving only "/" and ":" (mirroring the Python router's
-// quote(name, safe="/:")). Only alt="sse" is forwarded as a query; every
-// other client query (including any ?key= credential) is never forwarded.
-func GeminiURL(baseURL, upstreamModel, method, alt string) (string, *protocol.RouterError) {
-	if method != "generateContent" && method != "streamGenerateContent" {
-		return "", &protocol.RouterError{Status: 404, Code: "unknown_route",
-			Msg: fmt.Sprintf("Unknown Gemini method %q", method)}
-	}
-	base, rerr := UpstreamURL(baseURL, config.DialectGemini)
-	if rerr != nil {
-		return "", rerr
-	}
-	return geminiMethodURL(base, upstreamModel, method, alt)
-}
-
+// geminiMethodURL joins the upstream model into the URL path. The model can
+// come from the client on dynamic provider/model routes, so it is checked for
+// traversal and query injection and percent-encoded, preserving only "/" and
+// ":". Only alt="sse" is forwarded; no other client query ever is.
 func geminiMethodURL(base, upstreamModel, method, alt string) (string, *protocol.RouterError) {
 	name := upstreamModel
 	if !strings.HasPrefix(name, "models/") && !strings.HasPrefix(name, "tunedModels/") {

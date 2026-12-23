@@ -45,8 +45,8 @@
 //   - Source-specific name policy (Anthropic tool-name grammar) is
 //     checked before an early call is written, not only at the terminal.
 //   - Failure ownership: Abort marks the stream failed and stops success,
-//     but emits NOTHING itself. The server committer
-//     (copyGeminiDownstream) owns the single sanitized post-commit error
+//     but emits NOTHING itself. The server
+//     (geminiClient) owns the single sanitized post-commit error
 //     frame; an Abort-side write would duplicate it. Write failures are
 //     sticky EncodeErrors: no extra writes, no further reads, no Abort.
 package protocol

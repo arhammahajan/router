@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -16,11 +15,7 @@ import (
 )
 
 // handleMessages serves POST /v1/messages (and the /messages alias). Native
-// Anthropic routes forward opaquely; Anthropic->Chat, Anthropic->Responses
-// and Anthropic->Gemini routes translate via serveAnthropicTranslated,
-// serveAnthropicToResponses and serveAnthropicToGemini. Other cross-dialect
-// routes are refused before upstream I/O via
-// dispatchNativeOrTranslated.
+// Anthropic routes forward opaquely, every other route is translated.
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	status := 0
@@ -48,13 +43,13 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 
 	dest := p.provider.ResolveDialect(config.DialectAnthropic, p.model.Dialect)
 	if !p.model.HasFallbackConfig() {
-		mode, rerr := dispatchNativeOrTranslated(config.DialectAnthropic, dest)
+		translated, rerr := needsTranslation(config.DialectAnthropic, dest)
 		if rerr != nil {
 			status = rerr.Status
 			s.writeIngressError(w, config.DialectAnthropic, *rerr)
 			return
 		}
-		sess, effBody, serr := prepareSession(p.provider, r.Header, p.body, mode != "native", router.NoCompatFallback())
+		sess, effBody, serr := prepareSession(p.provider, r.Header, p.body, translated, router.NoCompatFallback())
 		if serr != nil {
 			status = serr.Status
 			s.writeIngressError(w, config.DialectAnthropic, *serr)
@@ -82,7 +77,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 				finishTelemetry(status)
 			}()
 		}
-		status = s.dispatchMessagesPrepared(w, r, p.model, p.provider, dest, mode, effBody, sess, p.snap)
+		status = s.dispatchMessagesPrepared(w, r, p.model, p.provider, dest, translated, effBody, sess, p.snap)
 		return
 	}
 	if s.tel != nil {
@@ -107,28 +102,22 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	status = s.runWithFallback(w, r, config.DialectAnthropic, p.snap, p.model, p.provider, stickySess,
 		func(aw http.ResponseWriter, req *http.Request, m *config.Model, prov *config.Provider) int {
 			tdest := prov.ResolveDialect(config.DialectAnthropic, m.Dialect)
-			mode, rerr := dispatchNativeOrTranslated(config.DialectAnthropic, tdest)
+			translated, rerr := needsTranslation(config.DialectAnthropic, tdest)
 			if rerr != nil {
 				s.writeIngressError(aw, config.DialectAnthropic, *rerr)
 				return rerr.Status
 			}
-			sess, effBody, serr := prepareSession(prov, req.Header, p.body, mode != "native", router.NoCompatFallback())
+			sess, effBody, serr := prepareSession(prov, req.Header, p.body, translated, router.NoCompatFallback())
 			if serr != nil {
 				s.writeIngressError(aw, config.DialectAnthropic, *serr)
 				return serr.Status
 			}
 			s.observeSession(req.Context(), prov.Name, sess)
-			return s.dispatchMessagesPrepared(aw, req, m, prov, tdest, mode, effBody, sess, p.snap)
+			return s.dispatchMessagesPrepared(aw, req, m, prov, tdest, translated, effBody, sess, p.snap)
 		})
 }
 
-func (s *Server) dispatchMessagesPrepared(w http.ResponseWriter, r *http.Request, model *config.Model, prov *config.Provider, dest, mode string, effBody []byte, sess router.Session, snap *router.Snapshot) int {
-	if mode != "native" && mode != "anthropic_to_chat" && mode != "anthropic_to_responses" && mode != "anthropic_to_gemini" {
-		s.writeIngressError(w, config.DialectAnthropic, protocol.RouterError{Status: 400,
-			Code: "unsupported_route",
-			Msg:  fmt.Sprintf("Upstream dialect %q is not implemented for this ingress; use a same-protocol route", dest)})
-		return 400
-	}
+func (s *Server) dispatchMessagesPrepared(w http.ResponseWriter, r *http.Request, model *config.Model, prov *config.Provider, dest string, translated bool, effBody []byte, sess router.Session, snap *router.Snapshot) int {
 	effBody, vfApplied, vfErr := s.applyVisionFallback(r.Context(), config.DialectAnthropic, snap, model, prov, effBody)
 	if vfErr != nil {
 		s.writeIngressError(w, config.DialectAnthropic, *vfErr)
@@ -137,14 +126,9 @@ func (s *Server) dispatchMessagesPrepared(w http.ResponseWriter, r *http.Request
 	if vfApplied {
 		w = newVisionLossResponseWriter(w)
 	}
-	if mode == "anthropic_to_chat" {
-		return s.serveAnthropicTranslated(w, r, prov, model, effBody, sess, snap)
-	}
-	if mode == "anthropic_to_responses" {
-		return s.serveAnthropicToResponses(w, r, prov, model, effBody, sess, snap)
-	}
-	if mode == "anthropic_to_gemini" {
-		return s.serveAnthropicToGemini(w, r, prov, model, effBody, sess, snap)
+	if translated {
+		return s.serveTranslated(w, r, translation{ingress: config.DialectAnthropic, dest: dest,
+			prov: prov, model: model, body: effBody, sess: sess, snap: snap})
 	}
 	upstreamBody, rerr := rewriteModelAlias(effBody, model.Upstream)
 	if rerr != nil {

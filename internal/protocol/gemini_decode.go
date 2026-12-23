@@ -1,5 +1,5 @@
 // Gemini ingress decoding: closed, typed validation of a
-// GenerateContentRequest body into the semantic IR for the Chat upstream.
+// GenerateContentRequest body into the semantic IR.
 // The public model and the streaming mode come from the parsed URL and
 // method (never from the body): a body carrying "model" or "stream" is
 // rejected. Unknown fields are validation errors, never silent accepts.
@@ -27,13 +27,13 @@
 // mixed-order contents are rejected in both modes rather than guessed.
 // The bounded media verticals preserve user text/media interleave in
 // order: user Blocks hold text, image_url, input_audio, and file blocks
-// exactly as sent for the Chat destination; mixing that content with
+// exactly as sent; mixing that content with
 // functionResponse in one Content is still rejected in both modes.
 //
 // Media rule (bounded image/audio/PDF verticals): only user-role inlineData
 // media in the finite sets (image/png, image/jpeg, image/webp, image/gif to
 // image_url; audio/wav, audio/x-wav, audio/wave to input_audio wav and
-// audio/mpeg, audio/mp3 to mp3; application/pdf to file) bridges to Chat
+// audio/mpeg, audio/mp3 to mp3; application/pdf to file) is carried
 // with exact MIME/data preservation and safe filename handling. All other
 // well-formed media (other MIME types, model-produced media, fileData URI
 // references, FunctionResponse parts) keeps the existing diagnosed
@@ -79,21 +79,11 @@ import (
 	"strings"
 )
 
-// DecodeGeminiRequest decodes raw JSON Gemini GenerateContentRequest bytes
-// into the IR plus the planned losses. publicModel is the model from the
-// parsed request URL and stream is the method-derived mode
-// (streamGenerateContent); both are set on the Generation for the
-// destination encoder, which always adds stream_options.include_usage on
-// streams for the Chat destination. It performs no I/O.
-func DecodeGeminiRequest(raw []byte, publicModel string, stream bool, lim Limits) (*Generation, []Loss, *RouterError) {
-	return decodeGeminiRequest(raw, publicModel, stream, lim, geminiDestChat)
-}
-
 // decodeGeminiRequest validates the shared Gemini source contract once
 // and applies only the small destination policy (stopSequences handling
 // and loss wording). Source validation, errors, and losses are otherwise
 // identical for all destinations.
-func decodeGeminiRequest(raw []byte, publicModel string, stream bool, lim Limits, dest geminiDestination) (*Generation, []Loss, *RouterError) {
+func decodeGeminiRequest(raw []byte, publicModel string, stream bool, lim Limits, dest *destination) (*Generation, []Loss, *RouterError) {
 	var top map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -296,7 +286,7 @@ func decodeGeminiRequest(raw []byte, publicModel string, stream bool, lim Limits
 // and the loss channels.
 type gdecDecoder struct {
 	lim         Limits
-	dest        geminiDestination
+	dest        *destination
 	lose        func(string, string, bool)
 	loseDrop    func(string, string)
 	nextID      int
@@ -625,7 +615,7 @@ func (d *gdecDecoder) userTurn(ci int, parts []map[string]json.RawMessage) ([]Me
 			if rerr != nil {
 				return nil, rerr
 			}
-			if block != nil && (block.Kind != ContentKindAudio || d.dest == geminiDestChat) {
+			if block != nil && (block.Kind != ContentKindAudio || d.dest.audioInput) {
 				switch block.Kind {
 				case ContentKindImage:
 					if named {
@@ -639,7 +629,7 @@ func (d *gdecDecoder) userTurn(ci int, parts []map[string]json.RawMessage) ([]Me
 					if filenameFallback {
 						d.lose(path+".inlineData.displayName", "PDF display name cannot be preserved safely", false)
 					}
-					if d.dest == geminiDestAnthropic && (!named || filenameFallback) {
+					if d.dest.fileNames == fileNameOptional && (!named || filenameFallback) {
 						block.File.Filename = ""
 					}
 				}
@@ -666,7 +656,7 @@ func (d *gdecDecoder) userTurn(ci int, parts []map[string]json.RawMessage) ([]Me
 			}
 			if block == nil {
 				d.lose(path+".fileData", "media input has no reviewed bridge mapping", false)
-			} else if block = bridgeContentBlock(d.dest.content(), path+".fileData", *block, d.lose); block != nil {
+			} else if block = bridgeContentBlock(d.dest, path+".fileData", *block, d.lose); block != nil {
 				hasMedia = true
 				ordered = append(ordered, *block)
 			}
@@ -710,4 +700,9 @@ func (d *gdecDecoder) loseDataPart(path, kind string, raw json.RawMessage) *Rout
 		return &RouterError{Status: 400, Code: CodeInvalidGeneration,
 			Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", path+"."+kind)}
 	}
+}
+
+// encoderControlLoss says the destination has no such control.
+func (d *gdecDecoder) encoderControlLoss(control string) string {
+	return "the " + d.dest.name + " encoder carries no " + control + " control"
 }

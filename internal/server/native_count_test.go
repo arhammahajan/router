@@ -33,7 +33,7 @@ func TestValidCountTokensShapes(t *testing.T) {
 		{`[]`, false, 0},
 	}
 	for _, tc := range cases {
-		n, rerr := protocol.ParseTokenCount(protocol.DialectAnthropic, []byte(tc.body))
+		n, rerr := protocol.CodecFor(protocol.DialectAnthropic).ParseTokenCount([]byte(tc.body))
 		ok := rerr == nil
 		if ok != tc.ok || (ok && n != tc.n) {
 			t.Fatalf("ParseTokenCount(%q) = (%d,%v), want (%d,%v)", tc.body, n, ok, tc.n, tc.ok)

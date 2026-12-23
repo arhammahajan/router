@@ -17,7 +17,7 @@ const respCustomGrammarReq = `{"model":"m-resp","input":"Fix hello",
 	"tools":[{"type":"custom","name":"patch","description":"Apply","format":{"type":"grammar","syntax":"regex","definition":"[a-z]+"}}],
 	"tool_choice":{"type":"custom","name":"patch"}}`
 
-func mustDecodeResponsesCustom(t *testing.T, raw string, dest responsesDestination) (*Generation, []Loss) {
+func mustDecodeResponsesCustom(t *testing.T, raw string, dest Dialect) (*Generation, []Loss) {
 	t.Helper()
 	gen, losses, rerr := decodeResponsesSource([]byte(raw), DefaultLimits(), dest)
 	if rerr != nil {
@@ -27,16 +27,16 @@ func mustDecodeResponsesCustom(t *testing.T, raw string, dest responsesDestinati
 }
 
 func TestResponsesCustomDefinitionsEmulated(t *testing.T) {
-	for _, dest := range []responsesDestination{responsesDestChat, responsesDestAnthropic, responsesDestGemini} {
+	for _, dest := range []Dialect{DialectChat, DialectAnthropic, DialectGemini} {
 		gen, losses := mustDecodeResponsesCustom(t, respCustomTextReq, dest)
 		if len(gen.Tools) != 1 || !gen.Tools[0].IsCustom() {
-			t.Fatalf("dest %d custom not decoded: %+v", dest, gen.Tools)
+			t.Fatalf("dest %s custom not decoded: %+v", dest, gen.Tools)
 		}
 		if gen.Choice == nil || !gen.Choice.IsCustomChoice() || gen.Choice.Name != "patch" {
-			t.Fatalf("dest %d custom choice not decoded: %+v", dest, gen.Choice)
+			t.Fatalf("dest %s custom choice not decoded: %+v", dest, gen.Choice)
 		}
 		if gen.ToolPlan == nil || !gen.ToolPlan.IsEmulatedCustom("patch") {
-			t.Fatalf("dest %d emulation binding missing", dest)
+			t.Fatalf("dest %s emulation binding missing", dest)
 		}
 		found := false
 		for _, l := range losses {
@@ -48,14 +48,14 @@ func TestResponsesCustomDefinitionsEmulated(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("dest %d custom must report approximation even for text: %v", dest, losses)
+			t.Fatalf("dest %s custom must report approximation even for text: %v", dest, losses)
 		}
 		if _, rerr := EnforcePolicy(losses, false); rerr == nil || rerr.Code != CodeTranslationLoss {
-			t.Fatalf("dest %d strict must refuse pre-I/O: %v", dest, rerr)
+			t.Fatalf("dest %s strict must refuse pre-I/O: %v", dest, rerr)
 		}
 		kept, rerr := EnforcePolicy(losses, true)
 		if rerr != nil {
-			t.Fatalf("dest %d lossy must allow: %v", dest, rerr)
+			t.Fatalf("dest %s lossy must allow: %v", dest, rerr)
 		}
 		hdr := EncodeLosses(kept)
 		if !strings.Contains(hdr, "approximated") {
@@ -64,28 +64,28 @@ func TestResponsesCustomDefinitionsEmulated(t *testing.T) {
 		// Upstream bodies carry the single bounded emulation shape.
 		var out []byte
 		switch dest {
-		case responsesDestChat:
+		case DialectChat:
 			out, rerr = EncodeChatRequest(gen, AbsentEffort(), "up")
-		case responsesDestAnthropic:
+		case DialectAnthropic:
 			out, rerr = EncodeAnthropicRequest(gen, "up")
 		default:
 			out, rerr = EncodeGeminiRequest(gen)
 		}
 		if rerr != nil {
-			t.Fatalf("dest %d encode: %v", dest, rerr)
+			t.Fatalf("dest %s encode: %v", dest, rerr)
 		}
 		s := string(out)
 		if !strings.Contains(s, `"content"`) || !strings.Contains(s, `"patch"`) {
-			t.Fatalf("dest %d upstream must carry emulated function: %s", dest, s)
+			t.Fatalf("dest %s upstream must carry emulated function: %s", dest, s)
 		}
 		if strings.Contains(s, `"custom_tool_call"`) || strings.Contains(s, `"type":"custom"`) {
-			t.Fatalf("dest %d upstream must not carry native custom: %s", dest, s)
+			t.Fatalf("dest %s upstream must not carry native custom: %s", dest, s)
 		}
 	}
 }
 
 func TestResponsesCustomGrammarDescription(t *testing.T) {
-	gen, losses := mustDecodeResponsesCustom(t, respCustomGrammarReq, responsesDestChat)
+	gen, losses := mustDecodeResponsesCustom(t, respCustomGrammarReq, DialectChat)
 	if len(losses) == 0 {
 		t.Fatalf("grammar must still approximate: %v", losses)
 	}
@@ -114,30 +114,30 @@ func TestResponsesCustomExactInputUnicode(t *testing.T) {
 		{"type":"custom_tool_call","call_id":"call_1","name":"patch","input":` + string(rawInput) + `},
 		{"type":"custom_tool_call_output","call_id":"call_1","output":"done"}],
 		"tools":[{"type":"custom","name":"patch"}]}`
-	for _, dest := range []responsesDestination{responsesDestChat, responsesDestAnthropic, responsesDestGemini} {
+	for _, dest := range []Dialect{DialectChat, DialectAnthropic, DialectGemini} {
 		gen, losses := mustDecodeResponsesCustom(t, raw, dest)
 		if len(gen.Messages) != 2 {
-			t.Fatalf("dest %d history order lost", dest)
+			t.Fatalf("dest %s history order lost", dest)
 		}
 		tc := gen.Messages[0].ToolCalls[0]
 		if !tc.IsCustom || tc.CustomInput != input || tc.ID != "call_1" {
-			t.Fatalf("dest %d exact input not preserved: %+v", dest, tc)
+			t.Fatalf("dest %s exact input not preserved: %+v", dest, tc)
 		}
 		if len(losses) == 0 {
-			t.Fatalf("dest %d history orphan/custom must approximate", dest)
+			t.Fatalf("dest %s history orphan/custom must approximate", dest)
 		}
 		var out []byte
 		var rerr *RouterError
 		switch dest {
-		case responsesDestChat:
+		case DialectChat:
 			out, rerr = EncodeChatRequest(gen, AbsentEffort(), "up")
-		case responsesDestAnthropic:
+		case DialectAnthropic:
 			out, rerr = EncodeAnthropicRequest(gen, "up")
 		default:
 			out, rerr = EncodeGeminiRequest(gen)
 		}
 		if rerr != nil {
-			t.Fatalf("dest %d encode: %v", dest, rerr)
+			t.Fatalf("dest %s encode: %v", dest, rerr)
 		}
 		// The emulated upstream object must decode back to the exact string.
 		var body map[string]any
@@ -149,7 +149,7 @@ func TestResponsesCustomExactInputUnicode(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("dest %d unicode lost: %s", dest, out)
+			t.Fatalf("dest %s unicode lost: %s", dest, out)
 		}
 		_ = body
 	}
@@ -179,20 +179,20 @@ func TestResponsesCustomJSONRestoredAllBackends(t *testing.T) {
 	alias := "patch"
 	args, _ := json.Marshal(map[string]string{"content": "hello ✓\nworld"})
 	chat, anth, gem := respCustomUpstreamResponses(alias, string(args), "call_7")
-	for _, dest := range []responsesDestination{responsesDestChat, responsesDestAnthropic, responsesDestGemini} {
+	for _, dest := range []Dialect{DialectChat, DialectAnthropic, DialectGemini} {
 		gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, dest)
 		var out []byte
 		var rerr *RouterError
 		switch dest {
-		case responsesDestChat:
+		case DialectChat:
 			out, rerr = TranslateChatJSONToResponsesWithPlan([]byte(chat), "public", DefaultLimits(), gen.ToolPlan)
-		case responsesDestAnthropic:
+		case DialectAnthropic:
 			out, rerr = TranslateAnthropicJSONToResponsesWithPlan([]byte(anth), "public", DefaultLimits(), gen.ToolPlan)
 		default:
 			out, rerr = TranslateGeminiJSONToResponsesWithPlan([]byte(gem), "public", DefaultLimits(), gen.ToolPlan)
 		}
 		if rerr != nil {
-			t.Fatalf("dest %d restore: %v", dest, rerr)
+			t.Fatalf("dest %s restore: %v", dest, rerr)
 		}
 		var body map[string]any
 		if err := json.Unmarshal(out, &body); err != nil {
@@ -200,17 +200,17 @@ func TestResponsesCustomJSONRestoredAllBackends(t *testing.T) {
 		}
 		output := body["output"].([]any)
 		if len(output) != 1 {
-			t.Fatalf("dest %d want one restored call: %v", dest, output)
+			t.Fatalf("dest %s want one restored call: %v", dest, output)
 		}
 		call := output[0].(map[string]any)
 		if call["type"] != "custom_tool_call" || call["name"] != "patch" || call["call_id"] != "call_7" {
-			t.Fatalf("dest %d identity not restored: %v", dest, call)
+			t.Fatalf("dest %s identity not restored: %v", dest, call)
 		}
 		if call["input"] != "hello ✓\nworld" {
-			t.Fatalf("dest %d exact input not restored: %v", dest, call)
+			t.Fatalf("dest %s exact input not restored: %v", dest, call)
 		}
 		if _, hasNS := call["namespace"]; hasNS {
-			t.Fatalf("dest %d plain custom must not mint namespace: %v", dest, call)
+			t.Fatalf("dest %s plain custom must not mint namespace: %v", dest, call)
 		}
 	}
 	// Nil plan stays raw.
@@ -224,7 +224,7 @@ func TestResponsesCustomJSONRestoredAllBackends(t *testing.T) {
 }
 
 func TestResponsesCustomMalformedWrapper(t *testing.T) {
-	gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, responsesDestChat)
+	gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, DialectChat)
 	for name, args := range map[string]string{
 		"extra key":      `{"content":"hi","extra":1}`,
 		"duplicate key":  `{"content":"first","\u0063ontent":"second"}`,
@@ -257,7 +257,7 @@ func TestResponsesCustomMalformedWrapper(t *testing.T) {
 		`{"model":"m","input":[{"type":"custom_tool_call","call_id":"c1","name":"a","input":17}],"tools":[{"type":"custom","name":"a"}]}`,
 		`{"model":"m","input":[{"type":"custom_tool_call","call_id":"c1","name":"a","input":"x"},{"type":"function_call_output","call_id":"c1","output":"y"}],"tools":[{"type":"custom","name":"a"}]}`,
 	} {
-		if _, _, rerr := decodeResponsesSource([]byte(raw), DefaultLimits(), responsesDestChat); rerr == nil || rerr.Status != 400 {
+		if _, _, rerr := decodeResponsesSource([]byte(raw), DefaultLimits(), DialectChat); rerr == nil || rerr.Status != 400 {
 			t.Fatalf("malformed must 400: %s got %v", raw, rerr)
 		}
 	}
@@ -275,7 +275,7 @@ func TestResponsesCustomMalformedWrapper(t *testing.T) {
 }
 
 func TestResponsesCustomStreamRestoreOrderTruncation(t *testing.T) {
-	gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, responsesDestChat)
+	gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, DialectChat)
 	args0, _ := json.Marshal(map[string]string{"content": "first"})
 	args1 := `{"q":"second"}`
 	chunks := []string{
@@ -292,7 +292,7 @@ func TestResponsesCustomStreamRestoreOrderTruncation(t *testing.T) {
 	mixedReq := `{"model":"m","input":"hi","tools":[
 		{"type":"custom","name":"patch"},
 		{"type":"function","name":"lookup","strict":false,"parameters":{"type":"object"}}]}`
-	gen2, _ := mustDecodeResponsesCustom(t, mixedReq, responsesDestChat)
+	gen2, _ := mustDecodeResponsesCustom(t, mixedReq, DialectChat)
 	lookupArgs := `{"q":"hi"}`
 	patchArgs, _ := json.Marshal(map[string]string{"content": "xyz"})
 	mixed := []string{
@@ -372,10 +372,10 @@ func TestResponsesCustomNamespaces(t *testing.T) {
 			{"type":"custom","name":"patch","description":"Apply"},
 			{"type":"function","name":"lookup","strict":false,"parameters":{"type":"object"}}]}],
 		"tool_choice":{"type":"custom","namespace":"muse","name":"patch"}}`
-	for _, dest := range []responsesDestination{responsesDestChat, responsesDestAnthropic, responsesDestGemini} {
+	for _, dest := range []Dialect{DialectChat, DialectAnthropic, DialectGemini} {
 		gen, losses := mustDecodeResponsesCustom(t, nsReq, dest)
 		if len(gen.Tools) != 2 {
-			t.Fatalf("dest %d tools not flattened: %+v", dest, gen.Tools)
+			t.Fatalf("dest %s tools not flattened: %+v", dest, gen.Tools)
 		}
 		var alias string
 		for _, tl := range gen.Tools {
@@ -384,17 +384,17 @@ func TestResponsesCustomNamespaces(t *testing.T) {
 			}
 		}
 		if alias == "" || !strings.HasPrefix(alias, "ns_") {
-			t.Fatalf("dest %d namespaced custom must alias: %+v", dest, gen.Tools)
+			t.Fatalf("dest %s namespaced custom must alias: %+v", dest, gen.Tools)
 		}
 		if !gen.ToolPlan.IsEmulatedCustom(alias) {
-			t.Fatalf("dest %d namespaced custom must emulate", dest)
+			t.Fatalf("dest %s namespaced custom must emulate", dest)
 		}
 		if gen.Choice == nil || !gen.Choice.IsCustomChoice() || gen.Choice.Name != alias {
-			t.Fatalf("dest %d namespaced choice not flattened: %+v", dest, gen.Choice)
+			t.Fatalf("dest %s namespaced choice not flattened: %+v", dest, gen.Choice)
 		}
 		src, ok := gen.ToolPlan.SourceFor(alias)
 		if !ok || src.Namespace != "muse" || src.Name != "patch" {
-			t.Fatalf("dest %d provenance wrong: %+v", dest, src)
+			t.Fatalf("dest %s provenance wrong: %+v", dest, src)
 		}
 		found := false
 		for _, l := range losses {
@@ -403,36 +403,36 @@ func TestResponsesCustomNamespaces(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("dest %d namespaced custom must approximate: %v", dest, losses)
+			t.Fatalf("dest %s namespaced custom must approximate: %v", dest, losses)
 		}
 		var out []byte
 		var rerr *RouterError
 		switch dest {
-		case responsesDestChat:
+		case DialectChat:
 			out, rerr = EncodeChatRequest(gen, AbsentEffort(), "up")
-		case responsesDestAnthropic:
+		case DialectAnthropic:
 			out, rerr = EncodeAnthropicRequest(gen, "up")
 		default:
 			out, rerr = EncodeGeminiRequest(gen)
 		}
 		if rerr != nil {
-			t.Fatalf("dest %d encode: %v", dest, rerr)
+			t.Fatalf("dest %s encode: %v", dest, rerr)
 		}
 		if !strings.Contains(string(out), alias) || strings.Contains(string(out), `"namespace"`) {
-			t.Fatalf("dest %d upstream must carry flat alias only: %s", dest, out)
+			t.Fatalf("dest %s upstream must carry flat alias only: %s", dest, out)
 		}
 		patchArgs, _ := json.Marshal(map[string]string{"content": "ns-input"})
 		chat, anth, gem := respCustomUpstreamResponses(alias, string(patchArgs), "call_n")
 		switch dest {
-		case responsesDestChat:
+		case DialectChat:
 			out, rerr = TranslateChatJSONToResponsesWithPlan([]byte(chat), "public", DefaultLimits(), gen.ToolPlan)
-		case responsesDestAnthropic:
+		case DialectAnthropic:
 			out, rerr = TranslateAnthropicJSONToResponsesWithPlan([]byte(anth), "public", DefaultLimits(), gen.ToolPlan)
 		default:
 			out, rerr = TranslateGeminiJSONToResponsesWithPlan([]byte(gem), "public", DefaultLimits(), gen.ToolPlan)
 		}
 		if rerr != nil {
-			t.Fatalf("dest %d restore: %v", dest, rerr)
+			t.Fatalf("dest %s restore: %v", dest, rerr)
 		}
 		var body map[string]any
 		if err := json.Unmarshal(out, &body); err != nil {
@@ -440,13 +440,13 @@ func TestResponsesCustomNamespaces(t *testing.T) {
 		}
 		call := body["output"].([]any)[0].(map[string]any)
 		if call["type"] != "custom_tool_call" || call["namespace"] != "muse" || call["name"] != "patch" || call["input"] != "ns-input" {
-			t.Fatalf("dest %d namespaced restore wrong: %v", dest, call)
+			t.Fatalf("dest %s namespaced restore wrong: %v", dest, call)
 		}
 	}
 }
 
 func TestResponsesCustomGeminiArrayStream(t *testing.T) {
-	gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, responsesDestGemini)
+	gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, DialectGemini)
 	args, _ := json.Marshal(map[string]string{"content": "array-input ✓"})
 	body := `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"patch","args":` + string(args) + `,"id":"call_9"}}]},"finishReason":"STOP","index":0}],` +
 		`"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":3,"totalTokenCount":8},"modelVersion":"gemini-x"}`
@@ -478,7 +478,7 @@ func TestResponsesCustomGeminiArrayStream(t *testing.T) {
 }
 
 func TestResponsesCustomAnthropicStreamAndTextIncremental(t *testing.T) {
-	gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, responsesDestAnthropic)
+	gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, DialectAnthropic)
 	upstream :=
 		nsAFrame("message_start", `{"type":"message_start","message":{"id":"msg_9","type":"message","role":"assistant","model":"claude-x","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":1}}}`) +
 			nsAFrame("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`) +
@@ -554,7 +554,7 @@ func TestResponsesCustomNativePathUnchanged(t *testing.T) {
 }
 
 func TestResponsesCustomCompleteKeepsMixedChatCallOrder(t *testing.T) {
-	gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, responsesDestChat)
+	gen, _ := mustDecodeResponsesCustom(t, respCustomTextReq, DialectChat)
 	raw := `{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"up","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"custom_first","type":"function","function":{"name":"patch","arguments":"{\"content\":\"one\"}"}},{"id":"function_second","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
 	out, err := TranslateChatJSONToResponsesWithPlan([]byte(raw), "public", DefaultLimits(), gen.ToolPlan)
 	if err != nil {

@@ -30,110 +30,56 @@ import (
 	"unicode/utf8"
 )
 
-// contentDest names the destination dialect for content bridging.
-type contentDest int
-
-const (
-	contentDestChat contentDest = iota
-	contentDestResponses
-	contentDestAnthropic
-	contentDestGemini
-)
-
-type loseFunc = func(field, reason string, approx bool)
-
-func (d anthropicDestination) content() contentDest {
-	switch d {
-	case anthropicDestResponses:
-		return contentDestResponses
-	case anthropicDestGemini:
-		return contentDestGemini
-	default:
-		return contentDestChat
-	}
-}
-
-func (d chatDest) content() contentDest {
-	switch d {
-	case chatDestResponses:
-		return contentDestResponses
-	case chatDestGemini:
-		return contentDestGemini
-	default:
-		return contentDestAnthropic
-	}
-}
-
-func (d responsesDestination) content() contentDest {
-	switch d {
-	case responsesDestAnthropic:
-		return contentDestAnthropic
-	case responsesDestGemini:
-		return contentDestGemini
-	default:
-		return contentDestChat
-	}
-}
-
-func (d geminiDestination) content() contentDest {
-	switch d {
-	case geminiDestResponses:
-		return contentDestResponses
-	case geminiDestAnthropic:
-		return contentDestAnthropic
-	default:
-		return contentDestChat
-	}
-}
-
 // bridgeContentBlock returns the block as the destination can carry it, or
 // nil after recording why it cannot. path names the source media member.
-func bridgeContentBlock(dest contentDest, path string, b ContentBlock, lose loseFunc) *ContentBlock {
+func bridgeContentBlock(dest *destination, path string, b ContentBlock, lose loseFunc) *ContentBlock {
 	switch b.Kind {
 	case ContentKindImage:
-		if b.Image.URL != "" && dest == contentDestGemini {
-			lose(path, "remote images have no Gemini equivalent and are never fetched", false)
+		if b.Image.URL != "" && !dest.imageURL {
+			lose(path, "remote images have no "+dest.name+" equivalent and are never fetched", false)
 			return nil
 		}
 		switch d := b.Image.Detail; {
 		case d == "" || d == "auto":
 			b.Image.Detail = ""
-		case dest == contentDestResponses, dest == contentDestChat && d != "original":
-		default:
+		case !dest.carriesImageDetail(d):
 			lose(path+".detail", "image detail has no equivalent on this destination", false)
 			b.Image.Detail = ""
 		}
 	case ContentKindAudio:
-		if dest == contentDestResponses || dest == contentDestAnthropic {
+		if !dest.audioInput {
 			lose(path, "audio input has no equivalent on this destination", false)
 			return nil
 		}
 	case ContentKindFile:
-		if b.File.URL != "" && (dest == contentDestChat || dest == contentDestGemini) {
+		if b.File.URL != "" && !dest.fileURL {
 			lose(path, "remote files have no equivalent on this destination and are never fetched", false)
 			return nil
 		}
-		if dest == contentDestGemini {
+		switch dest.fileNames {
+		case fileNameUnsupported:
 			if b.File.Filename != "" {
-				lose(path+".filename", "file names have no Gemini equivalent", false)
+				lose(path+".filename", "file names have no "+dest.name+" equivalent", false)
 				b.File.Filename = ""
 			}
-		} else if dest != contentDestAnthropic && b.File.URL == "" && b.File.Filename == "" {
-			b.File.Filename = pdfDefaultFilename
+		case fileNameRequired:
+			if b.File.URL == "" && b.File.Filename == "" {
+				b.File.Filename = pdfDefaultFilename
+			}
 		}
 	}
 	return &b
 }
 
-// resultMediaMoved diagnoses media inside a tool result on Chat, whose tool
-// messages are text only, and Gemini, where only some models accept nested
-// result media: there it follows the results it belongs to.
+// resultMediaMoved diagnoses media inside a tool result where the
+// destination's results are text only (Chat) or take media on some models
+// only (Gemini): there it follows the results it belongs to.
 const resultMediaMoved = "tool result media follows the tool result as user content"
 
 // bridgeResultBlock is bridgeContentBlock for media inside a tool result.
-func bridgeResultBlock(dest contentDest, path string, b ContentBlock, lose loseFunc) *ContentBlock {
+func bridgeResultBlock(dest *destination, path string, b ContentBlock, lose loseFunc) *ContentBlock {
 	out := bridgeContentBlock(dest, path, b, lose)
-	if out != nil && (dest == contentDestChat || dest == contentDestGemini) {
+	if out != nil && !dest.resultMedia {
 		lose(path, resultMediaMoved, true)
 	}
 	return out

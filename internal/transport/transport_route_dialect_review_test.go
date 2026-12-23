@@ -210,21 +210,21 @@ func TestRdReviewCountTokensURLAndGate(t *testing.T) {
 }
 
 func TestRdReviewGeminiURLQueryAllowlist(t *testing.T) {
-	u, rerr := GeminiURL("https://up.example", "flash", "generateContent", "")
+	u, rerr := GeminiMethodURL(&config.Provider{BaseURL: "https://up.example"}, "flash", "generateContent", "")
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
 	if strings.Contains(u, "?") {
 		t.Fatalf("non-sse must carry no query: %s", u)
 	}
-	u, rerr = GeminiURL("https://up.example", "flash", "streamGenerateContent", "sse")
+	u, rerr = GeminiMethodURL(&config.Provider{BaseURL: "https://up.example"}, "flash", "streamGenerateContent", "sse")
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
 	if !strings.HasSuffix(u, "?alt=sse") {
 		t.Fatalf("sse alt must forward exactly: %s", u)
 	}
-	if _, rerr := GeminiURL("https://up.example", "../x", "generateContent", ""); rerr == nil {
+	if _, rerr := GeminiMethodURL(&config.Provider{BaseURL: "https://up.example"}, "../x", "generateContent", ""); rerr == nil {
 		t.Fatal("traversal model must fail")
 	}
 }

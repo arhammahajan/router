@@ -35,7 +35,7 @@ func nsRequest(toolChoice string) string {
 		"tool_choice":` + choice + `}`
 }
 
-func nsDecode(t *testing.T, raw string, dest responsesDestination) *Generation {
+func nsDecode(t *testing.T, raw string, dest Dialect) *Generation {
 	t.Helper()
 	gen, losses, rerr := decodeResponsesSource([]byte(raw), DefaultLimits(), dest)
 	if rerr != nil {
@@ -64,7 +64,7 @@ func TestToolPlanAliasMatchesPython(t *testing.T) {
 
 func TestToolPlanDecodeFlattensAllDialects(t *testing.T) {
 	choice := `{"type":"function","namespace":"muse","name":"lookup"}`
-	for _, dest := range []responsesDestination{responsesDestChat, responsesDestAnthropic, responsesDestGemini} {
+	for _, dest := range []Dialect{DialectChat, DialectAnthropic, DialectGemini} {
 		gen := nsDecode(t, nsRequest(choice), dest)
 		var names []string
 		for _, tl := range gen.Tools {
@@ -72,10 +72,10 @@ func TestToolPlanDecodeFlattensAllDialects(t *testing.T) {
 		}
 		joined := strings.Join(names, ",")
 		if !strings.Contains(joined, nsAliasLookup) || !strings.Contains(joined, "ping") {
-			t.Fatalf("dest %d tools not flattened: %v", dest, names)
+			t.Fatalf("dest %s tools not flattened: %v", dest, names)
 		}
 		if gen.Choice == nil || gen.Choice.Mode != "specific" || gen.Choice.Name != nsAliasLookup {
-			t.Fatalf("dest %d choice not flattened: %+v", dest, gen.Choice)
+			t.Fatalf("dest %s choice not flattened: %+v", dest, gen.Choice)
 		}
 		id, ok := gen.ToolPlan.SourceFor(nsAliasLookup)
 		if !ok || id.Namespace != "muse" || id.Name != "lookup" {
@@ -100,7 +100,7 @@ func TestToolPlanHistoryAndResultsFlatten(t *testing.T) {
 		{"type":"function_call_output","call_id":"call_1","output":"found"}],
 		"tools":[{"type":"namespace","name":"muse","tools":[
 			{"type":"function","name":"lookup","strict":false,"parameters":{"type":"object"}}]}]}`
-	gen, losses, rerr := decodeResponsesSource([]byte(raw), DefaultLimits(), responsesDestChat)
+	gen, losses, rerr := decodeResponsesSource([]byte(raw), DefaultLimits(), DialectChat)
 	if rerr != nil {
 		t.Fatalf("decode: %v", rerr)
 	}
@@ -123,7 +123,7 @@ func TestToolPlanHistoryAndResultsFlatten(t *testing.T) {
 }
 
 func TestToolPlanUpstreamBodiesCarryAlias(t *testing.T) {
-	gen := nsDecode(t, nsRequest(`{"type":"function","namespace":"muse","name":"lookup"}`), responsesDestChat)
+	gen := nsDecode(t, nsRequest(`{"type":"function","namespace":"muse","name":"lookup"}`), DialectChat)
 	chatBody, rerr := EncodeChatRequest(gen, PlannedEffort{}, "upstream-chat")
 	if rerr != nil {
 		t.Fatalf("chat encode: %v", rerr)
@@ -131,7 +131,7 @@ func TestToolPlanUpstreamBodiesCarryAlias(t *testing.T) {
 	if !strings.Contains(string(chatBody), nsAliasLookup) || strings.Contains(string(chatBody), `"namespace"`) {
 		t.Fatalf("chat upstream must carry flat alias only: %s", chatBody)
 	}
-	genA := nsDecode(t, nsRequest(`{"type":"function","namespace":"muse","name":"lookup"}`), responsesDestAnthropic)
+	genA := nsDecode(t, nsRequest(`{"type":"function","namespace":"muse","name":"lookup"}`), DialectAnthropic)
 	anthBody, rerr := EncodeAnthropicRequest(genA, "upstream-anth")
 	if rerr != nil {
 		t.Fatalf("anthropic encode: %v", rerr)
@@ -139,7 +139,7 @@ func TestToolPlanUpstreamBodiesCarryAlias(t *testing.T) {
 	if !strings.Contains(string(anthBody), nsAliasLookup) {
 		t.Fatalf("anthropic upstream must carry alias: %s", anthBody)
 	}
-	genG := nsDecode(t, nsRequest(`{"type":"function","namespace":"muse","name":"lookup"}`), responsesDestGemini)
+	genG := nsDecode(t, nsRequest(`{"type":"function","namespace":"muse","name":"lookup"}`), DialectGemini)
 	gemBody, rerr := EncodeGeminiRequest(genG)
 	if rerr != nil {
 		t.Fatalf("gemini encode: %v", rerr)
@@ -192,7 +192,7 @@ func nsCheckRestored(t *testing.T, out []byte) {
 }
 
 func TestToolPlanJSONRestoredAllBackends(t *testing.T) {
-	gen := nsDecode(t, nsRequest(`"auto"`), responsesDestChat)
+	gen := nsDecode(t, nsRequest(`"auto"`), DialectChat)
 	plan := gen.ToolPlan
 	out, rerr := TranslateChatJSONToResponsesWithPlan([]byte(nsChatCompletion(nsAliasLookup)), "public", DefaultLimits(), plan)
 	if rerr != nil {
@@ -200,14 +200,14 @@ func TestToolPlanJSONRestoredAllBackends(t *testing.T) {
 	}
 	nsCheckRestored(t, out)
 
-	genA := nsDecode(t, nsRequest(`"auto"`), responsesDestAnthropic)
+	genA := nsDecode(t, nsRequest(`"auto"`), DialectAnthropic)
 	out, rerr = TranslateAnthropicJSONToResponsesWithPlan([]byte(nsAnthropicMessage(nsAliasLookup)), "public", DefaultLimits(), genA.ToolPlan)
 	if rerr != nil {
 		t.Fatalf("anthropic json: %v", rerr)
 	}
 	nsCheckRestored(t, out)
 
-	genG := nsDecode(t, nsRequest(`"auto"`), responsesDestGemini)
+	genG := nsDecode(t, nsRequest(`"auto"`), DialectGemini)
 	out, rerr = TranslateGeminiJSONToResponsesWithPlan([]byte(nsGeminiResponse(nsAliasLookup)), "public", DefaultLimits(), genG.ToolPlan)
 	if rerr != nil {
 		t.Fatalf("gemini json: %v", rerr)
@@ -308,7 +308,7 @@ func nsAssertStreamRestored(t *testing.T, events []map[string]any) {
 }
 
 func TestToolPlanStreamRestoredChat(t *testing.T) {
-	gen := nsDecode(t, nsRequest(`"auto"`), responsesDestChat)
+	gen := nsDecode(t, nsRequest(`"auto"`), DialectChat)
 	nsAssertStreamRestored(t, nsRunChatStream(t, nsStreamChunks(nsAliasLookup), gen.ToolPlan))
 }
 
@@ -320,7 +320,7 @@ func nsAPartial(frag string) string {
 }
 
 func TestToolPlanStreamRestoredAnthropic(t *testing.T) {
-	gen := nsDecode(t, nsRequest(`"auto"`), responsesDestAnthropic)
+	gen := nsDecode(t, nsRequest(`"auto"`), DialectAnthropic)
 	upstream :=
 		nsAFrame("message_start", `{"type":"message_start","message":{"id":"msg_9","type":"message","role":"assistant","model":"claude-x","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":1}}}`) +
 			nsAFrame("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_7","name":"`+nsAliasLookup+`","input":{}}}`) +
@@ -338,7 +338,7 @@ func TestToolPlanStreamRestoredAnthropic(t *testing.T) {
 }
 
 func TestToolPlanStreamRestoredGeminiSSEAndArray(t *testing.T) {
-	gen := nsDecode(t, nsRequest(`"auto"`), responsesDestGemini)
+	gen := nsDecode(t, nsRequest(`"auto"`), DialectGemini)
 	sseBody := `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"` + nsAliasLookup + `","args":{"n":9007199254740993},"id":"call_7"}}]},"finishReason":"STOP","index":0}],` +
 		`"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":3,"totalTokenCount":8},"modelVersion":"gemini-x"}`
 	var out bytes.Buffer
@@ -357,7 +357,7 @@ func TestToolPlanStreamRestoredGeminiSSEAndArray(t *testing.T) {
 }
 
 func TestToolPlanStreamImmediacyAndTruncation(t *testing.T) {
-	gen := nsDecode(t, nsRequest(`"auto"`), responsesDestChat)
+	gen := nsDecode(t, nsRequest(`"auto"`), DialectChat)
 	// Immediacy: added event flushes before the terminal is read.
 	var in bytes.Buffer
 	for _, c := range nsStreamChunks(nsAliasLookup) {
@@ -417,21 +417,21 @@ func TestToolPlanCollisionAndUnknown(t *testing.T) {
 	colliding := `{"model":"m","input":"hi","tools":[
 		{"type":"namespace","name":"muse","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]},
 		{"type":"function","name":"` + nsAliasLookup + `","parameters":{"type":"object"}}]}`
-	if _, _, rerr := decodeResponsesSource([]byte(colliding), DefaultLimits(), responsesDestChat); rerr == nil || rerr.Status != 400 {
+	if _, _, rerr := decodeResponsesSource([]byte(colliding), DefaultLimits(), DialectChat); rerr == nil || rerr.Status != 400 {
 		t.Fatalf("alias/plain collision must be 400, got %v", rerr)
 	}
 	// Duplicate (namespace,name) twice is a conflicting tool definition.
 	dup := `{"model":"m","input":"hi","tools":[
 		{"type":"namespace","name":"muse","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]},
 		{"type":"namespace","name":"muse","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}]}`
-	if _, _, rerr := decodeResponsesSource([]byte(dup), DefaultLimits(), responsesDestChat); rerr == nil || rerr.Status != 400 {
+	if _, _, rerr := decodeResponsesSource([]byte(dup), DefaultLimits(), DialectChat); rerr == nil || rerr.Status != 400 {
 		t.Fatalf("duplicate namespaced tool must be 400, got %v", rerr)
 	}
 	// Same child name in different namespaces is admitted (distinct aliases).
 	crossDup := `{"model":"m","input":"hi","tools":[
 		{"type":"namespace","name":"muse","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]},
 		{"type":"namespace","name":"other","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}]}`
-	gen, _, rerr := decodeResponsesSource([]byte(crossDup), DefaultLimits(), responsesDestChat)
+	gen, _, rerr := decodeResponsesSource([]byte(crossDup), DefaultLimits(), DialectChat)
 	if rerr != nil {
 		t.Fatalf("cross-namespace dup children must be admitted: %v", rerr)
 	}
@@ -450,7 +450,7 @@ func TestToolPlanCollisionAndUnknown(t *testing.T) {
 		"bad schema": `{"model":"m","input":"hi","tools":[
 			{"type":"namespace","name":"muse","tools":[{"type":"function","name":"lookup","parameters":[]}]}]}`,
 	} {
-		if _, _, rerr := decodeResponsesSource([]byte(raw), DefaultLimits(), responsesDestChat); rerr == nil || rerr.Status != 400 {
+		if _, _, rerr := decodeResponsesSource([]byte(raw), DefaultLimits(), DialectChat); rerr == nil || rerr.Status != 400 {
 			t.Fatalf("%s must be strict 400, got %v", name, rerr)
 		}
 	}
@@ -459,7 +459,7 @@ func TestToolPlanCollisionAndUnknown(t *testing.T) {
 		{"type":"function_call","namespace":"muse","name":"lookup","arguments":"{}","call_id":"c1"},
 		{"type":"function_call","namespace":"muse","name":"lookup","arguments":"{}","call_id":"c1"}],
 		"tools":[{"type":"namespace","name":"muse","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}]}`
-	if _, _, rerr := decodeResponsesSource([]byte(doubleID), DefaultLimits(), responsesDestChat); rerr == nil || rerr.Status != 400 {
+	if _, _, rerr := decodeResponsesSource([]byte(doubleID), DefaultLimits(), DialectChat); rerr == nil || rerr.Status != 400 {
 		t.Fatalf("double call ids must be 400, got %v", rerr)
 	}
 }
@@ -469,7 +469,7 @@ func TestToolPlanOtherTargetsRefuseNamespace(t *testing.T) {
 	if rerr != nil {
 		t.Fatalf("decode: %v", rerr)
 	}
-	gen := nsDecode(t, nsRequest(`"auto"`), responsesDestChat)
+	gen := nsDecode(t, nsRequest(`"auto"`), DialectChat)
 	restored, rerr := gen.ToolPlan.RestoreResponse(resp, DefaultLimits())
 	if rerr != nil {
 		t.Fatalf("restore: %v", rerr)
@@ -485,7 +485,7 @@ func TestToolPlanOtherTargetsRefuseNamespace(t *testing.T) {
 }
 
 func TestToolPlanPinCopyConcurrency(t *testing.T) {
-	gen := nsDecode(t, nsRequest(`"auto"`), responsesDestChat)
+	gen := nsDecode(t, nsRequest(`"auto"`), DialectChat)
 	plan := gen.ToolPlan
 	resp, rerr := DecodeChatResponse([]byte(nsChatCompletion(nsAliasLookup)), DefaultLimits())
 	if rerr != nil {
@@ -512,7 +512,7 @@ func TestToolPlanPinCopyConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 	// Same request re-decoded pins the identical alias (deterministic).
-	gen2 := nsDecode(t, nsRequest(`"auto"`), responsesDestChat)
+	gen2 := nsDecode(t, nsRequest(`"auto"`), DialectChat)
 	if gen2.Tools[0].Name != nsAliasLookup {
 		t.Fatalf("same request must pin the same alias: %+v", gen2.Tools)
 	}

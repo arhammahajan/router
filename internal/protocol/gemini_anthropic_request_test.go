@@ -141,10 +141,11 @@ func TestGeminiStopSequencesCapAllDestinations(t *testing.T) {
 			t.Fatalf("%s: 6 stopSequences must be 400 in stream mode, got %v", name, rerr)
 		}
 	}
-	// Existing behavior for 0..5 is unchanged in every destination.
+	// Chat takes four stop sequences whatever the client dialect, so the fifth
+	// is reported rather than sent.
 	five := `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"stopSequences":["1","2","3","4","5"]}}`
-	if g, _, rerr := DecodeGeminiRequest([]byte(five), "m", false, DefaultLimits()); rerr != nil || len(g.Stop) != 5 {
-		t.Fatalf("chat 5 must stay exact: %+v %v", g, rerr)
+	if g, losses, rerr := DecodeGeminiRequest([]byte(five), "m", false, DefaultLimits()); rerr != nil || len(g.Stop) != 4 || len(losses) != 1 {
+		t.Fatalf("chat 5 must become 4 with one loss: %+v %+v %v", g, losses, rerr)
 	}
 	if _, losses, rerr := DecodeGeminiForResponses([]byte(five), "m", false, DefaultLimits()); rerr != nil || len(losses) != 1 {
 		t.Fatalf("responses 5 must stay one drop loss: %+v %v", losses, rerr)

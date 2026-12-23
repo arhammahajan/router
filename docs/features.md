@@ -125,8 +125,7 @@ or completion content):
 
 Extend the tool-plan translation layer alongside the existing Codex
 `type: "custom"` `apply_patch` emulation
-([toolplan_responses_custom.go](../internal/protocol/toolplan_responses_custom.go),
-[toolplan_chat_emu.go](../internal/protocol/toolplan_chat_emu.go)) so newer
+([toolplan_responses_custom.go](../internal/protocol/toolplan_responses_custom.go)) so newer
 Codex CLI/App multi-agent requests work on non-OpenAI destinations under `lossy`
 compatibility:
 

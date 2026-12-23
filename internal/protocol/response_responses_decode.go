@@ -961,3 +961,31 @@ func decodeResponsesOutputWithPolicy(items []json.RawMessage, lim Limits, allowP
 	}
 	return out, malformed, nil
 }
+
+// r2cValidateCreatedAt accepts integer or float unix timestamps (the official
+// sample uses 1746989954.0). Quoted strings, bools and non-finite numbers
+// fail. Shared by the complete decoder and the Responses stream decoder.
+func r2cValidateCreatedAt(raw json.RawMessage) *RouterError {
+	bad := &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned an invalid response"}
+	lit := strings.TrimSpace(string(raw))
+	if lit == "" || lit[0] == '"' || lit[0] == '\'' {
+		return bad
+	}
+	var n json.Number
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return bad
+	}
+	f, err := n.Float64()
+	if err != nil {
+		return bad
+	}
+	if f != f || f > 1e18 || f < -1e18 {
+		return bad
+	}
+	// NaN/Inf check without importing math: Float64 already rejects Inf?
+	// Guard overflow via string check.
+	if lit == "NaN" || lit == "Infinity" || lit == "-Infinity" {
+		return bad
+	}
+	return nil
+}

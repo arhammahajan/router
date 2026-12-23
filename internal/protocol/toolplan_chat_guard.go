@@ -20,10 +20,10 @@ package protocol
 // round-trip, so family mismatches fail closed instead of being
 // repaired (deliberate difference from the Python LiteLLM facade).
 
-// CheckResponsesFamilyForChat validates one decoded Responses response
+// CheckNativeCustomFamily validates one decoded Responses response
 // against the Chat request plan for the Chat destination. It is the
 // shared semantic check used by both the JSON and stream paths.
-func (p *ToolPlan) CheckResponsesFamilyForChat(resp Response) *RouterError {
+func (p *ToolPlan) CheckNativeCustomFamily(resp Response) *RouterError {
 	bad := func() *RouterError {
 		return &RouterError{Status: 502, Code: CodeUpstreamBad,
 			Msg: "Upstream response feature \"response.choices[0].message.tool_calls\" has no Chat representation"}
@@ -43,25 +43,6 @@ func (p *ToolPlan) CheckResponsesFamilyForChat(resp Response) *RouterError {
 	return nil
 }
 
-// TranslateResponsesJSONToChatWithPlan converts one Responses response
-// into Chat Completions, enforcing the Chat request plan's native custom
-// family contract after decode and before encode. A nil plan declares
-// no custom tools.
-func TranslateResponsesJSONToChatWithPlan(raw []byte, publicModel string, lim Limits, plan *ToolPlan) ([]byte, *RouterError) {
-	return TranslateResponsesJSONToChatWithPlanAndPolicy(raw, publicModel, lim, plan, false)
-}
-
-func TranslateResponsesJSONToChatWithPlanAndPolicy(raw []byte, publicModel string, lim Limits, plan *ToolPlan, allowPrivateDrop bool) ([]byte, *RouterError) {
-	resp, rerr := DecodeResponsesResponseWithPolicy(raw, lim, allowPrivateDrop)
-	if rerr != nil {
-		return nil, rerr
-	}
-	if rerr := plan.CheckResponsesFamilyForChat(resp); rerr != nil {
-		return nil, rerr
-	}
-	return EncodeChatResponse(resp, publicModel)
-}
-
 // chatCustomGuardDecoder is the shared stream stage rewriting nothing:
 // it validates BlockOpen family against the request plan. Decoders stay
 // generic; this wrapper owns the plan check.
@@ -70,10 +51,10 @@ type chatCustomGuardDecoder struct {
 	plan  *ToolPlan
 }
 
-// WrapResponsesForChat returns a StreamDecoder that validates Responses
+// WrapNativeCustomGuard returns a StreamDecoder that validates Responses
 // BlockOpen family against the Chat request plan. Close passes through
 // without extra reads.
-func (p *ToolPlan) WrapResponsesForChat(inner StreamDecoder) StreamDecoder {
+func (p *ToolPlan) WrapNativeCustomGuard(inner StreamDecoder) StreamDecoder {
 	if inner == nil {
 		return inner
 	}

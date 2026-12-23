@@ -47,7 +47,7 @@ func checkAnthropicThinking(what, typ string, b map[string]json.RawMessage) *Rou
 
 // decodeAnthropicMediaBlock decodes one image, document or search_result
 // block into ordered neutral blocks. ok is false for any other type.
-func decodeAnthropicMediaBlock(what, typ string, b map[string]json.RawMessage, lose loseFunc, lim Limits, dest contentDest) (blocks []ContentBlock, ok bool, rerr *RouterError) {
+func decodeAnthropicMediaBlock(what, typ string, b map[string]json.RawMessage, lose loseFunc, lim Limits, dest *destination) (blocks []ContentBlock, ok bool, rerr *RouterError) {
 	switch typ {
 	case "image":
 		rerr = closedMembers(what, b, "type", "source", "cache_control")
@@ -89,7 +89,7 @@ func decodeAnthropicMediaBlock(what, typ string, b map[string]json.RawMessage, l
 	return blocks, true, rerr
 }
 
-func decodeAnthropicImage(what string, b map[string]json.RawMessage, lose loseFunc, lim Limits, dest contentDest) ([]ContentBlock, *RouterError) {
+func decodeAnthropicImage(what string, b map[string]json.RawMessage, lose loseFunc, lim Limits, dest *destination) ([]ContentBlock, *RouterError) {
 	src, rerr := contentObject(what, b, "source")
 	if rerr != nil {
 		return nil, rerr
@@ -154,7 +154,7 @@ func decodeAnthropicMediaSource(path string, src map[string]json.RawMessage, kin
 	}
 }
 
-func decodeAnthropicDocument(what string, b map[string]json.RawMessage, lose loseFunc, lim Limits, dest contentDest) ([]ContentBlock, *RouterError) {
+func decodeAnthropicDocument(what string, b map[string]json.RawMessage, lose loseFunc, lim Limits, dest *destination) ([]ContentBlock, *RouterError) {
 	title, rerr := optionalString(what, b, "title")
 	if rerr != nil {
 		return nil, rerr

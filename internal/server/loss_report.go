@@ -37,23 +37,15 @@ func relaxUpstream(p *config.Provider, dialect string, res *transport.Result, re
 	return report
 }
 
-// responseSource names the response decoder of each upstream dialect.
-var responseSource = map[string]protocol.Dialect{
-	config.DialectOpenAIChat:      protocol.DialectChat,
-	config.DialectOpenAIResponses: protocol.DialectResponses,
-	config.DialectAnthropic:       protocol.DialectAnthropic,
-	config.DialectGemini:          protocol.DialectGemini,
-}
-
 func (l *lossReport) relax(dialect string, res *transport.Result, lim protocol.Limits) {
-	relaxer := protocol.NewResponseRelaxer(responseSource[dialect], lim)
+	relaxer := protocol.NewResponseRelaxer(codecDialects[dialect], lim)
 	l.relaxed = append(l.relaxed, relaxer)
 	if res.Stream == nil {
 		res.Body = relaxer.JSON(res.Body)
 		return
 	}
 	// Only Gemini answers a stream request with a JSON array; any other
-	// encoding is refused by the translated handlers before it is read.
+	// encoding is refused before it is read.
 	array := upstreamMediaType(res.Header.Get("Content-Type")) == "application/json"
 	res.Stream = relaxer.Stream(res.Stream, array)
 }

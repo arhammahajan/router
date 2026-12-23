@@ -16,6 +16,13 @@
 // refusal parts, then function_call items (former Chat decoder shape).
 package protocol
 
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+)
+
 // EncodeResponsesResponse renders a source-validated canonical Response
 // as a Responses API response object for the public model name.
 func EncodeResponsesResponse(resp Response, publicModel string) ([]byte, *RouterError) {
@@ -233,27 +240,41 @@ func responsesResponseUsage(resp Response) map[string]any {
 	}
 }
 
-// TranslateChatJSONToResponses converts one Chat Completions response
-// into a Responses API response object. Compatibility wrapper selecting
-// (Chat source decoder, Responses target encoder); it retains no pair
-// semantics of its own.
-func TranslateChatJSONToResponses(raw []byte, publicModel string, lim Limits) ([]byte, *RouterError) {
-	resp, rerr := DecodeChatResponse(raw, lim)
-	if rerr != nil {
-		return nil, rerr
-	}
-	return EncodeResponsesResponse(resp, publicModel)
+// responsesNowUnix is the created_at clock, overridable in tests.
+var responsesNowUnix = func() int64 { return time.Now().Unix() }
+
+// newResponsesID mints nondeterministic response/item IDs. Conformance
+// normalizes them. Generated item identities (fc_*) are always distinct
+// from the upstream call identity (call_id) they restore.
+func newResponsesID(prefix string) string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	return prefix + "_" + hex.EncodeToString(b[:])
 }
 
-// TranslateChatJSONToResponsesWithPolicy converts one Chat response
-// with narrow lossy compatibility policy: allowPrivateDrop drops
-// substantive reasoning_content and the known gateway usage extensions
-// (cost, opencode) at decode, false keeps the strict 502. Reasoning
-// accounting still travels to Responses natively.
-func TranslateChatJSONToResponsesWithPolicy(raw []byte, publicModel string, lim Limits, allowPrivateDrop bool) ([]byte, *RouterError) {
-	resp, rerr := DecodeChatResponseWithPolicy(raw, lim, allowPrivateDrop)
-	if rerr != nil {
-		return nil, rerr
+// renderResponsesResponse renders the Responses envelope for one terminal
+// response. usage may be nil (pre-commit events carry usage null); output
+// items carry their final content.
+func renderResponsesResponse(publicModel string, createdAt int64, status, incompleteReason string, output []any, usage map[string]any) ([]byte, *RouterError) {
+	var incomplete any
+	incomplete = nil
+	if status == "incomplete" {
+		incomplete = map[string]any{"reason": incompleteReason}
 	}
-	return EncodeResponsesResponse(resp, publicModel)
+	if output == nil {
+		output = []any{}
+	}
+	out := map[string]any{
+		"id": newResponsesID("resp"), "object": "response",
+		"created_at": createdAt, "model": publicModel,
+		"status": status, "error": nil,
+		"incomplete_details": incomplete,
+		"output":             output,
+		"usage":              usage,
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return nil, &RouterError{Status: 500, Code: "encoding_error", Msg: "failed to encode downstream response"}
+	}
+	return data, nil
 }

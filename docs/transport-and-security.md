@@ -145,7 +145,7 @@ Translation covers text, images, audio, PDFs, client tools, structured output, a
 
 ## Scope and deferred work
 
-The router implements four native paths and the twelve-bridge matrix between Chat and Anthropic, Chat and Responses, Anthropic and Responses, Chat and Gemini, Responses and Gemini, and Anthropic and Gemini. The router also counts tokens on every pair, relays the vendor APIs listed in [Relayed APIs](endpoints-and-translation.md#relayed-apis), and applies raw-listener admission.
+The router implements four native paths and translation between any two of Chat, Responses, Anthropic and Gemini. The router also counts tokens on every combination, relays the vendor APIs listed in [Relayed APIs](endpoints-and-translation.md#relayed-apis), and applies raw-listener admission.
 
 The Go daemon is the production router service. Remaining deferred work is limited to further discovery enrichment, reasoning variants, media and tool variants, broader search replacement beyond the opt-in Responses-to-Chat SearXNG binding, and the native coding-agent tool matrix.
 

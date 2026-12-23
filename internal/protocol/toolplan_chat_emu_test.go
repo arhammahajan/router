@@ -18,15 +18,15 @@ const chatEmuGrammarReq = `{"model":"m","messages":[{"role":"user","content":"pa
 	"tools":[{"type":"custom","custom":{"name":"patch","description":"Apply","format":{"type":"grammar","grammar":{"syntax":"regex","definition":"[a-z]+"}}}}],
 	"tool_choice":{"type":"custom","custom":{"name":"patch"}}}`
 
-func mustDecodeChatEmu(t *testing.T, raw string, dest chatDest) (*Generation, []Loss) {
+func mustDecodeChatEmu(t *testing.T, raw string, dest Dialect) (*Generation, []Loss) {
 	t.Helper()
 	var gen *Generation
 	var losses []Loss
 	var rerr *RouterError
 	switch dest {
-	case chatDestAnthropic:
+	case DialectAnthropic:
 		gen, losses, rerr = DecodeChatRequest([]byte(raw), DefaultLimits())
-	case chatDestGemini:
+	case DialectGemini:
 		gen, losses, rerr = DecodeChatForGemini([]byte(raw), DefaultLimits())
 	default:
 		t.Fatalf("bad dest")
@@ -38,16 +38,16 @@ func mustDecodeChatEmu(t *testing.T, raw string, dest chatDest) (*Generation, []
 }
 
 func TestChatEmuDefinitionsBothDests(t *testing.T) {
-	for _, dest := range []chatDest{chatDestAnthropic, chatDestGemini} {
+	for _, dest := range []Dialect{DialectAnthropic, DialectGemini} {
 		gen, losses := mustDecodeChatEmu(t, chatEmuTextReq, dest)
 		if len(gen.Tools) != 1 || !gen.Tools[0].IsCustom() {
-			t.Fatalf("dest %d custom not decoded: %+v", dest, gen.Tools)
+			t.Fatalf("dest %s custom not decoded: %+v", dest, gen.Tools)
 		}
 		if gen.Choice == nil || !gen.Choice.IsCustomChoice() || gen.Choice.Name != "patch" {
-			t.Fatalf("dest %d custom choice not decoded: %+v", dest, gen.Choice)
+			t.Fatalf("dest %s custom choice not decoded: %+v", dest, gen.Choice)
 		}
 		if gen.ToolPlan == nil || !gen.ToolPlan.IsEmulatedCustom("patch") {
-			t.Fatalf("dest %d emu binding missing", dest)
+			t.Fatalf("dest %s emu binding missing", dest)
 		}
 		found := false
 		for _, l := range losses {
@@ -59,39 +59,39 @@ func TestChatEmuDefinitionsBothDests(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("dest %d custom must approximate: %v", dest, losses)
+			t.Fatalf("dest %s custom must approximate: %v", dest, losses)
 		}
 		if _, rerr := EnforcePolicy(losses, false); rerr == nil || rerr.Code != CodeTranslationLoss {
-			t.Fatalf("dest %d strict must refuse pre-I/O: %v", dest, rerr)
+			t.Fatalf("dest %s strict must refuse pre-I/O: %v", dest, rerr)
 		}
 		kept, rerr := EnforcePolicy(losses, true)
 		if rerr != nil {
-			t.Fatalf("dest %d lossy must allow: %v", dest, rerr)
+			t.Fatalf("dest %s lossy must allow: %v", dest, rerr)
 		}
 		if !strings.Contains(EncodeLosses(kept), "approximated") {
-			t.Fatalf("dest %d lossy header must carry approximation", dest)
+			t.Fatalf("dest %s lossy header must carry approximation", dest)
 		}
 		var out []byte
-		if dest == chatDestAnthropic {
+		if dest == DialectAnthropic {
 			out, rerr = EncodeAnthropicRequest(gen, "up")
 		} else {
 			out, rerr = EncodeGeminiRequest(gen)
 		}
 		if rerr != nil {
-			t.Fatalf("dest %d encode: %v", dest, rerr)
+			t.Fatalf("dest %s encode: %v", dest, rerr)
 		}
 		s := string(out)
 		if !strings.Contains(s, `"content"`) || !strings.Contains(s, `"patch"`) {
-			t.Fatalf("dest %d upstream must carry emulated function: %s", dest, s)
+			t.Fatalf("dest %s upstream must carry emulated function: %s", dest, s)
 		}
 		if strings.Contains(s, `"custom_tool_call"`) || strings.Contains(s, `"type":"custom"`) {
-			t.Fatalf("dest %d upstream must not carry native custom: %s", dest, s)
+			t.Fatalf("dest %s upstream must not carry native custom: %s", dest, s)
 		}
 	}
 }
 
 func TestChatEmuGrammarAsInstructions(t *testing.T) {
-	gen, losses := mustDecodeChatEmu(t, chatEmuGrammarReq, chatDestAnthropic)
+	gen, losses := mustDecodeChatEmu(t, chatEmuGrammarReq, DialectAnthropic)
 	if len(losses) == 0 {
 		t.Fatalf("grammar must still approximate: %v", losses)
 	}
@@ -106,7 +106,7 @@ func TestChatEmuGrammarAsInstructions(t *testing.T) {
 	if !strings.Contains(s, "Return content following this regex grammar:") || !strings.Contains(s, "[a-z]+") {
 		t.Fatalf("grammar must travel as instructions text: %s", s)
 	}
-	genG, _ := mustDecodeChatEmu(t, chatEmuGrammarReq, chatDestGemini)
+	genG, _ := mustDecodeChatEmu(t, chatEmuGrammarReq, DialectGemini)
 	outG, rerr := EncodeGeminiRequest(genG)
 	if rerr != nil {
 		t.Fatalf("gemini encode: %v", rerr)
@@ -121,30 +121,30 @@ func TestChatEmuChoiceFamily(t *testing.T) {
 	bad := `{"model":"m","messages":[{"role":"user","content":"hi"}],
 		"tools":[{"type":"custom","custom":{"name":"patch"}}],
 		"tool_choice":{"type":"function","function":{"name":"patch"}}}`
-	for _, dest := range []chatDest{chatDestAnthropic, chatDestGemini} {
+	for _, dest := range []Dialect{DialectAnthropic, DialectGemini} {
 		var rerr *RouterError
-		if dest == chatDestAnthropic {
+		if dest == DialectAnthropic {
 			_, _, rerr = DecodeChatRequest([]byte(bad), DefaultLimits())
 		} else {
 			_, _, rerr = DecodeChatForGemini([]byte(bad), DefaultLimits())
 		}
 		if rerr == nil || rerr.Status != 400 {
-			t.Fatalf("dest %d choice family mismatch must 400, got %v", dest, rerr)
+			t.Fatalf("dest %s choice family mismatch must 400, got %v", dest, rerr)
 		}
 	}
 	// Custom choice naming a function tool must refuse.
 	bad2 := `{"model":"m","messages":[{"role":"user","content":"hi"}],
 		"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}],
 		"tool_choice":{"type":"custom","custom":{"name":"lookup"}}}`
-	for _, dest := range []chatDest{chatDestAnthropic, chatDestGemini} {
+	for _, dest := range []Dialect{DialectAnthropic, DialectGemini} {
 		var rerr *RouterError
-		if dest == chatDestAnthropic {
+		if dest == DialectAnthropic {
 			_, _, rerr = DecodeChatRequest([]byte(bad2), DefaultLimits())
 		} else {
 			_, _, rerr = DecodeChatForGemini([]byte(bad2), DefaultLimits())
 		}
 		if rerr == nil || rerr.Status != 400 {
-			t.Fatalf("dest %d choice family mismatch must 400, got %v", dest, rerr)
+			t.Fatalf("dest %s choice family mismatch must 400, got %v", dest, rerr)
 		}
 	}
 	// Unknown choice must refuse.
@@ -166,14 +166,14 @@ func TestChatEmuHistoryExactAndOrphan(t *testing.T) {
 		{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"custom","custom":{"name":"patch","input":` + string(rawInput) + `}}]},
 		{"role":"tool","tool_call_id":"call_1","content":"applied"}],
 		"tools":[{"type":"custom","custom":{"name":"patch"}}]}`
-	for _, dest := range []chatDest{chatDestAnthropic, chatDestGemini} {
+	for _, dest := range []Dialect{DialectAnthropic, DialectGemini} {
 		gen, _ := mustDecodeChatEmu(t, raw, dest)
 		if len(gen.Messages) != 2 {
-			t.Fatalf("dest %d history order lost", dest)
+			t.Fatalf("dest %s history order lost", dest)
 		}
 		tc := gen.Messages[0].ToolCalls[0]
 		if !tc.IsCustom || tc.CustomInput != input || tc.ID != "call_1" {
-			t.Fatalf("dest %d exact input not preserved: %+v", dest, tc)
+			t.Fatalf("dest %s exact input not preserved: %+v", dest, tc)
 		}
 	}
 	// Orphan history without a definition is admitted with its own binding + loss.
@@ -181,10 +181,10 @@ func TestChatEmuHistoryExactAndOrphan(t *testing.T) {
 		{"role":"user","content":"hi"},
 		{"role":"assistant","tool_calls":[{"id":"c1","type":"custom","custom":{"name":"ghost","input":"x"}}]},
 		{"role":"tool","tool_call_id":"c1","content":"ok"}]}`
-	for _, dest := range []chatDest{chatDestAnthropic, chatDestGemini} {
+	for _, dest := range []Dialect{DialectAnthropic, DialectGemini} {
 		gen, losses := mustDecodeChatEmu(t, orphan, dest)
 		if gen.ToolPlan == nil || !gen.ToolPlan.IsEmulatedCustom("ghost") {
-			t.Fatalf("dest %d orphan must mint emu binding", dest)
+			t.Fatalf("dest %s orphan must mint emu binding", dest)
 		}
 		found := false
 		for _, l := range losses {
@@ -193,7 +193,7 @@ func TestChatEmuHistoryExactAndOrphan(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("dest %d orphan must approximate: %v", dest, losses)
+			t.Fatalf("dest %s orphan must approximate: %v", dest, losses)
 		}
 	}
 	// Family conflicts fail closed.
@@ -228,22 +228,22 @@ func chatEmuUpstream(alias, call string, args string) (string, string) {
 
 func TestChatEmuJSONRestored(t *testing.T) {
 	args, _ := json.Marshal(map[string]string{"content": "hello ✓\nworld"})
-	for _, dest := range []chatDest{chatDestAnthropic, chatDestGemini} {
+	for _, dest := range []Dialect{DialectAnthropic, DialectGemini} {
 		gen, _ := mustDecodeChatEmu(t, chatEmuTextReq, dest)
 		anth, gem := chatEmuUpstream("patch", "call_7", string(args))
 		raw := anth
-		if dest == chatDestGemini {
+		if dest == DialectGemini {
 			raw = gem
 		}
 		var out []byte
 		var rerr *RouterError
-		if dest == chatDestAnthropic {
+		if dest == DialectAnthropic {
 			out, rerr = TranslateAnthropicJSONToChatWithPlan([]byte(raw), "public", DefaultLimits(), gen.ToolPlan)
 		} else {
 			out, rerr = TranslateGeminiJSONToChatWithPlan([]byte(raw), "public", DefaultLimits(), gen.ToolPlan)
 		}
 		if rerr != nil {
-			t.Fatalf("dest %d restore: %v", dest, rerr)
+			t.Fatalf("dest %s restore: %v", dest, rerr)
 		}
 		var body map[string]any
 		if err := json.Unmarshal(out, &body); err != nil {
@@ -252,15 +252,15 @@ func TestChatEmuJSONRestored(t *testing.T) {
 		msg := body["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)
 		calls := msg["tool_calls"].([]any)
 		if len(calls) != 1 {
-			t.Fatalf("dest %d want one restored call: %v", dest, calls)
+			t.Fatalf("dest %s want one restored call: %v", dest, calls)
 		}
 		call := calls[0].(map[string]any)
 		if call["type"] != "custom" || call["id"] != "call_7" {
-			t.Fatalf("dest %d identity not restored: %v", dest, call)
+			t.Fatalf("dest %s identity not restored: %v", dest, call)
 		}
 		custom := call["custom"].(map[string]any)
 		if custom["name"] != "patch" || custom["input"] != "hello ✓\nworld" {
-			t.Fatalf("dest %d exact input not restored: %v", dest, custom)
+			t.Fatalf("dest %s exact input not restored: %v", dest, custom)
 		}
 	}
 	// Nil plan stays raw (function passthrough).
@@ -275,7 +275,7 @@ func TestChatEmuJSONRestored(t *testing.T) {
 }
 
 func TestChatEmuMalformedWrappersFailClosed(t *testing.T) {
-	gen, _ := mustDecodeChatEmu(t, chatEmuTextReq, chatDestAnthropic)
+	gen, _ := mustDecodeChatEmu(t, chatEmuTextReq, DialectAnthropic)
 	quote := func(s string) string {
 		q, _ := json.Marshal(s)
 		return string(q)
@@ -300,7 +300,7 @@ func TestChatEmuMalformedWrappersFailClosed(t *testing.T) {
 			t.Fatalf("%s must refuse 502, got %v", name, rerr)
 		}
 	}
-	genG, _ := mustDecodeChatEmu(t, chatEmuTextReq, chatDestGemini)
+	genG, _ := mustDecodeChatEmu(t, chatEmuTextReq, DialectGemini)
 	for name, args := range map[string]string{
 		"extra key":  `{"content":"hi","extra":1}`,
 		"non-string": `{"content":17}`,
@@ -351,7 +351,7 @@ func runGeminiToChatStream(t *testing.T, sse string, plan *ToolPlan) (string, *R
 }
 
 func TestChatEmuStreamAnthropicOrderIncremental(t *testing.T) {
-	gen, _ := mustDecodeChatEmu(t, chatEmuTextReq, chatDestAnthropic)
+	gen, _ := mustDecodeChatEmu(t, chatEmuTextReq, DialectAnthropic)
 	upstream :=
 		nsAFrame("message_start", `{"type":"message_start","message":{"id":"msg_9","type":"message","role":"assistant","model":"claude-x","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":1}}}`) +
 			nsAFrame("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`) +
@@ -393,7 +393,7 @@ func TestChatEmuStreamAnthropicOrderIncremental(t *testing.T) {
 }
 
 func TestChatEmuStreamGeminiSSEAndArray(t *testing.T) {
-	gen, _ := mustDecodeChatEmu(t, chatEmuTextReq, chatDestGemini)
+	gen, _ := mustDecodeChatEmu(t, chatEmuTextReq, DialectGemini)
 	args, _ := json.Marshal(map[string]string{"content": "array-input ✓"})
 	sseBody := `{"candidates":[{"content":{"role":"model","parts":[{"text":"hi "},{"functionCall":{"name":"patch","args":` + string(args) + `,"id":"call_9"}}]},"finishReason":"STOP","index":0}],` +
 		`"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":3,"totalTokenCount":8},"modelVersion":"gemini-x"}`

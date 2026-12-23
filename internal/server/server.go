@@ -18,7 +18,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
@@ -798,7 +797,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) dispatchChatTarget(w http.ResponseWriter, r *http.Request, model *config.Model, provider *config.Provider, body []byte, compatHdr http.Header, chatCompatToken string, snap *router.Snapshot) int {
 	dest := provider.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
-	translated := dest != config.DialectOpenAIChat
+	translated, rerr := needsTranslation(config.DialectOpenAIChat, dest)
+	if rerr != nil {
+		s.writeChatError(w, *rerr)
+		return rerr.Status
+	}
 	sess, effBody, serr := prepareSession(provider, compatHdr, body, translated, router.NoCompatFallback())
 	if serr != nil {
 		s.writeChatError(w, *serr)
@@ -806,12 +809,6 @@ func (s *Server) dispatchChatTarget(w http.ResponseWriter, r *http.Request, mode
 	}
 	sess = applyChatCompatSessionSource(sess, chatCompatToken)
 	s.observeSession(r.Context(), provider.Name, sess)
-	if dest != config.DialectOpenAIChat && dest != config.DialectAnthropic &&
-		dest != config.DialectOpenAIResponses && dest != config.DialectGemini {
-		s.writeChatError(w, protocol.RouterError{Status: 400, Code: "unsupported_route",
-			Msg: fmt.Sprintf("Upstream dialect %q is not implemented in this build; use a same-protocol route", dest)})
-		return 400
-	}
 	effBody, vfApplied, vfErr := s.applyVisionFallback(r.Context(), config.DialectOpenAIChat, snap, model, provider, effBody)
 	if vfErr != nil {
 		s.writeChatError(w, *vfErr)
@@ -822,16 +819,11 @@ func (s *Server) dispatchChatTarget(w http.ResponseWriter, r *http.Request, mode
 	}
 	r2 := r.Clone(r.Context())
 	r2.Header = compatHdr
-	if dest == config.DialectOpenAIChat {
-		return s.serveNative(w, r2, provider, model, effBody, sess, snap)
+	if translated {
+		return s.serveTranslated(w, r2, translation{ingress: config.DialectOpenAIChat, dest: dest,
+			prov: provider, model: model, body: effBody, sess: sess, snap: snap})
 	}
-	if dest == config.DialectAnthropic {
-		return s.serveTranslated(w, r2, provider, model, effBody, sess, snap)
-	}
-	if dest == config.DialectOpenAIResponses {
-		return s.serveChatToResponses(w, r2, provider, model, effBody, sess, snap)
-	}
-	return s.serveChatToGemini(w, r2, provider, model, effBody, sess, snap)
+	return s.serveNative(w, r2, provider, model, effBody, sess, snap)
 }
 
 // serveNative forwards a Chat request to an openai-chat upstream, preserving
@@ -1055,134 +1047,6 @@ func (s *Server) copyNativeStream(w http.ResponseWriter, r *http.Request, res *t
 		default:
 		}
 	}
-}
-
-// serveTranslated decodes Chat, plans reasoning and losses, encodes Anthropic,
-// dispatches under the absolute deadline and translates the response.
-func (s *Server) serveTranslated(w http.ResponseWriter, r *http.Request, p *config.Provider,
-	model *config.Model, body []byte, sess router.Session, snap *router.Snapshot) int {
-	lim := protocol.DefaultLimits()
-	gen, losses, rerr := protocol.DecodeChatRequest(body, lim)
-	if rerr != nil {
-		s.writeChatError(w, *rerr)
-		return rerr.Status
-	}
-	dest := p.ResolveDialect(config.DialectOpenAIChat, model.Dialect)
-	contract := snap.RequestCapability(model, p)
-	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
-	// Translated Anthropic destination: client intent and route/provider
-	// defaults/force are planned through the shared Anthropic policy.
-	caps := capability.ReasoningFor(contract)
-	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, protocol.OrdinaryAnthropicRoute(gen.MaxTokens, p.IsLossy()))
-	losses = append(losses, planLosses...)
-	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
-	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
-	if rerr != nil {
-		s.writeChatError(w, *rerr)
-		return rerr.Status
-	}
-	observeRequestParams(r.Context(), report)
-	upstreamBody, cacheHint, rerr := protocol.EncodeAnthropicRequestWithOptions(gen, planned, model.Upstream, promptCacheOptions(p, model, snap))
-	if rerr != nil {
-		s.writeChatError(w, *rerr)
-		return rerr.Status
-	}
-	observePromptCacheHint(r.Context(), cacheHint)
-	url, rerr := transport.GenerationEndpoint(p, dest)
-	if rerr != nil {
-		s.writeChatError(w, *rerr)
-		return rerr.Status
-	}
-	headers := transport.OutboundHeaders(r.Header, p, "chat", dest, sess.ID, sess.Has)
-	// r.Context already carries the absolute handler deadline established in
-	// handleChat, so preparation time counts against the same budget.
-	res, rerr := s.up.Do(r.Context(), p, s.cfg.Retry, url, headers, upstreamBody, gen.Stream, s.cfg.Server.MaxBodyBytes)
-	if rerr != nil {
-		if res != nil && res.Failed {
-			forwardRetryHints(w, res.Header)
-			rerr = upstreamErrorDetail(res)
-		}
-		s.writeChatError(w, *rerr)
-		return rerr.Status
-	}
-	defer func() {
-		if res.Stream != nil {
-			res.Stream.Close()
-		}
-	}()
-	anthPolicy := protocol.AnthropicResponsePolicy{
-		AllowGatewayBillingDrop: p.IsLossy(),
-		// Private thinking/redacted_thinking blocks have no Chat wire
-		// representation; treat them as a declared, non-lossy omission on
-		// translated Anthropic responses so strict routes can enable thinking.
-		AllowPrivateReasoningDrop: true,
-	}
-	loss := relaxUpstream(p, dest, res, kept, lim)
-	defer loss.trailer(w)
-	if !gen.Stream {
-		translated, rerr := protocol.TranslateAnthropicJSONToChatWithPlanAndOptions(res.Body, model.Name, lim, gen.ToolPlan, anthPolicy)
-		if rerr != nil {
-			s.writeChatError(w, *rerr)
-			return rerr.Status
-		}
-		forwardRetryHints(w, res.Header)
-		w.Header().Set("Content-Type", "application/json")
-		loss.set(w)
-		s.writeJSON(w, 200, translated)
-		return 200
-	}
-	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
-	rc := http.NewResponseController(w)
-	if timeout > 0 {
-		defer rc.SetWriteDeadline(time.Time{})
-	}
-	committer := &chatDownstreamCommitter{
-		w: w, rc: rc, timeout: timeout,
-		loss: loss, retryHeader: res.Header,
-		probe: telemetry.ProbeFromContext(r.Context()),
-	}
-	tracker := &anthropicStreamReadTracker{src: res.Stream}
-	flushFailed := false
-	tr := &protocol.SSETranslator{PublicModel: model.Name,
-		IncludeUsage: gen.StreamIncludeUsage, Limits: lim, Plan: gen.ToolPlan,
-		AllowGatewayBillingDrop:   anthPolicy.AllowGatewayBillingDrop,
-		AllowPrivateReasoningDrop: anthPolicy.AllowPrivateReasoningDrop}
-	if rerr := tr.Translate(tracker, committer, func() {
-		if err := rc.Flush(); err != nil {
-			// Sticky downstream failure: mark the writer failed so the
-			// next chunk fails fast, and close the upstream stream now
-			// so a blocked upstream Read unblocks instead of waiting
-			// for the provider deadline. Synchronous: no goroutine.
-			flushFailed = true
-			committer.failed = true
-			tracker.Close()
-		} else if timeout > 0 {
-			rc.SetWriteDeadline(time.Now().Add(timeout))
-		}
-	}); rerr != nil || flushFailed || committer.failed {
-		observeStreamFailure(r.Context(), tracker, rerr, flushFailed || committer.failed)
-		if !committer.committed {
-			tracker.Close()
-			if terr, ok := precommitStreamTimeoutError(tracker, r.Context()); ok {
-				s.writeChatError(w, terr)
-				return terr.Status
-			}
-			// Preserve existing Chat<-Anthropic contract: ordinary truncated
-			// streams commit HTTP 200 without any synthetic success marker.
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.Header().Set("Cache-Control", "no-cache")
-			loss.set(w)
-			forwardRetryHints(w, res.Header)
-			w.WriteHeader(200)
-			return 200
-		}
-		// Headers are committed (or the downstream write failed):
-		// terminate without a synthetic success marker. The client sees
-		// a truncated stream, never a fake finish. Cancel upstream work.
-		tracker.Close()
-		return 200
-	}
-	return 200
 }
 
 // forwardRetryHints copies only retry/rate-limit hints to the downstream

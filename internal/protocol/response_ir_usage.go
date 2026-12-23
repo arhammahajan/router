@@ -182,9 +182,6 @@ func (u ResponseUsage) WithCache(creation, read *int) (ResponseUsage, *RouterErr
 			return ResponseUsage{}, bad
 		}
 		// Disjoint-portion sources must fit together inside the total.
-		// Proven by anthropic_to_chat.go prompt() (input+creation+read
-		// with overflow checks) and responses_to_anthropic_json.go
-		// r2aParseUsage (cacheWrite > input-cacheRead fails).
 		if u.Provenance.Source == DialectAnthropic || u.Provenance.Source == DialectResponses {
 			if *creation+*read > *u.Prompt {
 				return ResponseUsage{}, bad

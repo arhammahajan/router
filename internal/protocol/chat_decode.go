@@ -1,6 +1,6 @@
 // Chat ingress decoding: closed, typed validation of a Chat Completions
 // request into the semantic IR. Unknown fields are validation errors, never
-// silent accepts. Known fields without a milestone-2 bridge mapping become
+// silent accepts. Known fields the destination cannot carry become
 // Loss records for the strict/lossy policy — but only when they are
 // well-formed: malformed types/values and unknown nested members are
 // validation errors in both modes, before any upstream I/O.
@@ -29,52 +29,11 @@ import (
 // are what can grow, so the bound keeps the header and error text finite.
 const maxLossRecords = 64
 
-// DecodeChatRequest decodes raw JSON Chat request bytes into the IR plus the
-// planned losses. It performs no I/O.
-func DecodeChatRequest(raw []byte, lim Limits) (*Generation, []Loss, *RouterError) {
-	return decodeChatSource(raw, lim, chatSourcePolicy{
-		dest:         chatDestAnthropic,
-		validateLoss: validateLossField,
-	})
-}
-
-// chatDest selects the destination contract for the shared Chat source
-// validator. The three Chat ingress entrypoints share one source contract
-// and differ only where the destination wire contract differs.
-type chatDest int
-
-const (
-	// chatDestAnthropic targets the Anthropic bridge (DecodeChatRequest).
-	chatDestAnthropic chatDest = iota
-	// chatDestResponses targets the Responses bridge.
-	chatDestResponses
-	// chatDestGemini targets the Gemini bridge.
-	chatDestGemini
-)
-
-// chatSourcePolicy is the typed destination policy for decodeChatSource:
-// one private Chat source validator plus per-destination hooks, so the
-// ~400-line top-level decode is written once instead of three times.
-// Wrappers preserve the public Decode* APIs and their exact loss and
-// error behavior; no serialize/decode intermediate is involved.
-type chatSourcePolicy struct {
-	dest chatDest
-	// validateLoss validates a known-but-unbridged top-level field for
-	// the destination. The Anthropic and Responses validators differ
-	// observably (quoted numerics, audio/prediction shapes), so each
-	// destination keeps its own function rather than a merged one.
-	validateLoss func(key string, raw json.RawMessage, lose func(string, string)) *RouterError
-	// storeLossReason diagnoses an explicit store:true for destinations
-	// without stored state. Unused for the Anthropic destination, which
-	// routes store through validateLoss instead.
-	storeLossReason string
-}
-
-// decodeChatSource validates a Chat Completions request body into the IR
-// under the destination policy. Malformed known fields and unknown nested
+// decodeChatRequest validates a Chat Completions request body into the IR
+// for one destination profile. Malformed known fields and unknown nested
 // members are validation errors in both modes; well-formed known fields
 // without a reviewed destination mapping become diagnosed losses.
-func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation, []Loss, *RouterError) {
+func decodeChatRequest(raw []byte, lim Limits, dest *destination) (*Generation, []Loss, *RouterError) {
 	var top map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -139,8 +98,8 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 				}
 				continue
 			}
-			if key == "store" && pol.dest != chatDestAnthropic {
-				// Destinations without stored state: explicit false
+			if key == "store" {
+				// Translated requests are stateless: explicit false
 				// matches exactly; true would change the request and is
 				// a diagnosed loss. Malformed is 400.
 				rawS := top[key]
@@ -153,7 +112,7 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 						Msg: "'store' must be bool"}
 				}
 				if b {
-					loseDrop("store", pol.storeLossReason)
+					loseDrop("store", "translated requests carry no stored state")
 				}
 				continue
 			}
@@ -175,7 +134,7 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 					cfrEffortLevel = &v
 					continue
 				}
-				if key == "prompt_cache_key" && pol.dest == chatDestResponses {
+				if key == "prompt_cache_key" && dest.promptCacheKey {
 					var s string
 					if err := json.Unmarshal(top[key], &s); err != nil || s == "" {
 						return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
@@ -185,15 +144,15 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 					continue
 				}
 				if isChatSetting(key) {
-					if rerr := pol.validateLoss(key, top[key], func(string, string) {}); rerr != nil {
+					if rerr := validateChatLossField(key, top[key], func(string, string) {}); rerr != nil {
 						return nil, nil, rerr
 					}
-					if rerr := g.carryChatSetting(key, top[key], pol.dest.content(), lose, lim); rerr != nil {
+					if rerr := g.carryChatSetting(key, top[key], dest, lose, lim); rerr != nil {
 						return nil, nil, rerr
 					}
 					continue
 				}
-				if rerr := pol.validateLoss(key, top[key], loseDrop); rerr != nil {
+				if rerr := validateChatLossField(key, top[key], loseDrop); rerr != nil {
 					return nil, nil, rerr
 				}
 				continue
@@ -208,41 +167,11 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 		if !ok || isNull(raw) {
 			return nil, nil
 		}
-		if pol.dest != chatDestAnthropic {
-			// Reject quoted numerics: encoding/json coerces some quoted
-			// values into json.Number, so check the literal first. The
-			// Anthropic entrypoint predates this guard and keeps its
-			// historical behavior verbatim.
-			lit := strings.TrimSpace(string(raw))
-			if lit == "" {
-				return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: fmt.Sprintf("'%s' must be a number", key)}
-			}
-			if lit[0] == '"' || lit[0] == '\'' {
-				return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: fmt.Sprintf("'%s' must be a number", key)}
-			}
-			if lit[0] != '-' && lit[0] != '+' && (lit[0] < '0' || lit[0] > '9') && lit[0] != '.' {
-				return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: fmt.Sprintf("'%s' must be a number", key)}
-			}
-		}
-		if pol.dest == chatDestAnthropic {
-			var n json.Number
-			if err := json.Unmarshal(raw, &n); err != nil {
-				return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: fmt.Sprintf("'%s' must be a number", key)}
-			}
-			f, err := n.Float64()
-			if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-				return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: "'body' must contain finite JSON numbers"}
-			}
-			if f < min || f > max {
-				return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
-					Msg: fmt.Sprintf("'%s' is outside the supported numeric range", key)}
-			}
-			return &f, nil
+		// encoding/json coerces some quoted values into json.Number, so check
+		// the literal first.
+		if lit := bytes.TrimSpace(raw); len(lit) == 0 || lit[0] == '"' {
+			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
+				Msg: fmt.Sprintf("'%s' must be a number", key)}
 		}
 		f, rerr := jsonFinite(raw, fmt.Sprintf("'%s' must be a number", key))
 		if rerr != nil {
@@ -269,13 +198,11 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 		return &v, nil
 	}
 	var rerr *RouterError
-	if g.Temperature, rerr = num("temperature", 0, 2); rerr != nil {
+	temperature, rerr := num("temperature", 0, 2)
+	if rerr != nil {
 		return nil, nil, rerr
 	}
-	if pol.dest == chatDestAnthropic && g.Temperature != nil && *g.Temperature > 1 {
-		loseDrop("temperature", "temperature above 1 has no Anthropic representation")
-		g.Temperature = nil
-	}
+	g.carryTemperature(temperature, "temperature", dest, lose)
 	if g.TopP, rerr = num("top_p", 0, 1); rerr != nil {
 		return nil, nil, rerr
 	}
@@ -306,15 +233,12 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 		}
 	}
 
-	// stop: string or array of strings. The Anthropic destination preserves
-	// it; Responses has no stop-sequence contract in the reviewed scope
-	// (well-formed values are a diagnosed loss); Gemini maps it onto
-	// generationConfig.stopSequences, which holds at most 5 entries: a
-	// longer list is cut and diagnosed.
+	// stop: string or array of strings.
 	if rawStop, ok := top["stop"]; ok && !isNull(rawStop) {
+		var stops []string
 		var single string
 		if err := json.Unmarshal(rawStop, &single); err == nil {
-			g.Stop = []string{single}
+			stops = []string{single}
 		} else {
 			var arr []json.RawMessage
 			if err := json.Unmarshal(rawStop, &arr); err != nil {
@@ -327,21 +251,10 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 						Msg: "'stop' must be a string or array of strings"}
 				}
-				g.Stop = append(g.Stop, s)
+				stops = append(stops, s)
 			}
 		}
-		switch pol.dest {
-		case chatDestResponses:
-			g.Stop = nil
-			loseDrop("stop", "no reviewed bridge mapping")
-		case chatDestGemini:
-			if len(g.Stop) > 5 {
-				lose("stop", "Gemini stopSequences supports at most 5 entries", true)
-				g.Stop = g.Stop[:5]
-			}
-		case chatDestAnthropic:
-			// Preserved exactly.
-		}
+		g.carryStops(stops, "stop", dest, lose)
 	}
 
 	// stream_options: only include_usage is bridged; include_obfuscation is
@@ -404,7 +317,7 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 				return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
 					Msg: "Unsupported or invalid extra_body generation extension"}
 			}
-			if !g.carryTopK(int(i), pol.dest.content()) {
+			if !g.carryTopK(int(i), dest) {
 				loseDrop(path, "no reviewed bridge mapping")
 			}
 		case "min_p", "repetition_penalty":
@@ -439,7 +352,7 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 		return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 			Msg: "'messages' must be an array"}
 	}
-	msgs, rerr := decodeChatMessages(rawMsgs, lose, lim, pol.dest)
+	msgs, rerr := decodeChatMessages(rawMsgs, lose, lim, dest)
 	if rerr != nil {
 		return nil, nil, rerr
 	}
@@ -461,7 +374,7 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 			if rerr != nil {
 				return nil, nil, rerr
 			}
-			carryStrictTool(def, fmt.Sprintf("tools[%d].function.strict", i), pol.dest.content(), true, lose)
+			carryStrictTool(def, fmt.Sprintf("tools[%d].function.strict", i), dest, true, lose)
 			if names[def.Name] {
 				return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 					Msg: fmt.Sprintf("'tools[%d].function.name' conflicts with another tool definition", i)}
@@ -477,23 +390,23 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 
 	// tool_choice.
 	if rawTC, ok := top["tool_choice"]; ok && !isNull(rawTC) {
-		choice, rerr := decodeChatToolChoiceForDest(rawTC, pol.dest)
+		choice, rerr := decodeChatToolChoice(rawTC)
 		if rerr != nil {
 			return nil, nil, rerr
 		}
 		g.Choice = choice
 	}
 
-	// parallel_tool_calls: explicit bool; null means absent. Gemini has no
-	// parallel-disable mapping in the reviewed contract: false is a
-	// diagnosed loss, true (or omitted) is exact.
+	// parallel_tool_calls: explicit bool; null means absent. Where
+	// the destination cannot disable parallel calls, false is a diagnosed
+	// loss; true (or omitted) is exact.
 	if rawPTC, ok := top["parallel_tool_calls"]; ok && !isNull(rawPTC) {
 		var b bool
 		if err := json.Unmarshal(rawPTC, &b); err != nil {
 			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 				Msg: "'parallel_tool_calls' must be bool"}
 		}
-		if pol.dest == chatDestGemini && !b {
+		if !dest.parallelControl && !b {
 			loseDrop("parallel_tool_calls", "no reviewed bridge mapping")
 		} else {
 			g.ParallelToolCalls = &b
@@ -563,7 +476,7 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 	// history identities for the request-scoped plan. Native custom is
 	// exact (no loss); history orphans without a current definition are
 	// admitted with their own binding, mirroring the Python flattener.
-	if pol.dest == chatDestResponses {
+	if dest.nativeCustomTools {
 		builder := NewToolPlanBuilder(nil)
 		for i, t := range g.Tools {
 			if t.IsCustom() {
@@ -586,7 +499,7 @@ func decodeChatSource(raw []byte, lim Limits, pol chatSourcePolicy) (*Generation
 	// approximation diagnostic so strict policy refuses pre-I/O; the
 	// shared typed restore stage maps returned functions back to Chat
 	// custom calls. Function/custom family mismatches fail closed.
-	if pol.dest == chatDestAnthropic || pol.dest == chatDestGemini {
+	if !dest.nativeCustomTools {
 		hasCustomDef := false
 		for _, t := range g.Tools {
 			if t.IsCustom() {
@@ -703,9 +616,10 @@ func jsonFinite(raw json.RawMessage, msg string) (float64, *RouterError) {
 	return f, nil
 }
 
-// validateLossField strictly validates a known-but-unbridged field: a
-// well-formed value becomes a loss, a malformed one is a 400 in both modes.
-func validateLossField(key string, raw json.RawMessage, lose func(string, string)) *RouterError {
+// validateChatLossField strictly validates a known Chat field that has no
+// place of its own in the IR. Well-formed values become losses; malformed
+// values are 400 in both modes.
+func validateChatLossField(key string, raw json.RawMessage, lose func(string, string)) *RouterError {
 	bad := func(msg string) *RouterError {
 		return &RouterError{Status: 400, Code: CodeInvalidRequest, Msg: msg}
 	}
@@ -728,9 +642,15 @@ func validateLossField(key string, raw json.RawMessage, lose func(string, string
 		return loss("no reviewed bridge mapping")
 	}
 	mustNum := func() *RouterError {
+		lit := strings.TrimSpace(string(raw))
+		if lit == "" || lit[0] == '"' || lit[0] == '\'' {
+			return bad(fmt.Sprintf("'%s' must be a number", key))
+		}
 		if _, rerr := jsonFinite(raw, ""); rerr != nil {
 			return bad(fmt.Sprintf("'%s' must be a number", key))
 		}
+		// jsonFinite accepts quoted strings via json.Number coercion;
+		// the literal guard above rejects them explicitly.
 		return loss("no reviewed bridge mapping")
 	}
 	mustInt := func() *RouterError {
@@ -760,15 +680,83 @@ func validateLossField(key string, raw json.RawMessage, lose func(string, string
 		return loss("no reviewed bridge mapping")
 	}
 	switch key {
-	case "audio", "prediction":
-		if _, rerr := mustObj(); rerr != nil {
+	case "audio":
+		obj, rerr := mustObj()
+		if rerr != nil {
 			return rerr
+		}
+		// Reviewed shape per Chat Completions audio param:
+		// {"voice":..., "format":...}. Unknown members or malformed
+		// nested values are 400 even in lossy mode; well-formed is a
+		// diagnosed loss, never forwarded.
+		for k, v := range obj {
+			switch k {
+			case "voice", "format":
+				if voice, isObj := asMembers(v); isObj && k == "voice" && memberString(voice, "id") != "" {
+					continue // a custom voice reference
+				}
+				var s string
+				if err := json.Unmarshal(v, &s); err != nil || s == "" {
+					return bad(fmt.Sprintf("'%s.%s' must be a non-empty string", key, k))
+				}
+			default:
+				return bad(fmt.Sprintf("Unsupported or invalid request field for translation: %q", key+"."+k))
+			}
+		}
+		if len(obj) == 0 {
+			return bad(fmt.Sprintf("'%s' must be an object", key))
+		}
+		return loss("no reviewed bridge mapping")
+	case "prediction":
+		obj, rerr := mustObj()
+		if rerr != nil {
+			return rerr
+		}
+		// Reviewed shape: {"type":"content","content":...}.
+		for k, v := range obj {
+			switch k {
+			case "type":
+				var t string
+				if err := json.Unmarshal(v, &t); err != nil || t != "content" {
+					return bad("'prediction.type' must be 'content'")
+				}
+			case "content":
+				if isNull(v) {
+					return bad("'prediction.content' must be a string")
+				}
+				var s string
+				if err := json.Unmarshal(v, &s); err == nil {
+					if s == "" {
+						return bad("'prediction.content' must be a non-empty string")
+					}
+				} else {
+					// Allow array-of-strings content, but validate strictly.
+					var arr []json.RawMessage
+					if err := json.Unmarshal(v, &arr); err != nil || len(arr) == 0 {
+						return bad("'prediction.content' must be a string")
+					}
+					for _, e := range arr {
+						var es string
+						part, isObj := asMembers(e)
+						if isObj && memberString(part, "type") == "text" {
+							e = part["text"]
+						}
+						if isNull(e) || json.Unmarshal(e, &es) != nil {
+							return bad("'prediction.content' must be a string")
+						}
+					}
+				}
+			default:
+				return bad(fmt.Sprintf("Unsupported or invalid request field for translation: %q", key+"."+k))
+			}
+		}
+		if len(obj) == 0 {
+			return bad(fmt.Sprintf("'%s' must be an object", key))
 		}
 		return loss("no reviewed bridge mapping")
 	case "frequency_penalty", "presence_penalty":
 		return mustNum()
 	case "function_call":
-		// String form ("none"/"auto") or an explicit function reference.
 		var s string
 		if err := json.Unmarshal(raw, &s); err == nil {
 			if s != "none" && s != "auto" {
@@ -796,23 +784,22 @@ func validateLossField(key string, raw json.RawMessage, lose func(string, string
 			return bad("'functions' must contain objects")
 		}
 		for i, fn := range arr {
-			prefix := fmt.Sprintf("'functions[%d]'", i)
 			for k, v := range fn {
 				switch k {
 				case "name":
 					var name string
 					if err := json.Unmarshal(v, &name); err != nil || name == "" {
-						return bad(prefix + ".name' must be a non-empty string")
+						return bad(fmt.Sprintf("'functions[%d]'.name' must be a non-empty string", i))
 					}
 				case "description":
 					var s string
 					if err := json.Unmarshal(v, &s); err != nil {
-						return bad(prefix + ".description' must be a string")
+						return bad(fmt.Sprintf("'functions[%d]'.description' must be a string", i))
 					}
 				case "parameters":
 					var obj map[string]json.RawMessage
 					if err := json.Unmarshal(v, &obj); err != nil || obj == nil {
-						return bad(prefix + ".parameters' must be an object")
+						return bad(fmt.Sprintf("'functions[%d]'.parameters' must be an object", i))
 					}
 				default:
 					return bad(fmt.Sprintf("Unsupported or invalid request field for translation: %q", fmt.Sprintf("functions[%d].%s", i, k)))
@@ -826,16 +813,20 @@ func validateLossField(key string, raw json.RawMessage, lose func(string, string
 			return rerr
 		}
 		for _, v := range obj {
+			lit := strings.TrimSpace(string(v))
+			if lit == "" || lit[0] == '"' || lit[0] == '\'' {
+				return bad("'logit_bias' values must be numbers")
+			}
 			if _, rerr := jsonFinite(v, ""); rerr != nil {
 				return bad("'logit_bias' values must be numbers")
 			}
 		}
 		return loss("no reviewed bridge mapping")
-	case "logprobs", "store":
+	case "logprobs":
 		return mustBool()
 	case "modalities":
 		return mustStrArray()
-	case "reasoning_effort", "verbosity", "prompt_cache_key", "prompt_cache_retention",
+	case "verbosity", "prompt_cache_key", "prompt_cache_retention",
 		"safety_identifier", "service_tier", "user":
 		return mustStr(true)
 	case "response_format":
@@ -944,7 +935,7 @@ func knownChatField(key string) bool {
 	return false
 }
 
-func decodeChatMessages(raw json.RawMessage, lose func(string, string, bool), lim Limits, dest chatDest) ([]Message, *RouterError) {
+func decodeChatMessages(raw json.RawMessage, lose func(string, string, bool), lim Limits, dest *destination) ([]Message, *RouterError) {
 	var arr []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &arr); err != nil {
 		return nil, &RouterError{Status: 400, Code: CodeInvalidRequest, Msg: "'messages' must be an array"}
@@ -1019,7 +1010,7 @@ func chatMessageExtra(path, key, role string, raw json.RawMessage, lose loseFunc
 	return false, nil
 }
 
-func decodeChatMessage(i int, item map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest chatDest) (*Message, *RouterError) {
+func decodeChatMessage(i int, item map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest *destination) (*Message, *RouterError) {
 	role, ok, rerr := chatStringField(item, "role")
 	if rerr != nil {
 		return nil, rerr
@@ -1052,7 +1043,7 @@ func decodeChatMessage(i int, item map[string]json.RawMessage, lose func(string,
 	case "tool":
 		m.Role = RoleTool
 	case "developer":
-		if dest == chatDestResponses {
+		if dest.developerRole {
 			m.Role = RoleDeveloper
 		} else {
 			m.Role = RoleSystem
@@ -1126,7 +1117,7 @@ func decodeChatMessage(i int, item map[string]json.RawMessage, lose func(string,
 					return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 						Msg: fmt.Sprintf("'messages[%d].tool_calls[%d]' must be an object", i, ci)}
 				}
-				tc, rerr := decodeChatToolCallForDest(i, ci, c, lim, dest)
+				tc, rerr := decodeChatAnyToolCall(i, ci, c, lim)
 				if rerr != nil {
 					return nil, rerr
 				}
@@ -1168,7 +1159,7 @@ func decodeChatMessage(i int, item map[string]json.RawMessage, lose func(string,
 // decodeChatContentBlock decodes one content part. Media is carried on user
 // and tool messages; elsewhere, and where the destination has no equivalent,
 // it is a diagnosed loss and the result is nil.
-func decodeChatContentBlock(mi, bi int, b map[string]json.RawMessage, role Role, lose loseFunc, lim Limits, dest chatDest) (*ContentBlock, *RouterError) {
+func decodeChatContentBlock(mi, bi int, b map[string]json.RawMessage, role Role, lose loseFunc, lim Limits, dest *destination) (*ContentBlock, *RouterError) {
 	prefix := fmt.Sprintf("messages[%d].content[%d]", mi, bi)
 	var typ string
 	if raw, ok := b["type"]; ok && !isNull(raw) {
@@ -1239,9 +1230,9 @@ func decodeChatContentBlock(mi, bi int, b map[string]json.RawMessage, role Role,
 		}
 		switch role {
 		case RoleUser:
-			return bridgeContentBlock(dest.content(), path, *block, lose), nil
+			return bridgeContentBlock(dest, path, *block, lose), nil
 		case RoleTool:
-			return bridgeResultBlock(dest.content(), path, *block, lose), nil
+			return bridgeResultBlock(dest, path, *block, lose), nil
 		}
 		lose(path, "only user and tool messages carry media on this destination", false)
 		return nil, nil
@@ -1630,16 +1621,9 @@ func decodeChatTool(i int, item map[string]json.RawMessage, lim Limits) (*ToolDe
 	return &ToolDef{Kind: ToolKindFunction, Name: name, Description: desc, Schema: schema, Strict: strict}, nil
 }
 
+// decodeChatToolChoice validates the tool_choice union. Custom choices are
+// admitted for every destination: natively or as emulated functions.
 func decodeChatToolChoice(raw json.RawMessage) (*ToolChoice, *RouterError) {
-	return decodeChatToolChoiceForDest(raw, chatDestAnthropic)
-}
-
-// decodeChatToolChoiceForDest validates the tool_choice union with
-// destination-aware custom support: every destination admits
-// {"type":"custom","custom":{"name"}} exactly (Responses natively,
-// Anthropic/Gemini as emulated functions); any other destination
-// keeps the function-only contract for unknown shapes.
-func decodeChatToolChoiceForDest(raw json.RawMessage, dest chatDest) (*ToolChoice, *RouterError) {
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		switch s {
@@ -1718,11 +1702,8 @@ func decodeChatToolChoiceForDest(raw json.RawMessage, dest chatDest) (*ToolChoic
 	}
 }
 
-// decodeChatToolCallForDest validates one history tool call. Custom
-// history is admitted on every destination (Responses natively,
-// Anthropic/Gemini as emulated functions); the caller builds the
-// emulated plan and records orphan losses.
-func decodeChatToolCallForDest(mi, ci int, c map[string]json.RawMessage, lim Limits, dest chatDest) (*ToolCall, *RouterError) {
+// decodeChatAnyToolCall validates one history tool call, function or custom.
+func decodeChatAnyToolCall(mi, ci int, c map[string]json.RawMessage, lim Limits) (*ToolCall, *RouterError) {
 	var typ string
 	if raw, ok := c["type"]; ok && !isNull(raw) {
 		_ = json.Unmarshal(raw, &typ)

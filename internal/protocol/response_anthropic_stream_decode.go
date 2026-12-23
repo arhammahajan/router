@@ -8,9 +8,7 @@
 // policy: target differences (placeholders, refusal rendering, name grammar,
 // usage detailing) live in target encoders via CheckRepresentable, never here.
 //
-// Wire contract (proven against the Anthropic stream halves of
-// anthropic_to_chat.go, anthropic_to_responses_stream.go and the Gemini
-// stream translators, which this decoder does NOT call):
+// Wire contract:
 //
 //   - Framing is owned by FrameSource (NewSSEFrameReader). The SSE event
 //     name is semantic: every payload carries a "type" that must equal the

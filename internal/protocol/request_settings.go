@@ -24,7 +24,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 )
 
@@ -49,15 +48,11 @@ const (
 	reasonGeminiStrict   = "Gemini function declarations carry no strict schema guarantee"
 )
 
-func (d contentDest) openAI() bool {
-	return d == contentDestChat || d == contentDestResponses
-}
-
 // carryFormat stores a requested JSON answer shape in the form dest can
 // enforce. field names the source control in diagnostics.
-func (g *Generation) carryFormat(f *OutputFormat, field string, dest contentDest, lose loseFunc) {
-	switch dest {
-	case contentDestAnthropic:
+func (g *Generation) carryFormat(f *OutputFormat, field string, dest *destination, lose loseFunc) {
+	switch dest.schema {
+	case schemaAnthropic:
 		if f.Schema == nil {
 			lose(field, reasonNoJSONObject, false)
 			return
@@ -71,7 +66,7 @@ func (g *Generation) carryFormat(f *OutputFormat, field string, dest contentDest
 			lose(field, reasonSchemaNarrowed, true)
 		}
 		f.Schema = schema
-	case contentDestChat, contentDestResponses:
+	case schemaOpenAI:
 		if f.Schema != nil && f.Name == "" {
 			// Only Anthropic and Gemini sources leave the name out, and
 			// both promise that the answer matches the schema.
@@ -83,7 +78,7 @@ func (g *Generation) carryFormat(f *OutputFormat, field string, dest contentDest
 			}
 		}
 	}
-	if !dest.openAI() && f.Schema != nil && f.Description != "" {
+	if dest.schema != schemaOpenAI && f.Schema != nil && f.Description != "" {
 		f.Schema = describedSchema(f.Schema, f.Description)
 	}
 	g.Format = f
@@ -92,16 +87,16 @@ func (g *Generation) carryFormat(f *OutputFormat, field string, dest contentDest
 // carryStrictTool keeps an explicit strict flag where dest can honor it.
 // portable is false when the source and dest strict rules differ although
 // both are OpenAI-shaped destinations (an Anthropic source).
-func carryStrictTool(t *ToolDef, field string, dest contentDest, openAISource bool, lose loseFunc) {
+func carryStrictTool(t *ToolDef, field string, dest *destination, openAISource bool, lose loseFunc) {
 	if t.Strict == nil || !*t.Strict {
 		return
 	}
 	off := false
-	switch dest {
-	case contentDestGemini:
+	switch dest.schema {
+	case schemaGuided:
 		t.Strict = nil
 		lose(field, reasonGeminiStrict, false)
-	case contentDestAnthropic:
+	case schemaAnthropic:
 		schema, changed, ok := anthropicSchema(t.Schema)
 		if !ok {
 			t.Strict = nil
@@ -120,19 +115,16 @@ func carryStrictTool(t *ToolDef, field string, dest contentDest, openAISource bo
 	}
 }
 
-func (g *Generation) carryTopK(k int, dest contentDest) bool {
-	if dest.openAI() {
+func (g *Generation) carryTopK(k int, dest *destination) bool {
+	if !dest.topK {
 		return false
 	}
 	g.ExtraTopK = &k
 	return true
 }
 
-func (g *Generation) carrySeed(seed int64, dest contentDest) bool {
-	if dest == contentDestGemini && (seed < math.MinInt32 || seed > math.MaxInt32) {
-		return false
-	}
-	if dest != contentDestGemini && dest != contentDestChat {
+func (g *Generation) carrySeed(seed int64, dest *destination) bool {
+	if dest.seedMin == dest.seedMax || seed < dest.seedMin || seed > dest.seedMax {
 		return false
 	}
 	g.Seed = &seed
@@ -140,16 +132,16 @@ func (g *Generation) carrySeed(seed int64, dest contentDest) bool {
 }
 
 // carryPenalty stores a presence or frequency penalty in slot.
-func carryPenalty(slot **float64, v float64, dest contentDest) bool {
-	if dest != contentDestGemini && dest != contentDestChat {
+func carryPenalty(slot **float64, v float64, dest *destination) bool {
+	if !dest.penalties {
 		return false
 	}
 	*slot = &v
 	return true
 }
 
-func (g *Generation) carryVerbosity(level string, dest contentDest) bool {
-	if !dest.openAI() {
+func (g *Generation) carryVerbosity(level string, dest *destination) bool {
+	if !dest.verbosity {
 		return false
 	}
 	g.Verbosity = level
@@ -158,7 +150,7 @@ func (g *Generation) carryVerbosity(level string, dest contentDest) bool {
 
 // carryChatSetting carries one well-formed Chat setting, or records it as
 // a loss. The caller has validated the outer shape.
-func (g *Generation) carryChatSetting(key string, raw json.RawMessage, dest contentDest, lose loseFunc, lim Limits) *RouterError {
+func (g *Generation) carryChatSetting(key string, raw json.RawMessage, dest *destination, lose loseFunc, lim Limits) *RouterError {
 	bad := func(msg string) *RouterError {
 		return &RouterError{Status: 400, Code: CodeInvalidRequest, Msg: msg}
 	}
@@ -218,7 +210,7 @@ func isChatSetting(key string) bool {
 
 // carryResponsesText carries a validated Responses text object: the answer
 // format and the verbosity.
-func (g *Generation) carryResponsesText(raw json.RawMessage, dest contentDest, lose loseFunc, lim Limits) *RouterError {
+func (g *Generation) carryResponsesText(raw json.RawMessage, dest *destination, lose loseFunc, lim Limits) *RouterError {
 	obj, _ := asMembers(raw)
 	if level := memberString(obj, "verbosity"); level != "" && !g.carryVerbosity(level, dest) {
 		lose("text.verbosity", "no reviewed bridge mapping", false)

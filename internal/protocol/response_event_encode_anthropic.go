@@ -5,10 +5,8 @@
 // maps semantic IR. It encodes lifecycle-validated ResponseEvents in
 // order, owning only downstream framing (commitment, Anthropic block
 // index mapping, message_start/message_delta/message_stop framing).
-// Every Chat source stream selects it via TranslateStream with
-// DialectChat; other sources will select the same encoder later.
 //
-// Wire contract (proven by the replaced ChatToAnthropicSSETranslator):
+// Wire contract:
 //   - message_start carries the public model and a zero usage
 //     placeholder (Chat prompt totals arrive only in the terminal
 //     chunk). When ResponseStart.InitialUsage is present (future

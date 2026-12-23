@@ -36,6 +36,8 @@
 package protocol
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"time"
 )
@@ -160,4 +162,15 @@ func chatResponseUsage(resp Response) map[string]any {
 		usage["completion_tokens_details"] = map[string]any{"reasoning_tokens": *resp.Usage.Reasoning}
 	}
 	return usage
+}
+
+// newChatID mints a nondeterministic completion ID. Conformance normalizes it.
+func newChatID(stream bool) string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	prefix := "chatcmpl-"
+	if stream {
+		prefix = "chatcmpl-"
+	}
+	return prefix + hex.EncodeToString(b[:])
 }

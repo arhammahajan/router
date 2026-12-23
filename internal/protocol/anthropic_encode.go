@@ -1,4 +1,4 @@
-// Chat -> Anthropic request encoding. One plan is built and encoded once;
+// Anthropic request encoding. One plan is built and encoded once;
 // there is no dry-run encoder that could drift from actual encoding.
 package protocol
 

@@ -11,20 +11,20 @@ func TestReviewCustomMissingInputMust400(t *testing.T) {
 		`{"model":"m","input":[{"type":"custom_tool_call","call_id":"c1","name":"patch"}],"tools":[{"type":"custom","name":"patch"}]}`,
 		`{"model":"m","input":[{"type":"custom_tool_call","call_id":"c1","name":"patch","input":null}],"tools":[{"type":"custom","name":"patch"}]}`,
 	} {
-		if _, _, rerr := decodeResponsesSource([]byte(raw), DefaultLimits(), responsesDestChat); rerr == nil || rerr.Status != 400 {
+		if _, _, rerr := decodeResponsesSource([]byte(raw), DefaultLimits(), DialectChat); rerr == nil || rerr.Status != 400 {
 			t.Fatalf("missing/null custom input must 400, got %v for %s", rerr, raw)
 		}
 	}
 	// Empty string is valid in both (exact empty freeform).
 	rawEmpty := `{"model":"m","input":[{"type":"custom_tool_call","call_id":"c1","name":"patch","input":""}],"tools":[{"type":"custom","name":"patch"}]}`
-	if _, _, rerr := decodeResponsesSource([]byte(rawEmpty), DefaultLimits(), responsesDestChat); rerr != nil {
+	if _, _, rerr := decodeResponsesSource([]byte(rawEmpty), DefaultLimits(), DialectChat); rerr != nil {
 		t.Fatalf("empty string custom input must be accepted, got %v", rerr)
 	}
 }
 
 func TestReviewCustomRestoreRespectsLimits(t *testing.T) {
 	rawReq := `{"model":"m-resp","input":"hi","tools":[{"type":"custom","name":"patch"}]}`
-	gen, _, rerr := decodeResponsesSource([]byte(rawReq), DefaultLimits(), responsesDestChat)
+	gen, _, rerr := decodeResponsesSource([]byte(rawReq), DefaultLimits(), DialectChat)
 	if rerr != nil {
 		t.Fatalf("decode: %v", rerr)
 	}
@@ -66,13 +66,13 @@ func TestReviewCustomCallIDConsistentOpaque(t *testing.T) {
 		},
 	} {
 		raw := `{"model":"m","input":[` + pair.call + "," + pair.result + `]}`
-		for _, dest := range []responsesDestination{responsesDestChat, responsesDestAnthropic, responsesDestGemini} {
+		for _, dest := range []Dialect{DialectChat, DialectAnthropic, DialectGemini} {
 			gen, _, err := decodeResponsesSource([]byte(raw), DefaultLimits(), dest)
 			if err != nil {
-				t.Fatalf("destination %d must accept opaque call and result IDs: %v", dest, err)
+				t.Fatalf("destination %s must accept opaque call and result IDs: %v", dest, err)
 			}
 			if gen.Messages[0].ToolCalls[0].ID != opaque || gen.Messages[1].Results[0].CallID != opaque {
-				t.Fatalf("destination %d must preserve both opaque IDs", dest)
+				t.Fatalf("destination %s must preserve both opaque IDs", dest)
 			}
 		}
 	}

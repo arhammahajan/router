@@ -254,7 +254,7 @@
       "dropped input[1].reasoning: private reasoning cannot be replayed to another provider",
       "dropped input[2].content[0].annotations: output metadata has no equivalent on this destination",
       "dropped input[7]: hosted tool history has no equivalent on this destination",
-      "dropped reasoning.summary: reasoning summaries have no Chat mapping"
+      "dropped reasoning.summary: reasoning summary controls have no equivalent on this destination"
     ]
   },
   "gemini": {

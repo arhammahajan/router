@@ -11,15 +11,15 @@ import (
 	"github.com/arhammahajan/router/internal/telemetry"
 )
 
-// prepareSession is the single shared affinity prep for all sixteen
-// generation paths (four native, twelve bridged). It selects the
+// prepareSession is the single shared affinity prep for every
+// generation path, native or translated. It selects the
 // request-scoped identity and, on translated routes with an enabled
 // prompt_cache_key fallback, consumes that top-level body field before
 // protocol validation. Native bodies pass through byte-identical. fb is
 // the final typed Gemini compat fallback, selected only when no earlier
 // candidate won.
 //
-// translated must reflect the dispatched mode (mode != "native"). The
+// translated says whether the route crosses dialects. The
 // caller renders rerr in its ingress envelope; no upstream I/O has happened
 // when rerr is non-nil. Token counting never calls this: counting is not
 // generation and keeps its current behavior.

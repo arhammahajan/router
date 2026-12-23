@@ -1,7 +1,9 @@
 // Gemini response candidate-array validation shared by downstream dialects.
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+)
 
 // geminiNormalizeCandidates is the policy-neutral candidate-array shape
 // helper shared by the Gemini response bridges. It reports the candidacy

@@ -1,23 +1,5 @@
-// Package server native endpoints: shared dispatch seam for same-protocol
-// forwarding across the four ingress dialects.
-//
-// Milestone 3 slice: Chat (existing), Responses, Anthropic Messages and
-// Gemini generateContent/streamGenerateContent are natively forwarded.
-// Cross-dialect routes that have no codec in this build are refused with an
-// ingress-native explicit error before any upstream I/O. Bridged pairs:
-// Chat ingress -> Anthropic upstream (serveTranslated in server.go),
-// Anthropic ingress -> Chat upstream (serveAnthropicTranslated),
-// Chat ingress -> Responses upstream (serveChatToResponses),
-// Responses ingress -> Chat upstream (serveResponsesTranslated),
-// Anthropic ingress -> Responses upstream (serveAnthropicToResponses) and
-// Responses ingress -> Anthropic upstream (serveResponsesToAnthropic).
-// Chat ingress -> Gemini upstream (serveChatToGemini) and Gemini ingress ->
-// Chat upstream (serveGeminiToChat). Responses ingress -> Gemini upstream
-// (serveResponsesToGemini) and Gemini ingress -> Responses upstream
-// (serveGeminiToResponses). Anthropic ingress -> Gemini upstream
-// (serveAnthropicToGemini) and Gemini ingress -> Anthropic upstream
-// (serveGeminiToAnthropic). Any other pair plugs into
-// dispatchNativeOrTranslated below.
+// Shared request preamble and same-dialect forwarding. Routes that cross
+// dialects are served by translate.go.
 package server
 
 import (
@@ -258,65 +240,6 @@ func (s *Server) startPreamble(w http.ResponseWriter, r *http.Request, ingress s
 	p.cancel = func() { releaseGen(); origCancel() }
 	handOff = true
 	return p, 0, wait
-}
-
-// dispatchNativeOrTranslated is the modest seam for bridged pairs. For every
-// ingress it returns the route dialect disposition without performing I/O:
-// "native" (same protocol), "chat_to_anthropic" (Chat ingress -> Anthropic
-// upstream), "anthropic_to_chat" (Anthropic ingress -> Chat upstream),
-// "chat_to_responses" (Chat ingress -> Responses upstream),
-// "responses_to_chat" (Responses ingress -> Chat upstream),
-// "anthropic_to_responses" (Anthropic ingress -> Responses upstream),
-// "responses_to_anthropic" (Responses ingress -> Anthropic upstream),
-// "chat_to_gemini" (Chat ingress -> Gemini upstream),
-// "gemini_to_chat" (Gemini ingress -> Chat upstream),
-// "responses_to_gemini" (Responses ingress -> Gemini upstream),
-// "gemini_to_responses" (Gemini ingress -> Responses upstream),
-// "anthropic_to_gemini" (Anthropic ingress -> Gemini upstream),
-// "gemini_to_anthropic" (Gemini ingress -> Anthropic upstream), or a
-// *RouterError for an explicit pre-I/O refusal in the ingress shape.
-func dispatchNativeOrTranslated(ingress string, routeDialect string) (string, *protocol.RouterError) {
-	if routeDialect == ingress {
-		return "native", nil
-	}
-	if ingress == config.DialectOpenAIChat && routeDialect == config.DialectAnthropic {
-		return "chat_to_anthropic", nil
-	}
-	if ingress == config.DialectAnthropic && routeDialect == config.DialectOpenAIChat {
-		return "anthropic_to_chat", nil
-	}
-	if ingress == config.DialectOpenAIChat && routeDialect == config.DialectOpenAIResponses {
-		return "chat_to_responses", nil
-	}
-	if ingress == config.DialectOpenAIResponses && routeDialect == config.DialectOpenAIChat {
-		return "responses_to_chat", nil
-	}
-	if ingress == config.DialectAnthropic && routeDialect == config.DialectOpenAIResponses {
-		return "anthropic_to_responses", nil
-	}
-	if ingress == config.DialectOpenAIResponses && routeDialect == config.DialectAnthropic {
-		return "responses_to_anthropic", nil
-	}
-	if ingress == config.DialectOpenAIChat && routeDialect == config.DialectGemini {
-		return "chat_to_gemini", nil
-	}
-	if ingress == config.DialectGemini && routeDialect == config.DialectOpenAIChat {
-		return "gemini_to_chat", nil
-	}
-	if ingress == config.DialectOpenAIResponses && routeDialect == config.DialectGemini {
-		return "responses_to_gemini", nil
-	}
-	if ingress == config.DialectGemini && routeDialect == config.DialectOpenAIResponses {
-		return "gemini_to_responses", nil
-	}
-	if ingress == config.DialectAnthropic && routeDialect == config.DialectGemini {
-		return "anthropic_to_gemini", nil
-	}
-	if ingress == config.DialectGemini && routeDialect == config.DialectAnthropic {
-		return "gemini_to_anthropic", nil
-	}
-	return "", &protocol.RouterError{Status: 400, Code: "unsupported_route",
-		Msg: fmt.Sprintf("Upstream dialect %q is not implemented for this ingress; use a same-protocol route", routeDialect)}
 }
 
 // rewriteModelAlias rewrites only the top-level "model" member when the

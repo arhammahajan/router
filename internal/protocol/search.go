@@ -169,7 +169,7 @@ func DecodeSearchAdmission(raw []byte, lim Limits) (*SearchPlan, *Generation, []
 	delete(top, "tools")
 	delete(top, "tool_choice")
 	delete(top, "include")
-	gen, losses, rerr := decodeResponsesObject(top, lim, responsesDestChat)
+	gen, losses, rerr := decodeResponsesObject(top, lim, destinationFor(DialectChat))
 	if rerr != nil {
 		return nil, nil, nil, rerr
 	}

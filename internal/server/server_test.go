@@ -392,12 +392,13 @@ func TestTruncatedUpstreamSSEHasNoSuccessMarker(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("event: message_start\n" +
 			`data: {"type":"message_start","message":{"id":"m"}}` + "\n\n"))
-		// EOF without message_stop: a truncated generation.
+		// EOF without message_stop: a truncated generation. Nothing has
+		// reached the client yet, so this is still an ordinary error.
 	}
 	status, _, data := post(t, h.router.URL+"/v1/chat/completions",
 		`{"model":"claude-haiku","messages":[{"role":"user","content":"Hi"}],"stream":true}`, nil)
-	if status != 200 {
-		t.Fatalf("committed stream keeps status 200, got %d", status)
+	if status != 502 {
+		t.Fatalf("a stream truncated before its first frame is a 502, got %d", status)
 	}
 	if strings.Contains(string(data), "[DONE]") || strings.Contains(string(data), "finish_reason\":\"stop") {
 		t.Fatalf("truncated stream must not carry a success marker:\n%s", data)

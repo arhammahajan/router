@@ -8,30 +8,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
-	"github.com/arhammahajan/router/internal/provider"
-	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/transport"
 )
 
 var countTokensUnsupported = protocol.RouterError{Status: 400, Code: "count_tokens_unsupported",
 	Msg: "Exact token counting is unavailable for this model. The router does not estimate token counts."}
-
-// protocolDialect maps a config dialect to its codec dialect.
-func protocolDialect(dialect string) protocol.Dialect {
-	switch dialect {
-	case config.DialectOpenAIResponses:
-		return protocol.DialectResponses
-	case config.DialectAnthropic:
-		return protocol.DialectAnthropic
-	case config.DialectGemini:
-		return protocol.DialectGemini
-	}
-	return protocol.DialectChat
-}
 
 // handleCountTokens serves POST /v1/messages/count_tokens.
 func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +113,7 @@ func (s *Server) serveCountTokens(w http.ResponseWriter, r *http.Request, ingres
 	}
 	w.Header().Set("Content-Type", "application/json")
 	status = 200
-	s.writeJSON(w, 200, protocol.RenderTokenCount(protocolDialect(ingress), n))
+	s.writeJSON(w, 200, protocol.CodecFor(codecDialects[ingress]).RenderTokenCount(n))
 }
 
 // tokenCounter holds one resolved counting request.
@@ -175,7 +159,7 @@ func (c *tokenCounter) passThrough(w http.ResponseWriter, body []byte) (bool, in
 		}
 		return fail(rerr)
 	}
-	if _, rerr := protocol.ParseTokenCount(protocolDialect(ingress), res.Body); rerr != nil {
+	if _, rerr := protocol.CodecFor(codecDialects[ingress]).ParseTokenCount(res.Body); rerr != nil {
 		return fail(rerr)
 	}
 	for name, value := range filteredResponseHeaders(res.Header) {
@@ -238,28 +222,24 @@ func (c *tokenCounter) count(via string) (int64, []protocol.Loss, http.Header, *
 		}
 		return 0, nil, nil, rerr
 	}
-	n, rerr := protocol.ParseTokenCount(protocolDialect(via), res.Body)
+	n, rerr := protocol.CodecFor(codecDialects[via]).ParseTokenCount(res.Body)
 	return n, losses, res.Header, rerr
 }
 
 func (c *tokenCounter) encode(via string) ([]byte, []protocol.Loss, *protocol.RouterError) {
-	gen, losses, rerr := protocol.DecodeCountTokens(protocolDialect(c.ingress), protocolDialect(via),
-		c.body, c.model.Name, protocol.DefaultLimits(), anthropicDecodeOptions(c.prov, c.model))
+	upstream := protocol.CodecFor(codecDialects[via])
+	gen, losses, rerr := protocol.CodecFor(codecDialects[c.ingress]).DecodeRequest(c.body, protocol.RequestOptions{
+		To: codecDialects[via], Limits: protocol.DefaultLimits(), CountTokens: true, Model: c.model.Name,
+		StripClaudeBillingHeader: c.model.EffectiveStripClaudeBillingHeader(c.prov),
+	})
 	if rerr != nil {
 		return nil, nil, rerr
 	}
-	contract := c.snap.RequestCapability(c.model, c.prov)
-	requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(c.prov, c.model), contract, via)
-	scope := provider.ForKind(c.prov.Kind).EffortScope(via)
-	if via == config.DialectAnthropic {
-		scope = protocol.OrdinaryAnthropicRoute(gen.MaxTokens, c.prov.IsLossy())
-	}
-	planned, planLosses := protocol.PlanEffort(gen.Reasoning, capability.ReasoningFor(contract), scope)
-	kept, rerr := protocol.EnforcePolicy(append(losses, planLosses...), c.prov.IsLossy())
+	planned, kept, _, rerr := planGeneration(gen, losses, c.prov, c.model, via, c.snap)
 	if rerr != nil {
 		return nil, nil, rerr
 	}
-	wire, rerr := protocol.EncodeCountTokens(protocolDialect(via), gen, planned, c.model.Upstream)
+	wire, rerr := upstream.EncodeCountTokens(gen, planned, c.model.Upstream)
 	if rerr == nil && via == config.DialectGemini && c.vertex() {
 		wire, rerr = protocol.FlattenGeminiCount(wire)
 	}

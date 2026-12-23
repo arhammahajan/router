@@ -9,8 +9,8 @@ import (
 
 func TestNamespaceEchoRestoresDeclarationsAndChoice(t *testing.T) {
 	body := []byte(`{"model":"m","input":"Hi","tools":[{"type":"namespace","name":"one","description":"","tools":[{"type":"function","name":"f","parameters":{"type":"object"},"strict":false}]},{"type":"function","name":"plain","parameters":{"type":"object"},"strict":false},{"type":"namespace","name":"two","tools":[]}],"tool_choice":{"type":"function","namespace":"one","name":"f"}}`)
-	for _, decode := range []func([]byte, protocol.Limits) (*protocol.Generation, []protocol.Loss, *protocol.RouterError){protocol.DecodeResponsesRequest, protocol.DecodeResponsesForAnthropic, protocol.DecodeResponsesForGemini} {
-		gen, losses, err := decode(body, protocol.DefaultLimits())
+	for _, to := range []protocol.Dialect{protocol.DialectChat, protocol.DialectAnthropic, protocol.DialectGemini} {
+		gen, losses, err := protocol.CodecFor(protocol.DialectResponses).DecodeRequest(body, protocol.RequestOptions{To: to, Limits: protocol.DefaultLimits()})
 		if err != nil || len(losses) != 0 {
 			t.Fatalf("decode %v %v", err, losses)
 		}
@@ -47,7 +47,7 @@ func TestNamespaceEchoSkipsDroppedCachedSearch(t *testing.T) {
 		{"type":"namespace","name":"group","tools":[{"type":"function","name":"lookup","strict":false}]},
 		{"type":"function","name":"plain","strict":false}
 	]}`)
-	gen, losses, rerr := protocol.DecodeResponsesRequest(body, protocol.DefaultLimits())
+	gen, losses, rerr := protocol.CodecFor(protocol.DialectResponses).DecodeRequest(body, protocol.RequestOptions{To: protocol.DialectChat, Limits: protocol.DefaultLimits()})
 	if rerr != nil || len(losses) != 1 || losses[0].Field != "tools[1]" {
 		t.Fatalf("unexpected decode: %v, %v", rerr, losses)
 	}

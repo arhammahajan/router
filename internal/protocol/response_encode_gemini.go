@@ -163,28 +163,3 @@ func geminiResponseFinish(finish Finish) (string, *RouterError) {
 		return "", &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream stop reason has no Gemini representation"}
 	}
 }
-
-// TranslateChatJSONToGemini converts one Chat Completions response
-// into a GenerateContentResponse. Compatibility wrapper selecting
-// (Chat source decoder, Gemini target encoder); it retains no pair
-// semantics of its own.
-func TranslateChatJSONToGemini(raw []byte, publicModel string, lim Limits) ([]byte, *RouterError) {
-	resp, rerr := DecodeChatResponse(raw, lim)
-	if rerr != nil {
-		return nil, rerr
-	}
-	return EncodeGeminiResponse(resp, publicModel)
-}
-
-// TranslateChatJSONToGeminiWithPolicy converts one Chat response with
-// narrow lossy compatibility policy: allowPrivateDrop drops substantive
-// reasoning_content and the known gateway usage extensions (cost,
-// opencode) at decode, false keeps the strict 502. Reasoning accounting
-// still travels to Gemini natively.
-func TranslateChatJSONToGeminiWithPolicy(raw []byte, publicModel string, lim Limits, allowPrivateDrop bool) ([]byte, *RouterError) {
-	resp, rerr := DecodeChatResponseWithPolicy(raw, lim, allowPrivateDrop)
-	if rerr != nil {
-		return nil, rerr
-	}
-	return EncodeGeminiResponse(resp, publicModel)
-}

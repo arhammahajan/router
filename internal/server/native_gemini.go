@@ -213,7 +213,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	}
 	// Pin the current snapshot once where the model is resolved; the
 	// same pin resolves the route and supplies capability facts and the
-	// local runtime to both translated bridges below. The custom URL
+	// local runtime to the translated path below. The custom URL
 	// preamble keeps the path-owned model/method (never startPreamble,
 	// which reads a body "model").
 	snap := s.reg.Current()
@@ -242,7 +242,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	applyRouteHeader(w, ruleDec)
 	dest := model.EgressDialect(provider, config.DialectGemini)
 	if !model.HasFallbackConfig() {
-		if _, derr := dispatchNativeOrTranslated(config.DialectGemini, dest); derr != nil {
+		if _, derr := needsTranslation(config.DialectGemini, dest); derr != nil {
 			fail(derr.Status, *derr)
 			return
 		}
@@ -298,7 +298,7 @@ func (s *Server) dispatchGeminiTarget(w http.ResponseWriter, r *http.Request, mo
 		return code
 	}
 	dest := model.EgressDialect(provider, config.DialectGemini)
-	mode, derr := dispatchNativeOrTranslated(config.DialectGemini, dest)
+	translated, derr := needsTranslation(config.DialectGemini, dest)
 	if derr != nil {
 		return fail(derr.Status, *derr)
 	}
@@ -328,18 +328,14 @@ func (s *Server) dispatchGeminiTarget(w http.ResponseWriter, r *http.Request, mo
 		}
 		body, compatEffort = newBody, intent
 	}
-	// One shared affinity prep for the native and all three Gemini bridges:
+	// One shared affinity prep for native and translated routes:
 	// select the identity and consume prompt_cache_key on translated routes.
-	sess, effBody, serr := prepareSession(provider, r.Header, body, mode != "native", fb)
+	sess, effBody, serr := prepareSession(provider, r.Header, body, translated, fb)
 	if serr != nil {
 		return fail(serr.Status, *serr)
 	}
 	s.observeSession(r.Context(), provider.Name, sess)
 	body = effBody
-	if mode != "native" && mode != "gemini_to_chat" && mode != "gemini_to_responses" && mode != "gemini_to_anthropic" {
-		return fail(400, protocol.RouterError{Status: 400, Code: "unsupported_route",
-			Msg: "Upstream dialect is not implemented for this ingress; use a same-protocol route"})
-	}
 	body, vfApplied, vfErr := s.applyVisionFallback(r.Context(), config.DialectGemini, snap, model, provider, body)
 	if vfErr != nil {
 		return fail(vfErr.Status, *vfErr)
@@ -347,22 +343,12 @@ func (s *Server) dispatchGeminiTarget(w http.ResponseWriter, r *http.Request, mo
 	if vfApplied {
 		w = newVisionLossResponseWriter(w)
 	}
-	if mode == "gemini_to_chat" {
-		// Branch before native forwarding: the parsed URL model/method
-		// selects the public name and the streaming mode; the body carries
-		// neither. The auth, query allowlist, deadline, generation slot
-		// and body handling above are shared with the native path.
-		return s.serveGeminiToChat(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
-	}
-	if mode == "gemini_to_responses" {
-		// Same shared preamble as the Chat bridge: URL-owned model/method,
-		// auth, query allowlist, deadline, generation slot and body.
-		return s.serveGeminiToResponses(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
-	}
-	if mode == "gemini_to_anthropic" {
-		// Same shared preamble: URL-owned model/method, auth, query
-		// allowlist, deadline, generation slot and body.
-		return s.serveGeminiToAnthropic(w, r, provider, model, body, call, alt, sess, snap, compatEffort)
+	if translated {
+		// The URL names the model, the streaming mode and the framing.
+		return s.serveTranslated(w, r, translation{ingress: config.DialectGemini, dest: dest,
+			prov: provider, model: model, body: body, sess: sess, snap: snap,
+			urlModel: call.name, urlStream: call.method == "streamGenerateContent",
+			jsonArray: alt != "sse", effort: compatEffort})
 	}
 	// Dynamic provider/model routes resolve the public name; the upstream
 	// path always uses the configured upstream model ID, escaped.

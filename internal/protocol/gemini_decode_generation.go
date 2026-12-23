@@ -57,15 +57,7 @@ func (d *gdecDecoder) generation(raw json.RawMessage, g *Generation) *RouterErro
 	if f, ok, rerr := num("temperature", 0, 2); rerr != nil {
 		return rerr
 	} else if ok {
-		if d.dest == geminiDestAnthropic && f > 1 {
-			// Anthropic temperature spans 0..1. A valid Gemini source
-			// value above 1 has no exact mapping: it is diagnosed as a
-			// loss and dropped, never silently clamped.
-			d.loseDrop("generationConfig.temperature", "temperature above 1 has no Anthropic representation")
-		} else {
-			v := f
-			g.Temperature = &v
-		}
+		g.carryTemperature(&f, "generationConfig.temperature", d.dest, d.lose)
 	}
 	if f, ok, rerr := num("topP", 0, 1); rerr != nil {
 		return rerr
@@ -98,16 +90,7 @@ func (d *gdecDecoder) generation(raw json.RawMessage, g *Generation) *RouterErro
 		if len(seq) > 5 {
 			return d.bad("'generationConfig.stopSequences' must contain at most 5 strings")
 		}
-		if d.dest == geminiDestResponses {
-			// Validated above, then dropped: the reviewed Responses
-			// scope has no stop-sequence contract and nothing is
-			// forwarded. An empty list is an exact no-op.
-			if len(seq) > 0 {
-				d.loseDrop("generationConfig.stopSequences", "Responses has no stop-sequence contract")
-			}
-		} else {
-			g.Stop = append(g.Stop, seq...)
-		}
+		g.carryStops(seq, "generationConfig.stopSequences", d.dest, d.lose)
 	}
 	// Portable controls end here. Everything below is validated for shape
 	// and then diagnosed as a loss (strict refuses, lossy drops) or
@@ -115,22 +98,22 @@ func (d *gdecDecoder) generation(raw json.RawMessage, g *Generation) *RouterErro
 	if i, ok, rerr := intKey("topK", 0); rerr != nil {
 		return rerr
 	} else if ok {
-		if !g.carryTopK(int(i), d.dest.content()) {
+		if !g.carryTopK(int(i), d.dest) {
 			d.loseDrop("generationConfig.topK", "no reviewed bridge mapping")
 		}
 	}
 	if seed, ok, rerr := intKey("seed", math.MinInt64); rerr != nil {
 		return rerr
-	} else if ok && !g.carrySeed(seed, d.dest.content()) {
-		d.loseDrop("generationConfig.seed", d.geminiEncoderControlLoss("seed"))
+	} else if ok && !g.carrySeed(seed, d.dest) {
+		d.loseDrop("generationConfig.seed", d.encoderControlLoss("seed"))
 	}
 	for k, slot := range map[string]**float64{
 		"presencePenalty": &g.PresencePenalty, "frequencyPenalty": &g.FrequencyPenalty,
 	} {
 		if f, ok, rerr := num(k, -2, 2); rerr != nil {
 			return rerr
-		} else if ok && !carryPenalty(slot, f, d.dest.content()) {
-			d.loseDrop("generationConfig."+k, d.geminiEncoderControlLoss("penalty"))
+		} else if ok && !carryPenalty(slot, f, d.dest) {
+			d.loseDrop("generationConfig."+k, d.encoderControlLoss("penalty"))
 		}
 	}
 	if v, ok := obj["candidateCount"]; ok && !isNull(v) {
@@ -268,7 +251,7 @@ func (d *gdecDecoder) responseFormat(obj map[string]json.RawMessage, g *Generati
 		}
 	}
 	if mime != "application/json" {
-		d.loseDrop("generationConfig.responseMimeType", d.geminiEncoderControlLoss("response format"))
+		d.loseDrop("generationConfig.responseMimeType", d.encoderControlLoss("response format"))
 		return nil
 	}
 	field := "generationConfig.responseMimeType"
@@ -277,7 +260,7 @@ func (d *gdecDecoder) responseFormat(obj map[string]json.RawMessage, g *Generati
 	} else if hasJSON {
 		field = "generationConfig.responseJsonSchema"
 	}
-	g.carryFormat(format, field, d.dest.content(), d.lose)
+	g.carryFormat(format, field, d.dest, d.lose)
 	return nil
 }
 
@@ -299,7 +282,7 @@ func (d *gdecDecoder) thinking(raw json.RawMessage, g *Generation) *RouterError 
 			return d.bad(fmt.Sprintf("'%s.includeThoughts' must be bool", where))
 		}
 		if b {
-			d.loseDrop(where+".includeThoughts", d.geminiNoRepresentationLoss("thought summaries"))
+			d.loseDrop(where+".includeThoughts", "thought summaries have no "+d.dest.name+" representation")
 		}
 	}
 	budgetRaw, hasBudget := obj["thinkingBudget"]

@@ -92,7 +92,7 @@ func (d *gdecDecoder) functionResponse(path string, raw json.RawMessage) (*ToolR
 			}
 			if block == nil {
 				d.lose(pp, "media type has no established equivalent on this destination", false)
-			} else if block = bridgeResultBlock(d.dest.content(), pp, *block, d.lose); block != nil {
+			} else if block = bridgeResultBlock(d.dest, pp, *block, d.lose); block != nil {
 				media = append(media, *block)
 			}
 		}

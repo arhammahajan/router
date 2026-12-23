@@ -1,6 +1,6 @@
 // Responses ingress decoding: closed, typed validation of a Responses API
 // request into the semantic IR. Unknown fields are validation errors, never
-// silent accepts. Known fields without a Chat bridge mapping become Loss
+// silent accepts. Known fields the destination cannot carry become Loss
 // records for the strict/lossy policy — but only when they are well-formed:
 // malformed types/values and unknown nested members are validation errors
 // in both modes, before any upstream I/O.
@@ -17,9 +17,9 @@
 // upstream I/O, in both strict and lossy modes. Lossy mode is not
 // permission to invent state the router does not keep.
 //
-// Scope (milestone 3, Responses -> Chat): text plus ordinary JSON-schema
+// Scope: text plus ordinary JSON-schema
 // function tools, history and results. Anything else with a reviewed shape
-// becomes a loss; anything without a reviewed Chat mapping (namespaces,
+// becomes a loss; anything without a reviewed mapping (namespaces,
 // hosted tools, reasoning beyond named effort, file/image inputs beyond the reviewed rules)
 // is refused specifically, in both modes.
 //
@@ -35,30 +35,11 @@ import (
 	"strings"
 )
 
-// responsesDestination selects the small typed destination policy applied
-// on top of the shared Responses source validation. Chat keeps the source
-// temperature range and explicit strict exactly; Anthropic caps temperature
-// at 1 (valid source values above become a diagnosed loss) and refuses
-// explicit strict true.
-type responsesDestination int
-
-const (
-	responsesDestChat responsesDestination = iota
-	responsesDestAnthropic
-	responsesDestGemini
-)
-
-// DecodeResponsesRequest decodes raw JSON Responses request bytes into the
-// IR plus the planned losses. It performs no I/O.
-func DecodeResponsesRequest(raw []byte, lim Limits) (*Generation, []Loss, *RouterError) {
-	return decodeResponsesSource(raw, lim, responsesDestChat)
-}
-
-// decodeResponsesSource validates the shared Responses source contract once
+// decodeResponsesRequest validates the shared Responses source contract once
 // and applies only the small destination policy (temperature range and tool
 // strict wording). Source validation, errors, and losses are otherwise
 // identical for both destinations.
-func decodeResponsesSource(raw []byte, lim Limits, dest responsesDestination) (*Generation, []Loss, *RouterError) {
+func decodeResponsesRequest(raw []byte, lim Limits, dest *destination) (*Generation, []Loss, *RouterError) {
 	var top map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -71,7 +52,7 @@ func decodeResponsesSource(raw []byte, lim Limits, dest responsesDestination) (*
 	return decodeResponsesObject(top, lim, dest)
 }
 
-func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest responsesDestination) (*Generation, []Loss, *RouterError) {
+func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest *destination) (*Generation, []Loss, *RouterError) {
 	var losses []Loss
 	lose := func(field, reason string, approx bool) {
 		action := "dropped"
@@ -137,13 +118,7 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 			if isNull(top[key]) {
 				continue // explicit null means absent.
 			}
-			if dest == responsesDestGemini || dest == responsesDestAnthropic {
-				if rerr := decodeResponsesReasoningEffortOnly(top[key], &g.Reasoning, loseDrop); rerr != nil {
-					return nil, nil, rerr
-				}
-				continue
-			}
-			if rerr := decodeResponsesReasoningForChat(top[key], &g.Reasoning, loseDrop); rerr != nil {
+			if rerr := decodeResponsesReasoning(top[key], &g.Reasoning, loseDrop); rerr != nil {
 				return nil, nil, rerr
 			}
 		default:
@@ -151,7 +126,7 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 				if isNull(top[key]) {
 					continue // explicit null means absent.
 				}
-				if key == "prompt_cache_key" && dest == responsesDestChat {
+				if key == "prompt_cache_key" && dest.promptCacheKey {
 					var s string
 					if err := json.Unmarshal(top[key], &s); err != nil || s == "" {
 						return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
@@ -164,7 +139,7 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 					if rerr := validateResponsesLossField(key, top[key], func(string, string) {}); rerr != nil {
 						return nil, nil, rerr
 					}
-					if rerr := g.carryResponsesText(top[key], dest.content(), lose, lim); rerr != nil {
+					if rerr := g.carryResponsesText(top[key], dest, lose, lim); rerr != nil {
 						return nil, nil, rerr
 					}
 					continue
@@ -203,19 +178,11 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 		v := f
 		return &v, nil
 	}
-	var rerr *RouterError
-	// Source temperature spans 0-2 per the create reference. The Anthropic
-	// destination caps at 1: valid source values above become a diagnosed
-	// loss and are dropped, never clamped. The Gemini destination spans the
-	// same [0.0, 2.0] range (generationConfig.temperature), so every valid
-	// source value is exact and no branch is needed here.
-	if g.Temperature, rerr = num("temperature", 0, 2); rerr != nil {
+	temperature, rerr := num("temperature", 0, 2)
+	if rerr != nil {
 		return nil, nil, rerr
 	}
-	if dest == responsesDestAnthropic && g.Temperature != nil && *g.Temperature > 1 {
-		loseDrop("temperature", "temperature above 1 has no Anthropic representation")
-		g.Temperature = nil
-	}
+	g.carryTemperature(temperature, "temperature", dest, lose)
 	if g.TopP, rerr = num("top_p", 0, 1); rerr != nil {
 		return nil, nil, rerr
 	}
@@ -300,7 +267,7 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 						Msg: fmt.Sprintf("'input[%d]' must be an input item object", i)}
 				}
-				m, rerr := decodeResponsesInputItem(i, item, lose, lim, nsPlan, customResults, dest.content())
+				m, rerr := decodeResponsesInputItem(i, item, lose, lim, nsPlan, customResults, dest)
 				if rerr != nil {
 					return nil, nil, rerr
 				}
@@ -337,7 +304,7 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 			if rawT, ok := item["type"]; ok && !isNull(rawT) {
 				_ = json.Unmarshal(rawT, &typ)
 			}
-			if dest == responsesDestChat && typ == "web_search" && len(item) == 2 &&
+			if typ == "web_search" && len(item) == 2 &&
 				bytes.Equal(bytes.TrimSpace(item["external_web_access"]), []byte("false")) {
 				var choice string
 				rawChoice := top["tool_choice"]
@@ -380,7 +347,7 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 				g.Tools = append(g.Tools, ToolDef{Kind: ToolKindCustom, Name: alias, Description: desc, Format: format})
 				continue
 			}
-			def, rerr := decodeResponsesToolForDest(origin, item, lose, lim, dest)
+			def, rerr := decodeResponsesTool(origin, item, lose, lim, dest)
 			if rerr != nil {
 				return nil, nil, rerr
 			}
@@ -427,8 +394,8 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 				Msg: "'parallel_tool_calls' must be bool"}
 		}
 		g.ParallelToolCalls = &b
-		if dest == responsesDestGemini && !b {
-			loseDrop("parallel_tool_calls", "Gemini generations allow parallel calls; disabling has no mapping")
+		if !dest.parallelControl && !b {
+			loseDrop("parallel_tool_calls", dest.name+" generations allow parallel calls; disabling has no mapping")
 		}
 	}
 
@@ -498,19 +465,6 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest resp
 	}
 
 	return g, boundResponsesLosses(losses), nil
-}
-
-// destBridgeName names the destination bridge in diagnostics. Existing
-// Chat/Anthropic wording is preserved byte-for-byte.
-func destBridgeName(dest responsesDestination) string {
-	switch dest {
-	case responsesDestAnthropic:
-		return "Anthropic"
-	case responsesDestGemini:
-		return "Gemini"
-	default:
-		return "Chat"
-	}
 }
 
 // boundResponsesLosses sorts losses by field path for deterministic
@@ -589,80 +543,9 @@ func responsesNullableObject(raw json.RawMessage) (map[string]json.RawMessage, b
 	return obj, true
 }
 
-// decodeResponsesReasoningForChat validates the closed Responses reasoning
-// object for the Chat destination ONLY. Null is handled by the caller;
-// an empty object carries no control. Known nested members (effort,
-// summary, generate_summary) must be strings when present: null, numbers,
-// booleans and other types are malformed in both modes, and unknown nested
-// members are closed-shape errors in both modes (mirroring Python
-// _closed_generation_object, which requires exact str types and rejects
-// unknown keys before plan_reasoning). Summary controls become diagnosed
-// losses. Effort plans independently.
-func decodeResponsesReasoningForChat(raw json.RawMessage, out *ReasoningIntent, loseDrop func(string, string)) *RouterError {
-	obj, isObj := responsesNullableObject(raw)
-	if !isObj {
-		return &RouterError{Status: 400, Code: CodeInvalidRequest,
-			Msg: "'reasoning' must be an object or null"}
-	}
-	if len(obj) == 0 {
-		return nil // empty object: no control.
-	}
-	var effort *string
-	var summary string
-	var hasGenerateSummary bool
-	for k, v := range obj {
-		switch k {
-		case "effort", "summary", "generate_summary":
-		default:
-			return &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", "reasoning."+k)}
-		}
-		if isNull(v) {
-			return &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("'reasoning.%s' must be a string", k)}
-		}
-		var s string
-		if err := json.Unmarshal(v, &s); err != nil || s == "" {
-			return &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("'reasoning.%s' must be a string", k)}
-		}
-		switch k {
-		case "effort":
-			v := s
-			effort = &v
-		case "summary":
-			summary = s
-		case "generate_summary":
-			hasGenerateSummary = true
-		}
-	}
-	if hasGenerateSummary {
-		loseDrop("reasoning.generate_summary", "reasoning summary controls have no Chat mapping")
-	}
-	if effort != nil {
-		intent, ok := NewResponsesEffort(*effort)
-		if !ok {
-			return &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: "'reasoning.effort' must be a string"}
-		}
-		*out = intent
-	}
-	if summary != "" {
-		loseDrop("reasoning.summary", "reasoning summaries have no Chat mapping")
-	}
-	return nil
-}
-
-// decodeResponsesReasoningEffortOnly validates the closed Responses reasoning
-// object for destinations that translate effort only (Gemini and Anthropic).
-// Null and empty objects are handled by the caller contract (absent). The
-// shape mirrors decodeResponsesReasoningForChat: known nested members must be
-// non-empty strings, unknown nested members are closed-shape 400s in both
-// modes, and well-formed summary/generate_summary controls are diagnosed
-// losses.
-// A well-formed effort becomes the closed Responses-origin intent; otherwise
-// the intent stays absent.
-func decodeResponsesReasoningEffortOnly(raw json.RawMessage, out *ReasoningIntent, loseDrop func(string, string)) *RouterError {
+// decodeResponsesReasoning decodes the reasoning control. Only the effort is
+// portable; summary controls are validated and diagnosed as losses.
+func decodeResponsesReasoning(raw json.RawMessage, out *ReasoningIntent, loseDrop func(string, string)) *RouterError {
 	obj, isObj := responsesNullableObject(raw)
 	if !isObj {
 		return &RouterError{Status: 400, Code: CodeInvalidRequest,
@@ -1046,7 +929,7 @@ func validateResponsesLossField(key string, raw json.RawMessage, lose func(strin
 // decodeResponsesContent decodes message content: a string or an array of
 // content parts. Unknown part types and malformed members are 400s in both
 // modes. Media is carried on user messages and is a diagnosed loss elsewhere.
-func decodeResponsesContent(prefix string, raw json.RawMessage, lose loseFunc, role Role, lim Limits, dest contentDest) (contentBuilder, *RouterError) {
+func decodeResponsesContent(prefix string, raw json.RawMessage, lose loseFunc, role Role, lim Limits, dest *destination) (contentBuilder, *RouterError) {
 	var out contentBuilder
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
@@ -1190,7 +1073,7 @@ func decodeResponsesInputPart(pp, typ string, p map[string]json.RawMessage, lose
 // decodeResponsesToolOutput decodes a function or custom call output. A
 // string or a single text part is exact, several text parts are concatenated
 // as an approximation, and media travels as ordered blocks.
-func decodeResponsesToolOutput(prefix string, raw json.RawMessage, lose loseFunc, lim Limits, dest contentDest) (string, []ContentBlock, *RouterError) {
+func decodeResponsesToolOutput(prefix string, raw json.RawMessage, lose loseFunc, lim Limits, dest *destination) (string, []ContentBlock, *RouterError) {
 	if len(raw) == 0 || isNull(raw) {
 		return "", nil, nil
 	}
@@ -1300,7 +1183,7 @@ func validateResponsesImagePart(prefix string, p map[string]json.RawMessage) *Ro
 // no message and a diagnosed loss. Namespaced
 // function_call history flattens through the request plan; custom history
 // decodes to typed freeform calls with emulated bindings.
-func decodeResponsesInputItem(i int, raw json.RawMessage, lose func(string, string, bool), lim Limits, plan *ToolPlan, customResults map[string]bool, dest contentDest) (*Message, *RouterError) {
+func decodeResponsesInputItem(i int, raw json.RawMessage, lose func(string, string, bool), lim Limits, plan *ToolPlan, customResults map[string]bool, dest *destination) (*Message, *RouterError) {
 	prefix := fmt.Sprintf("input[%d]", i)
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
@@ -1339,7 +1222,7 @@ func decodeResponsesInputItem(i int, raw json.RawMessage, lose func(string, stri
 }
 
 // decodeResponsesMessageItem decodes a text message input.
-func decodeResponsesMessageItem(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest contentDest) (*Message, *RouterError) {
+func decodeResponsesMessageItem(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest *destination) (*Message, *RouterError) {
 	for k := range obj {
 		switch k {
 		case "type", "role", "content", "status", "phase", "id":
@@ -1504,7 +1387,7 @@ func decodeResponsesFunctionCall(prefix string, obj map[string]json.RawMessage, 
 
 // decodeResponsesFunctionCallOutput decodes one function_call_output item
 // into a tool message carrying one result (see decodeResponsesToolOutput).
-func decodeResponsesFunctionCallOutput(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest contentDest) (*Message, *RouterError) {
+func decodeResponsesFunctionCallOutput(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest *destination) (*Message, *RouterError) {
 	for k := range obj {
 		switch k {
 		case "type", "id", "call_id", "output", "status", "name", "namespace", "caller":
@@ -1584,14 +1467,14 @@ func decodeResponsesArguments(prefix string, raw json.RawMessage, lim Limits) (j
 	return json.RawMessage(compact.Bytes()), nil
 }
 
-// decodeResponsesToolForDest validates the shared ordinary-function-tool
+// decodeResponsesTool validates the shared ordinary-function-tool
 // shape once and applies only the small destination strict policy: omitted
 // or null strict is a diagnosed loss for all three destinations, explicit
 // false is exact for all three, explicit true is retained for Chat, refused
 // for Anthropic where strict guarantees are not reviewed, and diagnosed as
 // a loss for Gemini where FunctionDeclarations carry no strict guarantee.
 // Strictness is never silently weakened.
-func decodeResponsesToolForDest(prefix string, item map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest responsesDestination) (*ToolDef, *RouterError) {
+func decodeResponsesTool(prefix string, item map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest *destination) (*ToolDef, *RouterError) {
 	var typ string
 	if raw, ok := item["type"]; ok && !isNull(raw) {
 		if err := json.Unmarshal(raw, &typ); err != nil {
@@ -1600,9 +1483,8 @@ func decodeResponsesToolForDest(prefix string, item map[string]json.RawMessage, 
 		}
 	}
 	if typ != "" && typ != "function" {
-		bridge := destBridgeName(dest)
 		return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-			Msg: fmt.Sprintf("Tool type %q has no %s bridge mapping; ordinary function tools only", typ, bridge)}
+			Msg: fmt.Sprintf("Tool type %q has no %s bridge mapping; ordinary function tools only", typ, dest.name)}
 	}
 	for k := range item {
 		switch k {
@@ -1667,7 +1549,7 @@ func decodeResponsesToolForDest(prefix string, item map[string]json.RawMessage, 
 		strictPtr = &b
 	}
 	def := &ToolDef{Name: name, Description: desc, Schema: schema, Strict: strictPtr}
-	carryStrictTool(def, prefix+".strict", dest.content(), true, lose)
+	carryStrictTool(def, prefix+".strict", dest, true, lose)
 	return def, nil
 }
 
@@ -1679,7 +1561,7 @@ func decodeResponsesToolForDest(prefix string, item map[string]json.RawMessage, 
 // reported as a dropped loss so strict policy refuses it and lossy mode
 // reconciles to no forced choice. Hosted-tool choices have no mapping and
 // are refused.
-func decodeResponsesToolChoice(raw json.RawMessage, lose func(string, string, bool), dest responsesDestination, plan *ToolPlan, names map[string]bool) (*ToolChoice, bool, *RouterError) {
+func decodeResponsesToolChoice(raw json.RawMessage, lose func(string, string, bool), dest *destination, plan *ToolPlan, names map[string]bool) (*ToolChoice, bool, *RouterError) {
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		switch s {
@@ -1785,7 +1667,7 @@ func decodeResponsesToolChoice(raw json.RawMessage, lose func(string, string, bo
 				}
 			}
 		}
-		lose("tool_choice", fmt.Sprintf("allowed tool sets have no %s bridge mapping", destBridgeName(dest)), false)
+		lose("tool_choice", fmt.Sprintf("allowed tool sets have no %s bridge mapping", dest.name), false)
 		return nil, true, nil
 	case "file_search", "web_search_preview", "computer", "computer_use_preview",
 		"mcp", "code_interpreter", "image_generation",

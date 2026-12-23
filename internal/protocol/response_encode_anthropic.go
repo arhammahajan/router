@@ -17,6 +17,8 @@
 package protocol
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 )
 
@@ -121,9 +123,7 @@ func anthropicResponseContent(resp Response) ([]any, *RouterError) {
 
 // anthropicResponseUsage renders the Anthropic usage contract from the
 // canonical inclusive Prompt: input_tokens excludes BOTH cache shares
-// and reports them separately (proven: r2aParseUsage returns
-// input-cacheRead-cacheWrite and emits both buckets;
-// anthropic_to_chat.go prompt() sums input+creation+read). Creation is
+// and reports them separately. Creation is
 // emitted where representable (Responses and Anthropic sources per the
 // gate); Chat creation is refused by the gate so this path only sees
 // zero there.
@@ -204,28 +204,10 @@ func joinTexts(parts []string) string {
 	return out
 }
 
-// TranslateChatJSONToAnthropic converts one Chat Completions response
-// into an Anthropic Messages response. Compatibility wrapper selecting
-// (Chat source decoder, Anthropic target encoder); it retains no pair
-// semantics of its own.
-func TranslateChatJSONToAnthropic(raw []byte, publicModel string, lim Limits) ([]byte, *RouterError) {
-	resp, rerr := DecodeChatResponse(raw, lim)
-	if rerr != nil {
-		return nil, rerr
-	}
-	return EncodeAnthropicResponse(resp, publicModel)
-}
-
-// TranslateChatJSONToAnthropicWithPolicy converts one Chat response
-// with narrow lossy compatibility policy: allowPrivateDrop drops
-// substantive reasoning_content at decode, drops the known gateway usage
-// extensions (cost, opencode) after validation, and projects the
-// Chat or Responses reasoning breakdown for Anthropic (aggregate output_tokens
-// preserved). False keeps the strict 502s.
-func TranslateChatJSONToAnthropicWithPolicy(raw []byte, publicModel string, lim Limits, allowPrivateDrop bool) ([]byte, *RouterError) {
-	resp, rerr := DecodeChatResponseWithPolicy(raw, lim, allowPrivateDrop)
-	if rerr != nil {
-		return nil, rerr
-	}
-	return EncodeAnthropicResponseWithPolicy(resp, publicModel, allowPrivateDrop)
+// newAnthropicMessageID mints a nondeterministic Message ID. Conformance
+// normalizes it.
+func newAnthropicMessageID() string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	return "msg_" + hex.EncodeToString(b[:])
 }

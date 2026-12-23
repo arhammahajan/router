@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -18,11 +17,8 @@ import (
 // natively forwarding to an openai-responses upstream. Stateful generation
 // fields (previous_response_id, conversation, background, store, ...) pass
 // through untouched, except an ID issued by the router's own optional store
-// (see responseStore), which is expanded. Responses->Chat,
-// Responses->Anthropic and Responses->Gemini routes translate via
-// serveResponsesTranslated, serveResponsesToAnthropic and
-// serveResponsesToGemini; cross-dialect routes without a codec are refused
-// before upstream I/O.
+// (see responseStore), which is expanded. Routes to another dialect are
+// translated.
 func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	status := 0
@@ -50,13 +46,13 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 
 	dest := p.provider.ResolveDialect(config.DialectOpenAIResponses, p.model.Dialect)
 	if !p.model.HasFallbackConfig() {
-		mode, rerr := dispatchNativeOrTranslated(config.DialectOpenAIResponses, dest)
+		translated, rerr := needsTranslation(config.DialectOpenAIResponses, dest)
 		if rerr != nil {
 			status = rerr.Status
 			s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 			return
 		}
-		sess, effBody, serr := prepareSession(p.provider, r.Header, p.body, mode != "native", router.NoCompatFallback())
+		sess, effBody, serr := prepareSession(p.provider, r.Header, p.body, translated, router.NoCompatFallback())
 		if serr != nil {
 			status = serr.Status
 			s.writeIngressError(w, config.DialectOpenAIResponses, *serr)
@@ -84,7 +80,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 				finishTelemetry(status)
 			}()
 		}
-		status = s.dispatchResponsesPrepared(w, r, p.model, p.provider, dest, mode, effBody, sess, p.snap)
+		status = s.dispatchResponsesPrepared(w, r, p.model, p.provider, dest, translated, effBody, sess, p.snap)
 		return
 	}
 	if s.tel != nil {
@@ -109,29 +105,23 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	status = s.runWithFallback(w, r, config.DialectOpenAIResponses, p.snap, p.model, p.provider, stickySess,
 		func(aw http.ResponseWriter, req *http.Request, m *config.Model, prov *config.Provider) int {
 			tdest := prov.ResolveDialect(config.DialectOpenAIResponses, m.Dialect)
-			mode, rerr := dispatchNativeOrTranslated(config.DialectOpenAIResponses, tdest)
+			translated, rerr := needsTranslation(config.DialectOpenAIResponses, tdest)
 			if rerr != nil {
 				s.writeIngressError(aw, config.DialectOpenAIResponses, *rerr)
 				return rerr.Status
 			}
-			sess, effBody, serr := prepareSession(prov, req.Header, p.body, mode != "native", router.NoCompatFallback())
+			sess, effBody, serr := prepareSession(prov, req.Header, p.body, translated, router.NoCompatFallback())
 			if serr != nil {
 				s.writeIngressError(aw, config.DialectOpenAIResponses, *serr)
 				return serr.Status
 			}
 			s.observeSession(req.Context(), prov.Name, sess)
-			return s.dispatchResponsesPrepared(aw, req, m, prov, tdest, mode, effBody, sess, p.snap)
+			return s.dispatchResponsesPrepared(aw, req, m, prov, tdest, translated, effBody, sess, p.snap)
 		})
 }
 
-func (s *Server) dispatchResponsesPrepared(w http.ResponseWriter, r *http.Request, model *config.Model, prov *config.Provider, dest, mode string, effBody []byte, sess router.Session, snap *router.Snapshot) int {
-	if mode != "native" && mode != "responses_to_chat" && mode != "responses_to_anthropic" && mode != "responses_to_gemini" {
-		s.writeIngressError(w, config.DialectOpenAIResponses, protocol.RouterError{Status: 400,
-			Code: "unsupported_route",
-			Msg:  fmt.Sprintf("Upstream dialect %q is not implemented for this ingress; use a same-protocol route", dest)})
-		return 400
-	}
-	if mode != "native" {
+func (s *Server) dispatchResponsesPrepared(w http.ResponseWriter, r *http.Request, model *config.Model, prov *config.Provider, dest string, translated bool, effBody []byte, sess router.Session, snap *router.Snapshot) int {
+	if translated {
 		var keep func()
 		var serr *protocol.RouterError
 		if w, effBody, keep, serr = s.responses.record(w, r, effBody); serr != nil {
@@ -148,14 +138,14 @@ func (s *Server) dispatchResponsesPrepared(w http.ResponseWriter, r *http.Reques
 	if vfApplied {
 		w = newVisionLossResponseWriter(w)
 	}
-	if mode == "responses_to_chat" {
-		return s.serveResponsesTranslated(w, r, prov, model, effBody, sess, snap)
-	}
-	if mode == "responses_to_anthropic" {
-		return s.serveResponsesToAnthropic(w, r, prov, model, effBody, sess, snap)
-	}
-	if mode == "responses_to_gemini" {
-		return s.serveResponsesToGemini(w, r, prov, model, effBody, sess, snap)
+	if translated {
+		if dest == config.DialectOpenAIChat {
+			if handled, status := s.maybeServeResponsesSearch(w, r, prov, model, effBody, sess, snap); handled {
+				return status
+			}
+		}
+		return s.serveTranslated(w, r, translation{ingress: config.DialectOpenAIResponses, dest: dest,
+			prov: prov, model: model, body: effBody, sess: sess, snap: snap})
 	}
 	upstreamBody, rerr := rewriteModelAlias(effBody, model.Upstream)
 	if rerr != nil {

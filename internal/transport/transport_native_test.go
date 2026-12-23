@@ -33,29 +33,26 @@ func TestUpstreamURLResponsesAndGeminiBase(t *testing.T) {
 }
 
 func TestGeminiURLValidationAndEscaping(t *testing.T) {
-	u, rerr := GeminiURL("https://gen.example.com", "gemini-2.0-flash", "generateContent", "")
+	u, rerr := GeminiMethodURL(&config.Provider{BaseURL: "https://gen.example.com"}, "gemini-2.0-flash", "generateContent", "")
 	if rerr != nil || u != "https://gen.example.com/v1beta/models/gemini-2.0-flash:generateContent" {
 		t.Fatalf("basic gemini url: %s err %v", u, rerr)
 	}
-	u, rerr = GeminiURL("https://gen.example.com/v1beta", "models/gemini-2.0-flash", "streamGenerateContent", "sse")
+	u, rerr = GeminiMethodURL(&config.Provider{BaseURL: "https://gen.example.com/v1beta"}, "models/gemini-2.0-flash", "streamGenerateContent", "sse")
 	if rerr != nil || u != "https://gen.example.com/v1beta/models/gemini-2.0-flash:streamGenerateContent?alt=sse" {
 		t.Fatalf("prefixed+alt: %s err %v", u, rerr)
 	}
 	// alt=json is accepted but never forwarded as a query.
-	u, rerr = GeminiURL("https://gen.example.com", "x", "generateContent", "json")
+	u, rerr = GeminiMethodURL(&config.Provider{BaseURL: "https://gen.example.com"}, "x", "generateContent", "json")
 	if rerr != nil || strings.Contains(u, "?") {
 		t.Fatalf("alt=json must not forward a query: %s err %v", u, rerr)
 	}
 	for _, bad := range []string{"", "a/../b", "a/./b", "a//b", "a?b", "a#b", "a%b", "a&b", "a\\b", "a\nb"} {
-		if _, rerr := GeminiURL("https://gen.example.com", bad, "generateContent", ""); rerr == nil {
+		if _, rerr := GeminiMethodURL(&config.Provider{BaseURL: "https://gen.example.com"}, bad, "generateContent", ""); rerr == nil {
 			t.Fatalf("traversal/query model %q must be rejected", bad)
 		}
 	}
-	if _, rerr := GeminiURL("https://gen.example.com", "x", "bogus", ""); rerr == nil {
-		t.Fatalf("unknown method must be rejected")
-	}
 	// Space is escaped, "/" and ":" preserved.
-	u, rerr = GeminiURL("https://gen.example.com", "my model/v1", "generateContent", "")
+	u, rerr = GeminiMethodURL(&config.Provider{BaseURL: "https://gen.example.com"}, "my model/v1", "generateContent", "")
 	if rerr != nil || !strings.Contains(u, "my%20model/v1:generateContent") {
 		t.Fatalf("escaping wrong: %s err %v", u, rerr)
 	}

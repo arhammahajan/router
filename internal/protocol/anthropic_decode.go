@@ -11,10 +11,10 @@
 // error. Omitted, null, zero and false are therefore distinguished
 // explicitly at every boundary.
 //
-// Ordering rule: the IR (and the Chat destination) carries assistant text as
+// Ordering rule: the IR carries assistant text as
 // one ordered string plus an ordered tool-call list, and tool results as an
 // ordered list. An Anthropic message that interleaves text with tool_use, or
-// text with tool_result, has no exact Chat representation: reordering it
+// text with tool_result, has no exact IR representation: reordering it
 // silently would change the conversation, so mixed-order messages are
 // rejected in both modes rather than guessed. Pure-text, pure-tool_use and
 // pure-tool_result messages keep their order exactly.
@@ -30,73 +30,15 @@ import (
 	"strings"
 )
 
-// anthropicDestination selects the genuinely different mappings for the
-// shared Anthropic source validator: stop_sequences handling and the tool
-// strict plan. All other source validation (message shapes, history
-// identities, numeric literals, schema fidelity, thinking, tool_choice) is
-// destination-neutral and shared.
-type anthropicDestination int
-
-const (
-	anthropicDestChat anthropicDestination = iota
-	anthropicDestResponses
-	anthropicDestGemini
-)
-
 // ClaudeBillingHeaderPrefix is the prefix of Claude Code's leading
 // attribution/billing system block (e.g.
 // "x-anthropic-billing-header: cc_version=2.1.353.7ba; cc_entrypoint=sdk-cli;").
 const ClaudeBillingHeaderPrefix = "x-anthropic-billing-header:"
 
-// AnthropicDecodeOptions configures optional Anthropic request decoding
-// behaviors on translated non-Anthropic routes.
-type AnthropicDecodeOptions struct {
-	// StripClaudeBillingHeader controls whether a leading system[0] text block
-	// starting with ClaudeBillingHeaderPrefix is stripped from array-form
-	// system prompts during translation. Default is true (via
-	// DefaultAnthropicDecodeOptions).
-	StripClaudeBillingHeader bool
-}
-
-// DefaultAnthropicDecodeOptions returns the default decode options for
-// translated non-Anthropic routes.
-func DefaultAnthropicDecodeOptions() AnthropicDecodeOptions {
-	return AnthropicDecodeOptions{
-		StripClaudeBillingHeader: true,
-	}
-}
-
-// DecodeAnthropicRequest decodes raw JSON Anthropic Messages request bytes
-// into the IR plus the planned losses using DefaultAnthropicDecodeOptions.
-// It performs no I/O.
-func DecodeAnthropicRequest(raw []byte, lim Limits) (*Generation, []Loss, *RouterError) {
-	return DecodeAnthropicRequestWithOptions(raw, lim, DefaultAnthropicDecodeOptions())
-}
-
-// DecodeAnthropicRequestWithOptions decodes raw JSON Anthropic Messages
-// request bytes into the IR plus the planned losses with explicit options.
-// It performs no I/O.
-func DecodeAnthropicRequestWithOptions(raw []byte, lim Limits, opts AnthropicDecodeOptions) (*Generation, []Loss, *RouterError) {
-	return decodeAnthropicSourceWithOptions(raw, lim, anthropicDestChat, false, opts)
-}
-
-// decodeAnthropicSource is the single private Anthropic source validator.
-// Destination policy differs only for stop_sequences (Chat preserves up to
-// 4, Gemini carries at most 5 exactly and drops longer lists, Responses has
-// no contract and drops) and tool strict (Chat and Gemini have no slot and
-// diagnose an explicit true; Responses carries an explicit flag exactly
-// with the omitted default mapping to false). The parallel-disable control
-// additionally has no Gemini mapping and is diagnosed there. Public Chat
-// and Responses errors and losses are unchanged.
-func decodeAnthropicSource(raw []byte, lim Limits, dest anthropicDestination) (*Generation, []Loss, *RouterError) {
-	return decodeAnthropicSourceWithOptions(raw, lim, dest, false, DefaultAnthropicDecodeOptions())
-}
-
-func decodeAnthropicSourceWithMode(raw []byte, lim Limits, dest anthropicDestination, countTokens bool) (*Generation, []Loss, *RouterError) {
-	return decodeAnthropicSourceWithOptions(raw, lim, dest, countTokens, DefaultAnthropicDecodeOptions())
-}
-
-func decodeAnthropicSourceWithOptions(raw []byte, lim Limits, dest anthropicDestination, countTokens bool, opts AnthropicDecodeOptions) (*Generation, []Loss, *RouterError) {
+// decodeAnthropicRequest is the single Anthropic request validator. What
+// survives beyond validation is decided by the destination profile.
+// countTokens relaxes max_tokens and refuses stream=true.
+func decodeAnthropicRequest(raw []byte, lim Limits, dest *destination, countTokens, stripBillingHeader bool) (*Generation, []Loss, *RouterError) {
 	var top map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -212,7 +154,7 @@ func decodeAnthropicSourceWithOptions(raw []byte, lim Limits, dest anthropicDest
 		if rerr != nil {
 			return nil, nil, rerr
 		}
-		g.carryFormat(&OutputFormat{Schema: schema}, formatPath, dest.content(), lose)
+		g.carryFormat(&OutputFormat{Schema: schema}, formatPath, dest, lose)
 	}
 
 	// temperature / top_p: finite numbers in the IR contract range.
@@ -251,7 +193,7 @@ func decodeAnthropicSourceWithOptions(raw []byte, lim Limits, dest anthropicDest
 			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 				Msg: "'top_k' must be a non-negative integer"}
 		}
-		if !g.carryTopK(int(i), dest.content()) {
+		if !g.carryTopK(int(i), dest) {
 			loseDrop("top_k", "no reviewed bridge mapping")
 		}
 	}
@@ -286,29 +228,16 @@ func decodeAnthropicSourceWithOptions(raw []byte, lim Limits, dest anthropicDest
 			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 				Msg: "'stop_sequences' must be an array of strings"}
 		}
+		stops := make([]string, 0, len(arr))
 		for _, e := range arr {
 			var s string
 			if err := json.Unmarshal(e, &s); err != nil {
 				return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 					Msg: "'stop_sequences' must be an array of strings"}
 			}
-			if dest == anthropicDestChat || dest == anthropicDestGemini {
-				g.Stop = append(g.Stop, s)
-			}
+			stops = append(stops, s)
 		}
-		if dest == anthropicDestChat {
-			if len(g.Stop) > 4 {
-				loseDrop("stop_sequences", "Chat carries at most 4 stop sequences")
-				g.Stop = g.Stop[:4]
-			}
-		} else if dest == anthropicDestGemini {
-			if len(g.Stop) > 5 {
-				lose("stop_sequences", "Gemini stopSequences supports at most 5 entries", true)
-				g.Stop = g.Stop[:5]
-			}
-		} else if len(arr) > 0 {
-			loseDrop("stop_sequences", "no reviewed bridge mapping")
-		}
+		g.carryStops(stops, "stop_sequences", dest, lose)
 	}
 
 	// system: string shorthand or an array of text blocks.
@@ -342,7 +271,7 @@ func decodeAnthropicSourceWithOptions(raw []byte, lim Limits, dest anthropicDest
 				if rerr != nil {
 					return nil, nil, rerr
 				}
-				if bi == 0 && opts.StripClaudeBillingHeader && isClaudeBillingSystemBlock(b, t.Text) {
+				if bi == 0 && stripBillingHeader && isClaudeBillingSystemBlock(b, t.Text) {
 					// Strip Claude Code's leading attribution/billing system
 					// block on translated non-Anthropic routes. Stripping this
 					// client metadata block is not a translation loss (works
@@ -381,7 +310,7 @@ func decodeAnthropicSourceWithOptions(raw []byte, lim Limits, dest anthropicDest
 			return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 				Msg: "'messages' must contain objects with string roles"}
 		}
-		ms, rerr := decodeAnthropicMessage(i, item, lose, lim, dest.content())
+		ms, rerr := decodeAnthropicMessage(i, item, lose, lim, dest)
 		if rerr != nil {
 			return nil, nil, rerr
 		}
@@ -411,7 +340,7 @@ func decodeAnthropicSourceWithOptions(raw []byte, lim Limits, dest anthropicDest
 				return nil, nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 					Msg: "'tools' must contain objects"}
 			}
-			def, rerr := decodeAnthropicToolForDest(i, item, lose, lim, dest)
+			def, rerr := decodeAnthropicTool(i, item, lose, lim, dest)
 			if rerr != nil {
 				return nil, nil, rerr
 			}
@@ -465,10 +394,9 @@ func decodeAnthropicSourceWithOptions(raw []byte, lim Limits, dest anthropicDest
 		loseDrop("tool_choice", "parallel control requires tools")
 		g.ParallelToolCalls = nil
 	}
-	if dest == anthropicDestGemini && g.ParallelToolCalls != nil {
-		// Gemini generations allow parallel function calls by default with
-		// no disable control: an explicit disable has no mapping, so it is
-		// diagnosed and dropped rather than silently ignored.
+	if !dest.parallelControl && g.ParallelToolCalls != nil {
+		// An explicit disable has no mapping, so it is diagnosed and
+		// dropped rather than silently ignored.
 		loseDrop("tool_choice.disable_parallel_tool_use", "no reviewed bridge mapping")
 		g.ParallelToolCalls = nil
 	}
@@ -552,7 +480,7 @@ func knownAnthropicField(key string) bool {
 // non-null, must be summarized/omitted (malformed otherwise, 400 before
 // any loss); a well-formed admitted display is an independent diagnosed
 // dropped loss (field "thinking.display") alongside the Budget intent.
-func validateAnthropicThinking(raw json.RawMessage, dest anthropicDestination, effort string, gen *Generation, lose func(string, string)) *RouterError {
+func validateAnthropicThinking(raw json.RawMessage, dest *destination, effort string, gen *Generation, lose func(string, string)) *RouterError {
 	if isNull(raw) {
 		return nil
 	}
@@ -588,7 +516,7 @@ func validateAnthropicThinking(raw json.RawMessage, dest anthropicDestination, e
 					Msg: "'thinking." + k + "' must be absent when type is 'disabled'"}
 			}
 		}
-		if dest == anthropicDestGemini {
+		if !dest.thinkingOff {
 			lose("thinking", "no reviewed bridge mapping")
 			return nil
 		}
@@ -867,7 +795,7 @@ func validateAnthropicLossField(key string, raw json.RawMessage, lose func(strin
 // interleaving text with tool_use, is rejected: the IR cannot preserve the
 // cross-kind order, and reordering silently would change the conversation.
 // Pure messages expand to one or more IR messages in block order.
-func decodeAnthropicMessage(i int, item map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest contentDest) ([]Message, *RouterError) {
+func decodeAnthropicMessage(i int, item map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest *destination) ([]Message, *RouterError) {
 	prefix := fmt.Sprintf("messages[%d]", i)
 	for key := range item {
 		switch key {
@@ -999,7 +927,7 @@ func decodeAnthropicAssistantBlocks(prefix string, blocks []map[string]json.RawM
 // the text and media beside them. Every destination takes results directly
 // after the calls they answer, so results come first; content that preceded a
 // result in the source moves after it as a diagnosed approximation.
-func decodeAnthropicUserBlocks(prefix string, blocks []map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest contentDest) ([]Message, *RouterError) {
+func decodeAnthropicUserBlocks(prefix string, blocks []map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest *destination) ([]Message, *RouterError) {
 	var content contentBuilder
 	var results []ToolResult
 	for bi, b := range blocks {
@@ -1234,7 +1162,7 @@ func compactAnthropicInput(what string, raw json.RawMessage, lim Limits) (json.R
 // a malformed hint is a 400 before any loss. The tool_use_id echoes the
 // paired tool_use id verbatim, so it follows the same opaque-handle rule as
 // tool_use id (bounded nonempty string), not the tool-name grammar.
-func decodeAnthropicToolResult(prefix string, bi int, b map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest contentDest) (*ToolResult, *RouterError) {
+func decodeAnthropicToolResult(prefix string, bi int, b map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest *destination) (*ToolResult, *RouterError) {
 	what := fmt.Sprintf("%s.content[%d]", prefix, bi)
 	for k := range b {
 		switch k {
@@ -1290,7 +1218,7 @@ func decodeAnthropicToolResult(prefix string, bi int, b map[string]json.RawMessa
 				}
 				if isMedia {
 					for _, block := range blocks {
-						if block.Kind != ContentKindText && (dest == contentDestChat || dest == contentDestGemini) {
+						if block.Kind != ContentKindText && !dest.resultMedia {
 							lose(pp, resultMediaMoved, true)
 						}
 						built.add(block)
@@ -1328,7 +1256,7 @@ func decodeAnthropicToolResult(prefix string, bi int, b map[string]json.RawMessa
 			return nil, &RouterError{Status: 400, Code: CodeInvalidRequest,
 				Msg: fmt.Sprintf("'%s.is_error' must be bool", what)}
 		}
-		if isErr && dest != contentDestGemini {
+		if isErr && !dest.toolErrors {
 			lose(what+".is_error", "OpenAI tool results carry no error marker", false)
 			isErr = false
 		}
@@ -1370,22 +1298,13 @@ func compactAnthropicToolSchema(prefix, member string, raw json.RawMessage, lim 
 	return append(json.RawMessage(nil), compact.Bytes()...), nil
 }
 
-// decodeAnthropicTool validates one ordinary function tool definition for
-// the Chat destination. The Anthropic "custom" type marker denotes a plain
-// JSON-schema function (unlike OpenAI freeform custom tools); any other
-// tool type is a provider-native or versioned client tool with no bridge
-// mapping.
-func decodeAnthropicTool(i int, item map[string]json.RawMessage, lose func(string, string, bool), lim Limits) (*ToolDef, *RouterError) {
-	return decodeAnthropicToolForDest(i, item, lose, lim, anthropicDestChat)
-}
-
-// decodeAnthropicToolForDest is the single private tool validator. The
-// strict plan is destination-specific: an explicit true goes through
-// carryStrictTool; omitted or false asks for no guarantee and stays absent,
-// except on Responses, whose own default is strict, so it becomes an
-// explicit false. All other source validation is
-// shared, reusing the existing message/schema/tool helpers.
-func decodeAnthropicToolForDest(i int, item map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest anthropicDestination) (*ToolDef, *RouterError) {
+// decodeAnthropicTool validates one ordinary function tool definition. The
+// Anthropic "custom" type marker denotes a plain JSON-schema function (unlike
+// OpenAI freeform custom tools); any other tool type is a provider-native or
+// versioned client tool with no bridge mapping. An omitted strict flag stays
+// absent, except where the destination's own default is strict: there it
+// becomes an explicit false.
+func decodeAnthropicTool(i int, item map[string]json.RawMessage, lose func(string, string, bool), lim Limits, dest *destination) (*ToolDef, *RouterError) {
 	prefix := fmt.Sprintf("tools[%d]", i)
 	if rawT, ok := item["type"]; ok && !isNull(rawT) {
 		var typ string
@@ -1394,14 +1313,8 @@ func decodeAnthropicToolForDest(i int, item map[string]json.RawMessage, lose fun
 				Msg: fmt.Sprintf("Unsupported or invalid request field for translation: %q", prefix+".type")}
 		}
 		if typ != "custom" {
-			bridge := "Chat"
-			if dest == anthropicDestResponses {
-				bridge = "Responses"
-			} else if dest == anthropicDestGemini {
-				bridge = "Gemini"
-			}
 			return nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-				Msg: fmt.Sprintf("Tool type %q has no %s bridge mapping; ordinary function tools only", typ, bridge)}
+				Msg: fmt.Sprintf("Tool type %q has no %s bridge mapping; ordinary function tools only", typ, dest.name)}
 		}
 	}
 	for k := range item {
@@ -1438,7 +1351,7 @@ func decodeAnthropicToolForDest(i int, item map[string]json.RawMessage, lose fun
 		schema = compacted
 	}
 	var strictPtr *bool
-	if dest != anthropicDestResponses {
+	if !dest.strictByDefault {
 		// Omitted or explicit false asks for no guarantee, which is every
 		// destination's default when the flag is absent.
 		if rawS, ok := item["strict"]; ok && !isNull(rawS) {
@@ -1510,7 +1423,7 @@ func decodeAnthropicToolForDest(i int, item map[string]json.RawMessage, lose fun
 		lose(prefix+".input_examples", "no reviewed bridge mapping", false)
 	}
 	def := &ToolDef{Name: name, Description: desc, Schema: schema, Strict: strictPtr}
-	carryStrictTool(def, prefix+".strict", dest.content(), false, lose)
+	carryStrictTool(def, prefix+".strict", dest, false, lose)
 	return def, nil
 }
 

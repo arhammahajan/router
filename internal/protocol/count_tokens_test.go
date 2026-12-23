@@ -179,11 +179,11 @@ func TestEncodeGeminiCountTokensRequest(t *testing.T) {
 }
 
 func countAsAnthropic(via Dialect, raw []byte) ([]byte, *RouterError) {
-	n, rerr := ParseTokenCount(via, raw)
+	n, rerr := CodecFor(via).ParseTokenCount(raw)
 	if rerr != nil {
 		return nil, rerr
 	}
-	return RenderTokenCount(DialectAnthropic, n), nil
+	return CodecFor(DialectAnthropic).RenderTokenCount(n), nil
 }
 
 func TestTranslateResponsesCountTokensJSON(t *testing.T) {

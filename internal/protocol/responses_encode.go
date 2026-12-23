@@ -1,5 +1,4 @@
-// Chat -> Responses request encoding. One plan is encoded once; the IR
-// produced by DecodeChatForResponses is rendered as an OpenAI Responses
+// Responses request encoding. The IR is rendered once as an OpenAI Responses
 // request body for the configured upstream model.
 //
 // Wire contract notes (reviewed against the official Responses reference,
@@ -46,7 +45,7 @@ func EncodeResponsesRequest(gen *Generation, planned PlannedEffort, upstreamMode
 		// Stateless translation: never reuse upstream conversation state.
 		// Forced explicitly so the wire never depends on an upstream
 		// default; a source store=true is a diagnosed loss, not a silent
-		// change (see DecodeChatForResponses).
+		// change.
 		"store":  false,
 		"stream": gen.Stream,
 	}

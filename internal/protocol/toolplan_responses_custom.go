@@ -336,7 +336,7 @@ func decodeResponsesCustomCall(prefix string, obj map[string]json.RawMessage, lo
 }
 
 // decodeResponsesCustomCallOutput validates one custom_tool_call_output item.
-func decodeResponsesCustomCallOutput(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits, plan *ToolPlan, customResults map[string]bool, dest contentDest) (*Message, *RouterError) {
+func decodeResponsesCustomCallOutput(prefix string, obj map[string]json.RawMessage, lose func(string, string, bool), lim Limits, plan *ToolPlan, customResults map[string]bool, dest *destination) (*Message, *RouterError) {
 	for k := range obj {
 		switch k {
 		case "type", "id", "call_id", "output", "status", "name", "namespace", "caller":

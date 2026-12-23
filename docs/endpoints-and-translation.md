@@ -137,22 +137,21 @@ When the ingress dialect matches the upstream route dialect, the router uses nat
 
 For Gemini URLs, the router decodes `EscapedPath` once, the same way Python decodes `urlsplit().path` with a single `unquote`. Raw `/` and `%2F` resolve to the same `/` model, while `%252F` decodes to a literal `%2F` and routes to the percent alias. Traversal and query encodings cannot escape the route. The router maps the public name to the upstream model path segment with traversal and query escaping.
 
-These rules hold for generation. The router supports 12 translated dialect pairs through the typed intermediate representation with strict or lossy policy enforcement.
+These rules hold for generation. Every other combination of the four dialects is translated through the typed intermediate representation, with strict or lossy policy and commitment-aware streaming. What happens depends on each side separately, never on the pair:
 
-| Client ingress | Upstream route | Dispatch behavior |
-| --- | --- | --- |
-| Chat | `anthropic` | Translates through the typed IR with strict or lossy policy and commitment-aware SSE. |
-| Anthropic | `openai-chat` | Translates through the typed IR with strict or lossy policy and commitment-aware SSE. |
-| Chat | `openai-responses` | Translates with the Responses-destination loss plan, commitment-aware SSE into Chat chunks, and `store: false` forced on the wire. |
-| Responses | `openai-chat` | Translates with the Chat-destination loss plan, commitment-aware SSE into Responses events, and pre-I/O refusal of `conversation`, `prompt`, and `background`. |
-| Responses | `anthropic` | Translates with the Anthropic-destination loss plan, commitment-aware SSE into Responses events, and pre-I/O refusal of `conversation`, `prompt`, and `background`. |
-| Anthropic | `openai-responses` | Translates with the Responses-destination loss plan and commitment-aware SSE into Anthropic events. |
-| Chat | `gemini` | Translates with the Gemini-destination loss plan, commitment-aware SSE into Chat chunks, and SSE or JSON-array decoder selection from the reviewed upstream `Content-Type`. |
-| Gemini | `openai-chat` | Translates with the Chat-destination loss plan and commitment-aware SSE or incremental JSON-array downstream framing following the requested `alt` parameter. |
-| Responses | `gemini` | Translates with the Gemini-destination loss plan, URL-owned `generateContent` or `streamGenerateContent?alt=sse`, decoder selection from upstream `Content-Type`, diagnosis of source `store: true` as a loss, and pre-I/O refusal of `conversation`, `prompt`, and `background`. |
-| Gemini | `openai-responses` | Translates with the Responses-destination loss plan, URL-owned model and method, `store: false` forced on the wire, and downstream framing following `alt`, where `alt=sse` sends SSE and other values send an incremental JSON array. |
-| Anthropic | `gemini` | Translates with the Gemini-destination loss plan and URL-owned `generateContent` or `streamGenerateContent?alt=sse`. |
-| Gemini | `anthropic` | Translates with the Anthropic-destination loss plan and downstream framing following the requested `alt` parameter. |
+| Upstream route | What the upstream receives |
+| --- | --- |
+| `openai-chat` | Settings Chat can carry; the rest are losses. |
+| `openai-responses` | Settings Responses can carry, with `store: false` forced on the wire. |
+| `anthropic` | Settings Anthropic can carry, with a default `max_tokens` when the client sent none. |
+| `gemini` | Settings Gemini can carry, at `generateContent` or `streamGenerateContent?alt=sse`. A streamed answer is read as SSE or a JSON array according to its `Content-Type`. |
+
+| Client ingress | What the client receives |
+| --- | --- |
+| Chat | Chat chunks ending in `[DONE]`. |
+| Responses | Responses events that repeat the request's `tools` and `tool_choice`. `conversation`, `prompt` and `background` are refused before upstream I/O. |
+| Anthropic | Anthropic events. |
+| Gemini | SSE for `alt=sse`, otherwise an incremental JSON array. Model and method come from the URL. |
 
 Any other dialect pair, including an unknown dialect, returns HTTP 400 with `unsupported_route` in the ingress error envelope before any upstream I/O.
 
@@ -174,7 +173,20 @@ Thought parts, hosted-tool parts, and per-modality token breakdowns follow the [
 
 ## Shared translation rules
 
-All six bidirectional dialect pairs share the core translation, compatibility, streaming, bound, and header isolation contracts described below.
+All translated routes share the core translation, compatibility, streaming, bound, and header isolation contracts described below.
+
+### Hub and spokes
+
+The translator is a hub with one spoke per dialect. A new dialect adds its own files and never touches another dialect's:
+
+| Part | Where |
+| --- | --- |
+| Wire format: requests, responses, streams and token counts | a `Codec` in `internal/protocol/codec_<dialect>.go` |
+| What the dialect can carry as an upstream | a profile in `internal/protocol/destination.go` |
+| Error frames and framing towards the client | a `clientSpoke` in `internal/server/client_<dialect>.go` |
+| Request and response flow, shared by every route | `internal/server/translate.go` and `translate_stream.go` |
+
+Some shared code still lists the dialects and needs a case for a new one: response fit rules (`CheckRepresentable`, `response_fit.go`, `response_relax.go`), endpoint paths, provider effort scopes, native default and forced parameters, routing rule matching, vision fallback, error envelopes and telemetry.
 
 ### Typed IR and strict or lossy policy
 
@@ -449,7 +461,7 @@ The Responses and Gemini bridge covers ordered text messages, ordinary function 
 
 Gemini ingress forces `store: false` on the Responses upstream wire. Responses ingress sends no `store` field to Gemini, and an explicit source `store: true` is a diagnosed loss. The bridge refuses `conversation`, `prompt`, and `background: true` before upstream I/O. `previous_response_id` needs the [response store](#stored-responses).
 
-Gemini source `stopSequences` accepts at most five non-empty strings. Malformed arrays or lists with more than five entries return HTTP 400 in both modes before destination loss planning. Valid lists become a dropped loss for the Responses destination, which has no stop-sequence contract.
+Gemini source `stopSequences` accepts at most five non-empty strings. Malformed arrays or lists with more than five entries return HTTP 400 in both modes before destination loss planning. Valid lists become a dropped loss for the Responses destination, which has no stop-sequence contract. Chat takes four, so a fifth is left out with an approximated loss.
 
 The router sends the Gemini model and method in the upstream URL only, via `generateContent` or `streamGenerateContent?alt=sse`. The wire body never carries `model` or `stream`. Upstream Gemini `Content-Type` selects the framed decoder between `text/event-stream` and `application/json` array without body sniffing, and any other content type returns a pre-commit HTTP 502. Downstream Gemini framing follows `alt`, where `?alt=sse` sends SSE data-only frames and omitted `alt` or `alt=json` sends an incremental JSON array.
 
@@ -471,8 +483,6 @@ Responses downstream reuses the validated typed `tools` and `tool_choice` echo a
 
 ## Anthropic and Gemini
 
-Response translators run from the upstream dialect back to the client, so their names follow the upstream source rather than the ingress.
-
 | Client ingress | Upstream | JSON response translator |
 | --- | --- | --- |
 | Anthropic | Gemini | `TranslateGeminiJSONToAnthropic` |
@@ -490,7 +500,7 @@ Call IDs are shared opaque bounded strings preserved verbatim with no character-
 
 The router sends the Gemini model and streaming method in the upstream URL only, via `generateContent` or `streamGenerateContent?alt=sse`. The wire body never carries `model` or `stream`. Upstream Gemini streams always request `alt=sse`. The router selects the framed decoder from the actual upstream `Content-Type` and accepts `text/event-stream` or `application/json` array without body sniffing.
 
-Downstream Gemini framing follows the client `alt` parameter through the shared `copyGeminiDownstream` flow. `?alt=sse` sends `text/event-stream` data-only frames, and omitted `alt` or `alt=json` sends an incremental JSON array. The bridge checks translated JSON in both directions against `max_body_bytes` after translation because escaping can expand a fitting upstream body past the limit. The downstream public model comes from the request `call.name` and route alias. The bridge emits it as Gemini `modelVersion` and never exposes the upstream ID.
+Downstream Gemini framing follows the client `alt` parameter. `?alt=sse` sends `text/event-stream` data-only frames, and omitted `alt` or `alt=json` sends an incremental JSON array. The bridge checks translated JSON in both directions against `max_body_bytes` after translation because escaping can expand a fitting upstream body past the limit. The downstream public model comes from the request `call.name` and route alias. The bridge emits it as Gemini `modelVersion` and never exposes the upstream ID.
 
 ### Ordering guards and cache accounting
 

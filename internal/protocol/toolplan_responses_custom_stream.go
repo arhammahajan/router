@@ -1,6 +1,8 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+)
 
 // Emulated custom stream restoration: buffers upstream function argument
 // bytes for Responses custom tools and re-emits them as typed custom

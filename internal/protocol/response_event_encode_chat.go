@@ -14,12 +14,9 @@
 //     created_at per generation (time.Now, matching the shared
 //     complete-target policy which mints per response); public model on
 //     every chunk.
-//   - Role delta first ({"role":"assistant","content":""}), grounded in
-//     anthropic_to_chat.go ensureStarted, gemini_to_chat_stream.go
-//     ensureStarted, chat_responses_stream.go r2csEnsureStarted. Commitment
+//   - Role delta first ({"role":"assistant","content":""}). Commitment
 //     happens on the first BlockOpen (like Anthropic/Responses targets);
-//     an empty generation still commits at the terminal (like G2C/R2C
-//     terminal ensureStarted).
+//     an empty generation still commits at the terminal.
 //   - Text fragments forward immediately as {"content":...}; refusal
 //     fragments as {"refusal":...} (Responses->Chat precedent; Chat source
 //     never emits refusal deltas, other sources may).

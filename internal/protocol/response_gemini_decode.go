@@ -70,6 +70,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -745,4 +746,42 @@ func geminiParseFunctionCall(raw json.RawMessage, pi int, lim Limits, prefix str
 		out = compacted
 	}
 	return n, callID, present, out, fcSig, nil
+}
+
+func g2cIsFilterFinish(finish string) bool {
+	switch finish {
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+		"IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "IMAGE_OTHER",
+		"LANGUAGE", "NO_IMAGE", "IMAGE_NO_IMAGE", "SPII_MODEL", "BLOCKLIST_MODEL":
+		return true
+	}
+	return false
+}
+
+func g2cCompactArgsObject(what string, raw json.RawMessage, lim Limits) (json.RawMessage, *RouterError) {
+	bad := &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream returned an invalid response"}
+	if len(raw) > lim.MaxArgsChars {
+		return nil, &RouterError{Status: 502, Code: CodeUpstreamBad, Msg: "Upstream tool call exceeds the size bound"}
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, bad
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err != nil {
+		return nil, bad
+	}
+	// Confirm the compacted value decodes to an object (guards `{}`
+	//-shaped scalars and trailing garbage the compactor tolerates).
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(compact.Bytes()))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		return nil, bad
+	}
+	if _, isObj := v.(map[string]any); !isObj {
+		return nil, bad
+	}
+	_ = what
+	return json.RawMessage(compact.Bytes()), nil
 }

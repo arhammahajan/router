@@ -3,16 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strconv"
-	"time"
 
-	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
 	"github.com/arhammahajan/router/internal/provider"
-	"github.com/arhammahajan/router/internal/requestparams"
 	"github.com/arhammahajan/router/internal/router"
 	"github.com/arhammahajan/router/internal/searxng"
 	"github.com/arhammahajan/router/internal/telemetry"
@@ -43,27 +39,22 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return true, rerr.Status
 	}
-	if gen.Reasoning.IsPresent() && provider.ForKind(p.Kind).RefusesUnobservedReasoning() {
-		s.writeIngressError(w, config.DialectOpenAIResponses, protocol.RouterError{Status: 400,
-			Code: protocol.CodeInvalidGeneration,
-			Msg:  "Responses reasoning requires a same-protocol route"})
-		return true, 400
-	}
 	dest := p.ResolveDialect(config.DialectOpenAIResponses, model.Dialect)
-	contract := snap.RequestCapability(model, p)
-	report := requestparams.ApplyGeneration(gen, &losses, effectiveRequestParams(p, model), contract, dest)
-	caps := capability.ReasoningFor(contract)
-	scope := provider.ForKind(p.Kind).EffortScope(dest)
-	planned, planLosses := protocol.PlanEffort(gen.Reasoning, caps, scope)
-	losses = append(losses, planLosses...)
-	requestparams.ReconcilePlannedEffort(&report, planned, planLosses)
-	kept, rerr := protocol.EnforcePolicy(losses, p.IsLossy())
+	if rerr := refuseUnobservedReasoning(gen, p, dest); rerr != nil {
+		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
+		return true, rerr.Status
+	}
+	planned, kept, report, rerr := planGeneration(gen, losses, p, model, dest, snap)
 	if rerr != nil {
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return true, rerr.Status
 	}
 	observeRequestParams(r.Context(), report)
 	loss := newLossReport(kept)
+	// The client sees the web_search_preview tool it sent, not the function
+	// that stands in for it upstream.
+	client := &responsesClient{model: model.Name,
+		tools: json.RawMessage(`[{"type":"web_search_preview"}]`), choice: json.RawMessage(`"auto"`)}
 	defer loss.trailer(w)
 	url, rerr := transport.GenerationEndpoint(p, dest)
 	if rerr != nil {
@@ -115,23 +106,14 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 				// typed first answer via typed events through the
 				// existing lifecycle/Responses encoder. No fabricated
 				// upstream SSE and no second model call.
-				return true, s.streamSearchNoCall(w, r, resp1, model.Name, loss, res1.Header)
+				return true, s.streamSearchNoCall(w, r, resp1, client, loss, res1.Header)
 			}
 			translated, rerr := protocol.EncodeResponsesResponse(resp1, model.Name)
 			if rerr != nil {
 				s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 				return true, rerr.Status
 			}
-			enriched, rerr := enrichResponsesEnvelope(translated, searchSourceToolsRaw(), searchSourceChoiceRaw(), s.cfg.Server.MaxBodyBytes)
-			if rerr != nil {
-				s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
-				return true, rerr.Status
-			}
-			forwardRetryHints(w, res1.Header)
-			w.Header().Set("Content-Type", "application/json")
-			loss.set(w)
-			s.writeJSON(w, 200, enriched)
-			return true, 200
+			return true, s.writeTranslated(w, client, translated, loss, res1.Header)
 		}
 		s.writeIngressError(w, config.DialectOpenAIResponses, *qerr)
 		return true, qerr.Status
@@ -221,18 +203,17 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 			s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 			return true, rerr.Status
 		}
-		defer res2.Stream.Close()
 		if p.IsLossy() {
 			loss.relax(dest, res2, lim)
 		}
 		enc := protocol.NewResponsesEventEncoder(model.Name, lim)
 		enc.SetSearchPrelude(trace, resp1.Usage, gen.MaxTokens)
-		return true, s.copyResponsesStream(w, r, res2, model.Name, loss, searchSourceToolsRaw(), searchSourceChoiceRaw(),
-			func(src io.Reader, dst io.Writer, flush func()) *protocol.RouterError {
-				frames := protocol.NewSSEFrameReader(src, lim)
+		return true, s.copyTranslatedStream(w, r, res2.Stream, res2.Header, client, loss,
+			func(c *streamCopy) *protocol.RouterError {
+				frames := protocol.NewSSEFrameReader(c.src, lim)
 				dec := protocol.NewChatStreamDecoderWithPolicy(lim, p.IsLossy())
 				dec.SetStripLlamaSwapLoadingState(p.Kind == provider.KindLlamaSwap)
-				return protocol.TranslateStream(frames, dec, enc, dst, flush, lim, protocol.DialectChat)
+				return protocol.TranslateStream(frames, dec, enc, c.dst, c.flush, lim, protocol.DialectChat)
 			})
 	}
 	res2, rerr := s.up.Do(r.Context(), p, s.cfg.Retry, url, headers, upstreamBody2, false, s.cfg.Server.MaxBodyBytes)
@@ -276,133 +257,59 @@ func (s *Server) maybeServeResponsesSearch(w http.ResponseWriter, r *http.Reques
 		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
 		return true, rerr.Status
 	}
-	enriched, rerr := enrichResponsesEnvelope(translated, searchSourceToolsRaw(), searchSourceChoiceRaw(), s.cfg.Server.MaxBodyBytes)
-	if rerr != nil {
-		s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
-		return true, rerr.Status
-	}
-	forwardRetryHints(w, res2.Header)
-	w.Header().Set("Content-Type", "application/json")
-	loss.set(w)
-	s.writeJSON(w, 200, enriched)
-	return true, 200
+	return true, s.writeTranslated(w, client, translated, loss, res2.Header)
 }
 
-// streamSearchNoCall renders the already-decoded complete typed first
-// answer via typed lifecycle/encoder events. No upstream SSE is
-// fabricated and no second model call runs. Commitment mirrors the
-// ordinary stream: pre-commit failures are HTTP errors, post-commit
-// failures emit one response.failed with no success.
-func (s *Server) streamSearchNoCall(w http.ResponseWriter, r *http.Request, resp protocol.Response, publicModel string, loss *lossReport, retryHeader http.Header) int {
-	timeout := time.Duration(s.cfg.Server.WriteTimeout * float64(time.Second))
-	rc := http.NewResponseController(w)
-	if timeout > 0 {
-		defer rc.SetWriteDeadline(time.Time{})
-	}
-	committer := &responsesStreamCommitter{
-		w: w, rc: rc, timeout: timeout,
-		loss: loss, retryHeader: retryHeader,
-	}
-	lim := protocol.DefaultLimits()
-	toolsRaw, choiceRaw := searchSourceToolsRaw(), searchSourceChoiceRaw()
-	echo := &responsesEchoWriter{dst: committer, tools: toolsRaw, choice: choiceRaw, maxFrame: lim.MaxFrameBytes}
-	flushFailed := false
-	flush := func() {
-		if timeout > 0 {
-			rc.SetWriteDeadline(time.Now().Add(timeout))
+// streamSearchNoCall streams the already decoded first answer through the
+// ordinary encoder and stream copy, without a second model call.
+func (s *Server) streamSearchNoCall(w http.ResponseWriter, r *http.Request, resp protocol.Response, client *responsesClient, loss *lossReport, upstream http.Header) int {
+	return s.copyTranslatedStream(w, r, http.NoBody, upstream, client, loss, func(c *streamCopy) *protocol.RouterError {
+		events := []protocol.ResponseEvent{protocol.ResponseStart{
+			ID: resp.ID, Model: resp.Model, Source: protocol.DialectChat,
+			IDOrigin: resp.IDOrigin, ModelOrigin: resp.ModelOrigin,
+		}}
+		text := func(id protocol.ItemID, kind protocol.BlockKind, text string) {
+			events = append(events, protocol.BlockOpen{Item: id, Kind: kind},
+				protocol.TextFragment{Item: id, Text: text}, protocol.BlockClose{Item: id})
 		}
-		if ferr := rc.Flush(); ferr != nil {
-			flushFailed = true
-			committer.failed = true
-		} else if timeout > 0 {
-			rc.SetWriteDeadline(time.Now().Add(timeout))
-		}
-	}
-	enc := protocol.NewResponsesEventEncoder(publicModel, lim)
-	lifecycle := protocol.NewResponseLifecycle(lim, protocol.DialectChat)
-	aborted := false
-	fail := func(rerr *protocol.RouterError) *protocol.RouterError {
-		if rerr != nil && enc.Committed() && !aborted {
-			aborted = true
-			enc.Abort(echo, flush)
-		}
-		return rerr
-	}
-	feed := func(ev protocol.ResponseEvent) *protocol.RouterError {
-		if rerr := lifecycle.Observe(ev); rerr != nil {
-			return fail(rerr)
-		}
-		if lifecycle.Failed() {
-			return fail(lifecycle.Failure())
-		}
-		if eerr := enc.Encode(echo, flush, ev); eerr != nil {
-			if eerr.WriteFailed {
-				return eerr.Err
+		for _, it := range resp.Items {
+			switch v := it.(type) {
+			case protocol.TextItem:
+				text(protocol.ItemID(v.ID), protocol.BlockText, v.Text)
+			case protocol.RefusalItem:
+				text(protocol.ItemID(v.ID), protocol.BlockRefusal, v.Text)
+			default:
+				return &protocol.RouterError{Status: 502, Code: protocol.CodeUpstreamBad, Msg: "Upstream returned an invalid response"}
 			}
-			return fail(eerr.Err)
 		}
+		events = append(events, protocol.UsageEvent{Usage: resp.Usage}, protocol.CompletionEvent{Finish: resp.Finish})
+
+		lim := protocol.DefaultLimits()
+		enc := protocol.NewResponsesEventEncoder(client.model, lim)
+		lifecycle := protocol.NewResponseLifecycle(lim, protocol.DialectChat)
+		abort := func(rerr *protocol.RouterError) *protocol.RouterError {
+			if enc.Committed() {
+				enc.Abort(c.dst, c.flush)
+			}
+			return rerr
+		}
+		for _, ev := range events {
+			if rerr := lifecycle.Observe(ev); rerr != nil {
+				return abort(rerr)
+			}
+			if lifecycle.Failed() {
+				return abort(lifecycle.Failure())
+			}
+			if eerr := enc.Encode(c.dst, c.flush, ev); eerr != nil {
+				if eerr.WriteFailed {
+					return eerr.Err
+				}
+				return abort(eerr.Err)
+			}
+		}
+		observeStreamUsageProbe(telemetry.ProbeFromContext(r.Context()), resp.Usage)
 		return nil
-	}
-	events := make([]protocol.ResponseEvent, 0, 2*len(resp.Items)+3)
-	events = append(events, protocol.ResponseStart{
-		ID: resp.ID, Model: resp.Model, Source: protocol.DialectChat,
-		IDOrigin: resp.IDOrigin, ModelOrigin: resp.ModelOrigin,
 	})
-	for _, it := range resp.Items {
-		switch v := it.(type) {
-		case protocol.TextItem:
-			events = append(events, protocol.BlockOpen{Item: protocol.ItemID(v.ID), Kind: protocol.BlockText})
-			events = append(events, protocol.TextFragment{Item: protocol.ItemID(v.ID), Text: v.Text})
-			events = append(events, protocol.BlockClose{Item: protocol.ItemID(v.ID)})
-		case protocol.RefusalItem:
-			events = append(events, protocol.BlockOpen{Item: protocol.ItemID(v.ID), Kind: protocol.BlockRefusal})
-			events = append(events, protocol.TextFragment{Item: protocol.ItemID(v.ID), Text: v.Text})
-			events = append(events, protocol.BlockClose{Item: protocol.ItemID(v.ID)})
-		default:
-			rerr := &protocol.RouterError{Status: 502, Code: protocol.CodeUpstreamBad, Msg: "Upstream returned an invalid response"}
-			if !committer.committed {
-				s.writeIngressError(w, config.DialectOpenAIResponses, *rerr)
-				return rerr.Status
-			}
-			if !committer.failedSent {
-				emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw, rerr)
-			}
-			return 200
-		}
-	}
-	events = append(events, protocol.UsageEvent{Usage: resp.Usage})
-	events = append(events, protocol.CompletionEvent{Finish: resp.Finish})
-	var feedErr *protocol.RouterError
-	for _, ev := range events {
-		if rerr := feed(ev); rerr != nil {
-			feedErr = rerr
-			break
-		}
-		if flushFailed || committer.failed {
-			break
-		}
-	}
-	if feedErr != nil || flushFailed || committer.failed {
-		if !flushFailed && !committer.failed && r.Context().Err() != context.Canceled {
-			observeStreamRouterError(r.Context(), feedErr)
-		}
-		if !committer.committed {
-			s.writeIngressError(w, config.DialectOpenAIResponses, *rerrOrUpstream(feedErr))
-			if feedErr != nil {
-				return feedErr.Status
-			}
-			return 502
-		}
-		if committer.failed || flushFailed {
-			return 200
-		}
-		if !committer.failedSent {
-			emitResponsesStreamError(committer, rc, timeout, publicModel, toolsRaw, choiceRaw, feedErr)
-		}
-		return 200
-	}
-	observeStreamUsageProbe(telemetry.ProbeFromContext(r.Context()), resp.Usage)
-	return 200
 }
 
 func isSearchNoCall(resp protocol.Response) bool {
@@ -435,14 +342,6 @@ func hasSearchFinalCalls(resp protocol.Response) bool {
 
 func searchLabel(i int) string {
 	return "[S" + strconv.Itoa(i+1) + "]"
-}
-
-func searchSourceToolsRaw() json.RawMessage {
-	return json.RawMessage(`[{"type":"web_search_preview"}]`)
-}
-
-func searchSourceChoiceRaw() json.RawMessage {
-	return json.RawMessage(`"auto"`)
 }
 
 func appendSearchContinuationMessages(base []protocol.Message, call protocol.ToolCallItem, toolContent string) []protocol.Message {

@@ -7,23 +7,16 @@
 // in CheckRepresentable plus target-owned framing, never in a second parse
 // of the source.
 //
-// Provenance: this decoder replaces the source-validation halves of
-// TranslateAnthropicJSON (anthropic_to_chat.go), TranslateAnthropicJSONToGemini
-// (anthropic_to_gemini_json.go: a2gemResponseParts + a2gemUsage) and
-// TranslateAnthropicJSONToResponses (anthropic_to_responses_response.go:
-// a2rDecodeContent + a2rResponsesStatus + a2rRenderUsage). Every accept/refuse
-// below cites the behavior those three agreed on; every intentional
-// divergence is carried as typed IR provenance (Finish.Raw, opaque IDs) for
-// CheckRepresentable instead of being decided here.
+// Behavior the client dialects disagree on is carried as typed IR provenance
+// (Finish.Raw, opaque IDs) for CheckRepresentable, never decided here.
 //
 // Divergence log (existing validators differ; classification deliberate, bug,
 // or unresolved — never blind strictest unification):
 //
 //  1. tool_use input missing/null: DELIBERATE unification to fail closed.
 //     The Chat and Responses complete decoders defaulted a missing/null
-//     input to {} (anthropic_to_chat.go:329-336,
-//     anthropic_to_responses_response.go:293-300) while the Gemini decoder
-//     failed it (anthropic_to_gemini_json.go:269-272). The canonical
+//     input to {} while the Gemini decoder
+//     failed it. The canonical
 //     contract (response_ir_types.go: EmptyArgs) requires a present input
 //     object for a COMPLETE Anthropic tool_use, so the unified decoder
 //     fails missing/null/non-object input like the strictest proven row.
@@ -42,7 +35,7 @@
 //     Finish{ToolCalls, "tool_use"} with zero items; encoders decide.
 //  5. Call-ID grammar: old complete-Responses BUG, superseded. a2rDecodeContent
 //     applied validateToolName (1..64 name grammar) to the tool_use ID
-//     (anthropic_to_responses_response.go:279), while the Chat decoder,
+//     , while the Chat decoder,
 //     the Gemini decoder, and the Responses streaming path treat call IDs
 //     as opaque handles. The unified decoder validates IDs with
 //     validateCallID only (bounded, trimmed-nonempty, no name grammar);

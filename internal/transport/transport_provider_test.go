@@ -293,6 +293,24 @@ func TestLocalServerURL(t *testing.T) {
 	}
 }
 
+// Providers that serve Gemini beside /v1 must get translated requests on the
+// same path as native ones.
+func TestTranslatedEndpointUsesProviderGeminiPath(t *testing.T) {
+	for kind, base := range map[string]string{
+		provider.KindGeneric:     "http://h:1/v1",
+		provider.KindCLIProxyAPI: "http://h:1/v1beta",
+		provider.KindBifrost:     "http://h:1/genai/v1beta",
+	} {
+		p := &config.Provider{Name: kind, Kind: kind, BaseURL: "http://h:1/v1"}
+		if got, rerr := TranslatedEndpoint(p, config.DialectGemini, "g", false); rerr != nil || got != base+"/models/g:generateContent" {
+			t.Errorf("%s: %q %v", kind, got, rerr)
+		}
+		if got, rerr := TranslatedEndpoint(p, config.DialectGemini, "g", true); rerr != nil || got != base+"/models/g:streamGenerateContent?alt=sse" {
+			t.Errorf("%s stream: %q %v", kind, got, rerr)
+		}
+	}
+}
+
 func TestGenerationEndpointDelegatesToProviderPlugin(t *testing.T) {
 	if _, rerr := GenerationEndpoint(nil, config.DialectOpenAIChat); rerr == nil || rerr.Status != 500 {
 		t.Fatalf("nil provider must return RouterError 500, got %v", rerr)
