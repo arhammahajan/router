@@ -104,7 +104,8 @@ func (s *Server) registerNativeRoutes() {
 // Gemini-like paths that reached the "/" catch-all (list paths, unknown
 // methods). It reports whether it handled the request.
 func (s *Server) nativeNotFound(w http.ResponseWriter, r *http.Request) bool {
-	if strings.HasPrefix(r.URL.EscapedPath(), "/v1internal:") {
+	_, isCodeAssist := parseCodeAssistPath(r.URL.EscapedPath())
+	if isCodeAssist || strings.HasPrefix(r.URL.EscapedPath(), "/v1internal:") {
 		s.handleCodeAssist(w, r)
 		return true
 	}

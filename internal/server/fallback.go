@@ -112,7 +112,8 @@ func (a *attemptResponseWriter) Header() http.Header {
 }
 
 func (a *attemptResponseWriter) WriteHeader(code int) {
-	if a.committed || a.capturing {
+	// Interim statuses are dropped: this attempt may still be discarded.
+	if a.committed || a.capturing || isInterimStatus(code) {
 		return
 	}
 	if code >= 200 && code < 300 {

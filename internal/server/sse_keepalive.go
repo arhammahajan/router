@@ -75,10 +75,15 @@ func (k *sseKeepaliveWriter) Header() http.Header {
 	return k.inner.Header()
 }
 
+// isInterimStatus reports a 1xx that a final status still follows. 101 is final.
+func isInterimStatus(code int) bool {
+	return code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols
+}
+
 func (k *sseKeepaliveWriter) WriteHeader(code int) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+	if isInterimStatus(code) {
 		k.inner.WriteHeader(code)
 		return
 	}

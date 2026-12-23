@@ -217,7 +217,7 @@ func overloadIngress(path string) string {
 	if strings.HasPrefix(path, "/v1beta/") ||
 		strings.HasPrefix(path, "/v1/models/") || strings.HasPrefix(path, "/v1/tunedModels/") ||
 		strings.HasPrefix(path, "/models/") || strings.HasPrefix(path, "/tunedModels/") ||
-		strings.HasPrefix(path, "/v1internal:") || strings.HasPrefix(path, "/ca/") ||
+		strings.HasPrefix(path, "/v1internal:") || strings.HasPrefix(path, "/v1internal/") || strings.HasPrefix(path, "/ca/") ||
 		path == "/v1beta/models" || path == "/v1beta/tunedModels" ||
 		path == "/v1/tunedModels" || path == "/tunedModels" {
 		return config.DialectGemini
@@ -972,13 +972,10 @@ func filteredResponseHeaders(h http.Header) map[string]string {
 	return out
 }
 
+// copyNativeBody relays a complete upstream answer. The transport has already
+// bounded it: successes by max_body_bytes, errors by 64 KiB.
 func (s *Server) copyNativeBody(w http.ResponseWriter, res *transport.Result) int {
 	data := res.Body
-	if int64(len(data)) > s.cfg.Server.MaxBodyBytes {
-		s.writeChatError(w, protocol.RouterError{Status: 502, Code: protocol.CodeUpstreamBad,
-			Msg: "Upstream response exceeds the size bound"})
-		return 502
-	}
 	for name, value := range filteredResponseHeaders(res.Header) {
 		w.Header().Set(name, value)
 	}

@@ -93,7 +93,7 @@ func telemetryEndpointPath(r *http.Request) string {
 		return ""
 	}
 	if call, ok := parseCodeAssistPath(r.URL.EscapedPath()); ok {
-		return "/v1internal:" + call.method
+		return call.path()
 	}
 	if strings.HasPrefix(r.URL.Path, "/ca/") {
 		return normalizeUnsupportedPath(r.URL.EscapedPath())
@@ -437,20 +437,10 @@ type responseCapture struct {
 	wantStream bool
 	probe      *telemetry.RequestProbe
 
-	mu         sync.Mutex
-	head       []byte
-	tail       []byte
-	firstAt    time.Time
-	statusCode int
-}
-
-func (c *responseCapture) WriteHeader(code int) {
-	c.mu.Lock()
-	if c.statusCode == 0 {
-		c.statusCode = code
-	}
-	c.mu.Unlock()
-	c.ResponseWriter.WriteHeader(code)
+	mu      sync.Mutex
+	head    []byte
+	tail    []byte
+	firstAt time.Time
 }
 
 func (c *responseCapture) Write(p []byte) (int, error) {

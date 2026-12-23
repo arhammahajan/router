@@ -284,6 +284,7 @@ Answered locally; nothing is sent to Google.
 | `onboardUser` | A finished operation naming the same project (gemini-cli) |
 | `fetchAvailableModels` | Built from the current snapshot, see below |
 | `fetchUserInfo`, `fetchAdminControls`, `listExperiments`, `retrieveUserQuotaSummary`, `writeTrajectoryAcls`, `recordCodeAssistMetrics` | `{}` |
+| `GET /v1internal/cascadeNuxes`, `GET /v1internal/buildWithGooglePlugins` (desktop app) | `{}` |
 
 `fetchAvailableModels` returns `models` (keyed by model ID),
 `defaultAgentModelId`, `agentModelSorts` (`[{displayName, groups: [{modelIds}]}]`)

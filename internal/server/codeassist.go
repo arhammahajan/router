@@ -36,35 +36,55 @@ type codeAssistCall struct {
 	key    string // decoded once when hasKey is true
 	hasKey bool
 	method string
+	list   bool // GET /v1internal/{method}, one of codeAssistLists
 }
 
-// parseCodeAssistPath parses /v1internal:{method} or /ca/{key}/v1internal:{method}
-// from r.URL.EscapedPath(), decoding the path key exactly once.
+// codeAssistLists are the optional catalogs the desktop app fetches at start.
+// The router has none to offer, so they are answered as empty.
+var codeAssistLists = map[string]bool{"buildWithGooglePlugins": true, "cascadeNuxes": true}
+
+// path returns the key-free endpoint path.
+func (c codeAssistCall) path() string {
+	if c.list {
+		return "/v1internal/" + c.method
+	}
+	return "/v1internal:" + c.method
+}
+
+// parseCodeAssistPath parses /v1internal:{method}, a codeAssistLists path, or
+// either of them below /ca/{key}, from r.URL.EscapedPath(), decoding the path key exactly once.
 func parseCodeAssistPath(escaped string) (codeAssistCall, bool) {
-	if strings.HasPrefix(escaped, "/v1internal:") {
-		method := escaped[len("/v1internal:"):]
-		if !isValidCodeAssistMethod(method) {
-			return codeAssistCall{}, false
-		}
-		return codeAssistCall{method: method}, true
+	if tail, ok := strings.CutPrefix(escaped, "/v1internal"); ok {
+		return parseCodeAssistTail(tail)
 	}
 	if !strings.HasPrefix(escaped, "/ca/") {
 		return codeAssistCall{}, false
 	}
 	rest := escaped[len("/ca/"):]
 	rawKey, tail, ok := strings.Cut(rest, "/")
-	if !ok || rawKey == "" || !strings.HasPrefix(tail, "v1internal:") {
+	tail, isCodeAssist := strings.CutPrefix(tail, "v1internal")
+	if !ok || rawKey == "" || !isCodeAssist {
 		return codeAssistCall{}, false
 	}
-	method := tail[len("v1internal:"):]
-	if !isValidCodeAssistMethod(method) {
+	call, ok := parseCodeAssistTail(tail)
+	if !ok {
 		return codeAssistCall{}, false
 	}
 	key, err := url.PathUnescape(rawKey)
 	if err != nil || key == "" {
 		return codeAssistCall{}, false
 	}
-	return codeAssistCall{key: key, hasKey: true, method: method}, true
+	call.key, call.hasKey = key, true
+	return call, true
+}
+
+// parseCodeAssistTail parses what follows "v1internal".
+func parseCodeAssistTail(tail string) (codeAssistCall, bool) {
+	if name, ok := strings.CutPrefix(tail, "/"); ok {
+		return codeAssistCall{method: name, list: true}, codeAssistLists[name]
+	}
+	method, ok := strings.CutPrefix(tail, ":")
+	return codeAssistCall{method: method}, ok && isValidCodeAssistMethod(method)
 }
 
 func isValidCodeAssistMethod(method string) bool {
@@ -161,7 +181,11 @@ func (s *Server) handleCodeAssist(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if r.Method != http.MethodPost {
+	want := http.MethodPost
+	if call.list {
+		want = http.MethodGet
+	}
+	if r.Method != want {
 		s.writeGeminiError(w, protocol.RouterError{
 			Status: 405,
 			Code:   protocol.CodeInvalidRequest,
@@ -180,11 +204,15 @@ func (s *Server) handleCodeAssist(w http.ResponseWriter, r *http.Request) {
 	}
 	// Strip any /ca/{key} prefix from req before passing it anywhere else,
 	// and carry the key-free endpoint path in context for telemetry.
-	endpointPath := "/v1internal:" + call.method
+	endpointPath := call.path()
 	req = req.WithContext(withEndpointPath(req.Context(), endpointPath))
 	req.URL.Path = endpointPath
 	req.URL.RawPath = endpointPath
 
+	if call.list {
+		s.writeJSON(w, http.StatusOK, codeAssistEmptyResponse)
+		return
+	}
 	switch call.method {
 	case "generateContent", "streamGenerateContent":
 		s.handleCodeAssistGenerate(w, req, call.method)

@@ -156,6 +156,10 @@ func (v *visionLossResponseWriter) WriteHeader(code int) {
 	if v.wroteHeader {
 		return
 	}
+	if isInterimStatus(code) {
+		v.ResponseWriter.WriteHeader(code)
+		return
+	}
 	v.wroteHeader = true
 	if code >= 200 && code < 300 {
 		mergeVisionFallbackLossHeader(v.Header())
@@ -220,7 +224,7 @@ func newInternalResponseRecorder(maxBytes int64) *internalResponseRecorder {
 func (r *internalResponseRecorder) Header() http.Header { return r.hdr }
 
 func (r *internalResponseRecorder) WriteHeader(code int) {
-	if r.wroteHeader {
+	if r.wroteHeader || isInterimStatus(code) {
 		return
 	}
 	r.wroteHeader = true

@@ -208,7 +208,7 @@ type responseWatcher struct {
 func (c *responseWatcher) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 func (c *responseWatcher) WriteHeader(code int) {
-	if c.status == 0 {
+	if c.status == 0 && !isInterimStatus(code) {
 		c.status = code
 		c.sse = upstreamMediaType(c.Header().Get("Content-Type")) == "text/event-stream"
 	}

@@ -88,7 +88,7 @@ func (c *codeAssistWriter) WriteHeader(code int) {
 		return
 	}
 	// Interim 1xx responses pass through without committing a final status.
-	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+	if isInterimStatus(code) {
 		c.w.WriteHeader(code)
 		return
 	}
