@@ -321,7 +321,10 @@ func (d *ChatStreamDecoder) handleChunk(data string) ([]ResponseEvent, *RouterEr
 		return nil, rerr
 	}
 	evs = append(evs, choiceEvs...)
-	if hasUsage && !isNull(rawUsage) {
+	// Some backends repeat a running total on every content chunk. Only the
+	// usage sent with or after the finish marker is final, and handleDone
+	// still requires it, so a partial total is never reported.
+	if hasUsage && !isNull(rawUsage) && d.sawFinish {
 		if rerr := d.handleUsage(rawUsage, !hadFinish && d.sawFinish, false); rerr != nil {
 			return nil, rerr
 		}
