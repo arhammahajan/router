@@ -56,6 +56,7 @@ Run `router help` to print the full command list.
 | `POST /v1beta/models/{name}:generateContent`, `:streamGenerateContent` | Gemini native passthrough or translation to Chat, Responses, or Anthropic |
 | `GET /v1/models`, `/models` | Header-authenticated canonical model list with `metadata.router` |
 | `GET /muse-code/models`, `/v1/muse-code/models` | Header-authenticated Muse model projection from cached snapshots |
+| `GET /codex/models`, `/v1/codex/models` | Header-authenticated model catalog for [Codex CLI](docs/features.md#codex-cli) |
 | `GET /v1beta/models`, `/v1beta/models/{id}` | Gemini model discovery with header or `?key=` authentication |
 | `GET /`, `/livez`, `/readyz`, `/diagnostics` | Build info, liveness check, readiness check, and authenticated diagnostics |
 

@@ -49,6 +49,7 @@ type listingRow struct {
 	contract     capability.Contract
 	meta         map[string]json.RawMessage
 	counts       bool // the provider can count tokens for this route
+	codex        codexRoute
 }
 
 func (row listingRow) geminiMethods() []string {
@@ -102,6 +103,7 @@ func (s *Server) buildListing() ([]listingRow, float64) {
 			contract:     rendered,
 			meta:         meta,
 			counts:       transport.CountTokensAllowed(lm.Provider, eff),
+			codex:        codexRouteFor(lm),
 		})
 	}
 	return rows, wall

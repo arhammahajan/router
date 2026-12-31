@@ -71,6 +71,7 @@ installed launchers against the staging listener.
 | --- | --- |
 | pi adapter | Send `x-session-id` with generation requests and verify the configured upstream session header. |
 | Muse | Read `/v1/muse-code/models`, then generate through `/v1/responses` using a listed model. |
+| Codex CLI | Read `/codex/models`, then generate through `/v1/responses` using a listed model, including an `apply_patch` call. |
 | Cline keyless Chat | Send the launch affinity token as `Authorization: Bearer …`. Verify the selected session and the provider credential on Chat generation. |
 | Antigravity Gemini API-key or ACP gateway | For API-key mode, send the launch affinity token on Gemini generation. For ACP, verify top-level `sessionId` is consumed and its stable identity takes precedence over the launch token. |
 

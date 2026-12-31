@@ -200,7 +200,7 @@ func (s *Server) codeAssistAvailableModels() []byte {
 
 	eligible := make([]listingRow, 0, len(rows))
 	for _, row := range rows {
-		if isTextGenerationModel(row.contract) && !codeAssistHidden(row.name) {
+		if isTextGenerationModel(row.contract) && !notForChat(row.name) {
 			eligible = append(eligible, row)
 		}
 	}
@@ -311,9 +311,9 @@ func assignCodeAssistSlots(models map[string]codeAssistModel) {
 	}
 }
 
-// codeAssistHidden drops models that cannot hold a chat but whose upstream
-// reports nothing that says so. Requests naming them still work.
-func codeAssistHidden(name string) bool {
+// notForChat names models that cannot hold a chat but whose upstream reports
+// nothing that says so. Requests naming them still work.
+func notForChat(name string) bool {
 	return strings.HasPrefix(name, "gpt-image-") || name == "codex-auto-review"
 }
 
@@ -323,6 +323,12 @@ func codeAssistDefaultID(name string, variants []codeAssistEffort, caps capabili
 	if len(variants) == 0 {
 		return name
 	}
+	return name + "-" + defaultEffort(variants, caps)
+}
+
+// defaultEffort picks the published default when it is listed, else medium,
+// else high, else the lowest level. variants must not be empty.
+func defaultEffort(variants []codeAssistEffort, caps capability.ReasoningCapabilities) string {
 	preferred := []string{"medium", "high"}
 	if caps.EffortDefault != nil {
 		preferred = append([]string{*caps.EffortDefault}, preferred...)
@@ -330,11 +336,11 @@ func codeAssistDefaultID(name string, variants []codeAssistEffort, caps capabili
 	for _, level := range preferred {
 		for _, e := range variants {
 			if e.level == level {
-				return name + "-" + level
+				return level
 			}
 		}
 	}
-	return name + "-" + variants[0].level
+	return variants[0].level
 }
 
 // isTextGenerationModel excludes routes whose trusted capability contract

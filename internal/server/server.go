@@ -108,6 +108,8 @@ func NewWithRegistry(cfg *config.Config, reg *router.Registry) *Server {
 	s.mux.HandleFunc("/models", s.handleModelsAlias)
 	s.mux.HandleFunc("/muse-code/models", s.handleMuseModels)
 	s.mux.HandleFunc("/v1/muse-code/models", s.handleMuseModels)
+	s.mux.HandleFunc("GET /codex/models", s.handleCodexModels)
+	s.mux.HandleFunc("GET /v1/codex/models", s.handleCodexModels)
 	s.mux.HandleFunc("/v1beta/models", s.handleGeminiModelsList)
 	// GET-only exact trailing-slash aliases leave Gemini generation prefixes intact.
 	s.mux.HandleFunc("GET /v1/models/{$}", s.handleModels)

@@ -81,6 +81,44 @@ Both plugins re-read the list every 60 seconds, so local models appear, and
 their context size changes, as servers load them. Set `ROUTER_REFRESH_SECONDS`
 to change the interval; `0` turns it off.
 
+### Codex CLI
+
+Codex plugins cannot add model providers, so the router serves Codex's own
+catalog format at `GET /codex/models` instead. Add this to
+`~/.codex/config.toml`:
+
+```toml
+model_provider = "router"
+
+[model_providers.router]
+name = "Model Router"
+base_url = "http://127.0.0.1:4000/v1"
+model_catalog_url = "http://127.0.0.1:4000/codex/models"
+wire_api = "responses"
+# env_key = "ROUTER_API_KEY"  # only when the router requires a key
+```
+
+The catalog replaces Codex's built-in model list. It needs Codex 0.174.0 or
+later; older releases ignore the URL and use generic settings for every model.
+Both URLs must share an origin, and Codex accepts plain HTTP only on loopback.
+Codex caches the list for five minutes.
+
+- Codex speaks only Responses, so models on other protocols are translated.
+  That needs `compatibility = "lossy"`: Codex always sends `client_metadata`,
+  `include`, and developer messages, which strict translation refuses.
+- Models that cannot serve Codex are marked hidden: strict translated routes,
+  models that report no tool support, `gpt-image-*`, and `codex-auto-review`.
+- `apply_patch` is offered except on local servers that use their own
+  `/v1/responses`, which take only plain function tools. The model edits files
+  through the shell there.
+- An unknown context window is given as 128000. A known input limit below the
+  context window is used instead, because Codex compacts against it.
+- The default effort is the published one, else medium, high, or the lowest.
+- Each entry carries a short router-written system prompt, because Codex
+  requires one.
+- Translated routes drop Codex's hosted web search tool. If a native Responses
+  upstream rejects it, set `web_search = "disabled"` in `config.toml`.
+
 ## 3. Context Archive (lossless compaction + history replay MCP) (RTR-3)
 
 **Proposed.**

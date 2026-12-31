@@ -22,6 +22,7 @@ Gemini JSON-array stream completion waits for the closing bracket. SSE streams r
 | `POST /v1internal:{method}`, `POST /ca/{key}/v1internal:{method}` | Accepts Google Code Assist ingress from Antigravity and gemini-cli. Unwraps the envelope, then routes as Gemini ingress. See [Code Assist](#code-assist). |
 | `GET /v1/models`, `GET /models`, and `/{id}` under each | Returns the canonical model list, or one model, in OpenAI shape. Requests with an `anthropic-version` header also get the Anthropic members; requests with `x-goog-api-key` or `x-goog-api-client` get the Gemini shape. Includes trusted `metadata.router` fields. Omits aliases and disabled routes. Query keys do not authenticate these paths. |
 | `GET /muse-code/models`, `GET /v1/muse-code/models` | Returns the header-authenticated Muse projection with typed reasoning variants and display-limit defaults. Serves cached reads only. |
+| `GET /codex/models`, `GET /v1/codex/models` | Returns the header-authenticated model catalog in Codex's own format. Serves cached reads only. See [Codex CLI](features.md#codex-cli). |
 | `GET /v1beta/models`, `GET /v1beta/models/{id}` | Serves Gemini model discovery with canonical resources, pagination, and known limits. Omits unknown limits. Authenticates with headers or `?key=`. |
 | Model endpoints, account resources, Vertex AI paths, and WebSockets | Relayed without translation. See [Relayed APIs](#relayed-apis). |
 | `GET /` | Returns the public Go executable name, build version, and endpoint index. |

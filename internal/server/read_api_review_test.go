@@ -89,7 +89,7 @@ model = "x"
 `)
 	srv := httptest.NewServer(New(mustLoad(t, p)).Handler())
 	defer srv.Close()
-	for _, path := range []string{"/v1/models", "/models", "/muse-code/models", "/v1/muse-code/models"} {
+	for _, path := range []string{"/v1/models", "/models", "/muse-code/models", "/v1/muse-code/models", "/codex/models", "/v1/codex/models"} {
 		if code, _ := reviewGet(t, srv.URL+path, nil); code != 401 {
 			t.Fatalf("%s unauthenticated must be 401 got %d", path, code)
 		}
