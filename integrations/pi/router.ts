@@ -58,16 +58,7 @@ async function discover(signal?: AbortSignal): Promise<any[]> {
       return fact.value === true && fact.kind === "configured" && fact.source === "routing.dialect";
     });
     const dialect: string = md.dialect ?? configuredDialect ?? "openai-chat";
-    const isLlama = !!md.llama_cpp || !!caps.sources?.["llama.models"] || !!caps.sources?.["llama.props"];
-    const serverBuild = String(caps.sources?.["llama.props"]?.server_build ?? "").trim().toLowerCase();
-    const isBasalt = md.engine === "basalt" || !!caps.sources?.["basalt.compat"] || /^basalt(\s|$)/.test(serverBuild);
-    const isStrata = md.engine === "strata" || !!caps.sources?.["strata.compat"] || /^(poly)?strata(\s|$)/.test(serverBuild);
-    const baseName = m.display_name ?? md.display_name ?? (isLlama && !isStrata && !isBasalt ? `${m.id} (llama.cpp)` : m.id);
-    const name = isBasalt && !/\(basalt\)$/i.test(baseName)
-      ? `${baseName} (Basalt)`
-      : isStrata && !/\(strata\)$/i.test(baseName)
-        ? `${baseName} (Strata)`
-        : baseName;
+    const name = m.display_name ?? md.display_name ?? m.id;
 
     const model: any = {
       id: m.id,

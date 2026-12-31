@@ -29,10 +29,21 @@ test("model list follows the router while a session is open", async (t) => {
   await sleep(150);
   assert.equal(registered.length, 1, "an unchanged list is not published again");
 
-  rows = [{ id: "a", metadata: { context_window: 8192 } }, { id: "b" }];
+  rows = [
+    { id: "a", metadata: { context_window: 8192, llama_cpp: {} } },
+    { id: "b", metadata: { engine: "basalt" } },
+    { id: "c", display_name: "Custom C", metadata: { engine: "strata" } },
+  ];
   await sleep(150);
   assert.equal(registered.length, 2);
-  assert.deepEqual(registered[1].map((m) => [m.id, m.contextWindow]), [["a", 8192], ["b", 128000]]);
+  assert.deepEqual(
+    registered[1].map((m) => [m.id, m.name, m.contextWindow]),
+    [
+      ["a", "a", 8192],
+      ["b", "b", 128000],
+      ["c", "Custom C", 128000],
+    ],
+  );
 
   handlers.session_shutdown();
   rows = [];
