@@ -186,6 +186,11 @@ func runBuild(args []string) error {
 		goos, goarch := parts[0], parts[1]
 		// Without a deployment target, CGO builds need the builder's own macOS.
 		targetEnv := withEnv(baseEnv, "GOOS="+goos, "GOARCH="+goarch, "GOAMD64=v1", "MACOSX_DEPLOYMENT_TARGET="+minMacOS.String())
+		if goos == "darwin" {
+			// Go's build cache ignores the deployment target, so it can reuse C
+			// code compiled for a newer macOS. It does track flags.
+			targetEnv = append(targetEnv, "CGO_CFLAGS=-O2 -g -mmacosx-version-min="+minMacOS.String())
+		}
 
 		modules, err := collectLinkedModules(root, targetEnv, *goBin)
 		if err != nil {
@@ -214,9 +219,14 @@ func runBuild(args []string) error {
 			cmd.Dir = root
 			cmd.Env = targetEnv
 			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
+			var stderr bytes.Buffer
+			cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
 			if err := cmd.Run(); err != nil {
 				return fmt.Errorf("go build %s %s: %w", name, target, err)
+			}
+			// The finished binary does not show this, so checkPlatformFloor cannot.
+			if strings.Contains(stderr.String(), "was built for newer") {
+				return fmt.Errorf("go build %s %s: linked C code built for a newer macOS than %s", name, target, minMacOS)
 			}
 			binaryBytes, err := os.ReadFile(binaryPath)
 			if err != nil {
