@@ -1,0 +1,46 @@
+# Router config. After a change, run: router restart
+# Every setting: https://github.com/arhammahajan/router/blob/main/docs/configuration.md
+
+[server]
+host = "127.0.0.1"
+port = 4000
+# Clients must send this key. Without one, any web page you open could use
+# your router and the provider accounts behind it.
+auth_mode = "required"
+api_keys = ["GENERATED-KEY"]
+
+# Add a provider by removing the "# " in front of one of these blocks.
+#
+# Keep provider keys out of this file. Put them in ~/.config/ai/credentials.env,
+# one NAME=value per line. The router reads that file when it starts.
+#
+# The lossy setting lets a client reach a model that speaks another API, by
+# dropping options the model cannot take. Without it, such requests fail.
+
+# A local llama.cpp server. The router finds its models.
+#
+# [providers.llama_cpp]
+# servers = ["http://127.0.0.1:8080"]
+# compatibility = "lossy"
+
+# A running CLIProxyAPI. The router finds its models.
+#
+# [providers.cliproxyapi]
+# base_url = "http://127.0.0.1:8317/v1"
+# api_key_env = "CLIPROXYAPI_API_KEY"
+# passthrough = true
+# compatibility = "lossy"
+
+# Any other API. The dialect is openai-chat, openai-responses, anthropic, or
+# gemini. Add a [[models]] block for each model you want.
+#
+# [providers.openrouter]
+# dialect = "openai-chat"
+# base_url = "https://openrouter.ai/api/v1"
+# api_key_env = "OPENROUTER_API_KEY"
+# compatibility = "lossy"
+#
+# [[models]]
+# name = "my-model"            # the name clients use
+# provider = "openrouter"
+# model = "vendor/model-name"  # the provider's name for it

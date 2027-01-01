@@ -38,9 +38,10 @@ Tracks shipped and planned work for `router`. Check the code for current behavio
   non-streaming requests, keyless bearer compatibility, and metadata-only usage
   accounting. The `internal/server` regression tests cover this
   behavior.
-- The standalone `router` CLI (`cmd/router`) provides systemd-first daemon lifecycle
-  control (`start`, `stop`, `restart`, `status`, `logs`), model listing/picking, offline
-  config validation, and accounting usage rollups.
+- The standalone `router` CLI (`cmd/router`) provides first-run `setup`, daemon
+  lifecycle control through systemd or launchd (`start`, `stop`, `restart`, `status`,
+  `logs`), model listing/picking, offline config validation, and accounting usage
+  rollups.
 
 ## 1. Explain model routing and effective capabilities (RTR-1)
 

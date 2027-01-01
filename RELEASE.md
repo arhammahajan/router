@@ -18,9 +18,20 @@ Settings go in front of `sh`, for example `| ROUTER_VERSION=0.2.0 sh`:
 | `ROUTER_INSTALL_DIR` | Where the binaries go. Default: `~/.local/bin` |
 | `ROUTER_DOWNLOAD_URL` | Where `SHA256SUMS` and the archives are, instead of GitHub |
 
-To uninstall, run `router stop`, then delete `routerd` and `router` from
-`~/.local/bin`, and `~/.local/share/router`. Your config stays in
-`~/.config/router`.
+To uninstall, remove the service that `router setup` created:
+
+```sh
+# Linux
+systemctl --user disable --now router.service
+rm ~/.config/systemd/user/router.service
+
+# macOS
+router stop
+rm ~/Library/LaunchAgents/io.github.arhammahajan.router.plist
+```
+
+Then delete `routerd` and `router` from `~/.local/bin`, and
+`~/.local/share/router`. Your config stays in `~/.config/router`.
 
 ## Archive contents
 

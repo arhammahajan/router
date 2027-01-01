@@ -2,6 +2,7 @@
 //
 // Usage:
 //
+//	router setup
 //	router start [--config PATH] [--foreground] [--wait DURATION]
 //	router stop
 //	router restart [--wait DURATION]
@@ -46,6 +47,7 @@ var (
 	routerDefaultPaths    = routerenv.DefaultPaths
 	routerEnv             = routerenv.RouterEnv
 	routerDetect          = routerctl.Detect
+	routerSetup           = routerctl.Setup
 	routerStart           = routerctl.Start
 	routerStop            = routerctl.Stop
 	routerRestart         = routerctl.Restart
@@ -63,6 +65,7 @@ func usage(w *os.File) {
 	fmt.Fprintf(w, `Usage: router <command> [options]
 
 Commands:
+  setup                                                    create a config, and start the router now and at login
   start [--config PATH] [--foreground] [--wait DURATION]   start the router daemon
   stop                                                     stop the router daemon
   restart [--wait DURATION]                                restart the router daemon
@@ -107,6 +110,8 @@ func run(args []string) int {
 		}
 		usage(os.Stdout)
 		return 0
+	case "setup":
+		return runSetup(args[1:])
 	case "start":
 		return runStart(args[1:])
 	case "stop":
@@ -132,6 +137,8 @@ func run(args []string) int {
 
 func topicHelp(topic string) int {
 	switch topic {
+	case "setup":
+		fmt.Println("router setup")
 	case "start":
 		fmt.Println("router start [--config PATH] [--foreground] [--wait DURATION]")
 	case "stop":
@@ -160,7 +167,23 @@ func topicHelp(topic string) int {
 func routerOptions() (routerctl.Options, routerenv.Paths, routerenv.RouterSettings) {
 	paths := routerDefaultPaths()
 	router := routerEnv(paths)
-	return routerDetect(paths, router), paths, router
+	opts := routerDetect(paths, router)
+	return opts, paths, opts.Router
+}
+
+func runSetup(args []string) int {
+	if len(args) > 0 {
+		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+			return topicHelp("setup")
+		}
+		return failUsage("setup takes no arguments")
+	}
+	opts, _, _ := routerOptions()
+	if err := routerSetup(context.Background(), opts, 30*time.Second); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", progName, err)
+		return 1
+	}
+	return 0
 }
 
 func runStart(args []string) int {
@@ -194,11 +217,22 @@ func runStart(args []string) int {
 		return routerExecForeground(argv)
 	}
 	if err := routerStart(context.Background(), opts, *wait); err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", progName, err)
-		return 1
+		return failStart(opts, err)
 	}
 	fmt.Printf("router started at %s\n", router.URL)
 	return 0
+}
+
+// failStart reports why the router did not come up. A config error is the
+// usual cause, and the router only writes it to its log.
+func failStart(opts routerctl.Options, err error) int {
+	fmt.Fprintf(os.Stderr, "%s: %v\n", progName, err)
+	if cfgErr := routerValidateConfig(opts.RouterConfig); cfgErr != nil {
+		fmt.Fprintf(os.Stderr, "%s: %s: %v\n", progName, opts.RouterConfig, cfgErr)
+	} else {
+		fmt.Fprintf(os.Stderr, "%s: see: router logs\n", progName)
+	}
+	return 1
 }
 
 func runStop(args []string) int {
@@ -231,8 +265,7 @@ func runRestart(args []string) int {
 	}
 	opts, _, router := routerOptions()
 	if err := routerRestart(context.Background(), opts, *wait); err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", progName, err)
-		return 1
+		return failStart(opts, err)
 	}
 	fmt.Printf("router restarted at %s\n", router.URL)
 	return 0

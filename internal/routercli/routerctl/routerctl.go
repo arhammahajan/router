@@ -1,8 +1,9 @@
 // Package routerctl controls and queries the router daemon.
 //
 // It implements the standalone router CLI control surface:
-// systemd-first start/stop/restart with a direct-spawn fallback, plus
-// read-only HTTP queries (status, models, config validation, logs).
+// start/stop/restart through systemd or launchd with a direct-spawn
+// fallback, first-run setup, plus read-only HTTP queries (status, models,
+// config validation, logs).
 //
 // Every home- or environment-derived location comes from routerenv.Paths,
 // and every process or systemctl invocation goes through the injectable
@@ -15,14 +16,18 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/arhammahajan/router/internal/config"
 	routerenv "github.com/arhammahajan/router/internal/routercli/env"
 )
 
@@ -47,6 +52,7 @@ type Options struct {
 	Unit         string                   // systemd user unit, default DefaultUnit
 	Systemctl    string                   // binary path, default "systemctl"; tests inject fakes
 	Journalctl   string                   // journalctl binary path, default "journalctl"; tests inject fakes
+	LaunchAgent  string                   // launchd agent file; Detect fills it on macOS only
 	RouterBin    string                   // direct-mode binary; Detect fills it
 	RouterConfig string                   // --config for direct mode; Detect fills it
 	LogPath      string                   // direct-mode log; default $StateHome/router/router.log
@@ -156,11 +162,14 @@ func (o Options) spawnFn() func(string, []string, string) (int, error) {
 // direct-mode binary and config with the contract search orders:
 //
 // RouterBin: $ROUTER_BIN / $MODEL_ROUTER_BIN / $HARNESS_ROUTER_BIN, then the
-// newest $Home/.local/libexec/router/routerd*, then
-// $Home/dev/router/routerd, then "routerd" from PATH.
+// newest $Home/.local/libexec/router/routerd*, then routerd next to this
+// executable, then $Home/dev/router/routerd, then "routerd" from PATH.
 //
 // RouterConfig: $ROUTER_CONFIG / $MODEL_ROUTER_CONFIG / $HARNESS_ROUTER_CONFIG,
 // then $ConfigHome/router/router.toml, then the literal "router.toml".
+//
+// Router: an endpoint nobody configured follows the host, port, and key in
+// RouterConfig.
 //
 // Log/Pid default to $StateHome/router/router.log and router.pid;
 // HTTPTimeout defaults to DefaultHTTPTimeout.
@@ -177,6 +186,9 @@ func Detect(paths routerenv.Paths, router routerenv.RouterSettings) Options {
 	newUnit := filepath.Join(paths.ConfigHome, "systemd", "user", DefaultUnit)
 	if fileExists(legacyUnit) && !fileExists(newUnit) {
 		opts.Unit = "model-router.service"
+	}
+	if runtime.GOOS == "darwin" {
+		opts.LaunchAgent = filepath.Join(paths.Home, "Library", "LaunchAgents", launchdLabel+".plist")
 	}
 	lookPath := exec.LookPath
 	if opts.LookPath != nil {
@@ -196,6 +208,8 @@ func Detect(paths routerenv.Paths, router routerenv.RouterSettings) Options {
 		opts.RouterBin = bin
 	} else if newest, ok := newestLibexecBin(paths); ok {
 		opts.RouterBin = newest
+	} else if sibling, ok := siblingBin(); ok {
+		opts.RouterBin = sibling
 	} else if dev := filepath.Join(paths.Home, "dev", "router", "routerd"); fileExists(dev) {
 		opts.RouterBin = dev
 	} else if legacy := filepath.Join(paths.Home, "dev", "model-router", "model-router-go"); fileExists(legacy) {
@@ -207,15 +221,58 @@ func Detect(paths routerenv.Paths, router routerenv.RouterSettings) Options {
 	} else {
 		opts.RouterBin = "routerd"
 	}
-	if cfg := firstEnv("ROUTER_CONFIG", "MODEL_ROUTER_CONFIG", "HARNESS_ROUTER_CONFIG"); cfg != "" {
-		opts.RouterConfig = cfg
-	} else if cand := filepath.Join(paths.ConfigHome, "router", "router.toml"); fileExists(cand) {
-		opts.RouterConfig = cand
-	} else {
+	opts.RouterConfig = configPath(paths)
+	if firstEnv(configEnv...) == "" && !fileExists(opts.RouterConfig) {
 		opts.RouterConfig = "router.toml"
 	}
+	opts.Router = configuredEndpoint(opts.RouterConfig, router)
 	return opts
 }
+
+func configPath(paths routerenv.Paths) string {
+	if cfg := firstEnv(configEnv...); cfg != "" {
+		return cfg
+	}
+	return filepath.Join(paths.ConfigHome, "router", "router.toml")
+}
+
+// configuredEndpoint fills in what the user left at its default from the
+// config. Another endpoint keeps its settings, so it never gets the config's key.
+func configuredEndpoint(path string, router routerenv.RouterSettings) routerenv.RouterSettings {
+	if router.URL != routerenv.DefaultURL {
+		return router
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return router
+	}
+	own := configEndpoint(cfg)
+	if router.APIKey != routerenv.DefaultAPIKey {
+		own.APIKey = router.APIKey
+	}
+	return own
+}
+
+func configEndpoint(cfg *config.Config) routerenv.RouterSettings {
+	addr := net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port))
+	own := routerenv.RouterSettings{URL: "http://" + normalizeLoopbackHost(addr), APIKey: routerenv.DefaultAPIKey}
+	if len(cfg.Server.APIKeys) > 0 {
+		own.APIKey = cfg.Server.APIKeys[0]
+	}
+	return own
+}
+
+// siblingBin finds the routerd installed together with this executable.
+func siblingBin() (string, bool) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", false
+	}
+	bin := filepath.Join(filepath.Dir(self), "routerd")
+	return bin, fileExists(bin)
+}
+
+var configEnv = []string{"ROUTER_CONFIG", "MODEL_ROUTER_CONFIG", "HARNESS_ROUTER_CONFIG"}
 
 func firstEnv(names ...string) string {
 	for _, name := range names {
@@ -284,11 +341,14 @@ func systemdManaged(ctx context.Context, opts Options) bool {
 	return false
 }
 
-// Start brings the router up, systemd-first. In systemd mode it starts the
-// user unit; otherwise it spawns RouterBin detached (setsid, stdout+stderr
-// appended to LogPath, pid recorded in PidPath). Either way it then polls
-// GET /livez until 200 within waitReady.
+// Start brings the router up through its service when it has one. Otherwise
+// it spawns RouterBin detached (setsid, stdout+stderr appended to LogPath, pid
+// recorded in PidPath). Either way it then polls GET /livez until 200 within
+// waitReady.
 func Start(ctx context.Context, opts Options, waitReady time.Duration) error {
+	if launchdManaged(opts) {
+		return startLaunchd(ctx, opts, waitReady)
+	}
 	if systemdManaged(ctx, opts) {
 		if out, err := opts.execFn()(ctx, opts.systemctl(), "--user", "start", opts.unit()); err != nil {
 			return fmt.Errorf("start %s: %v: %s", opts.unit(), err, strings.TrimSpace(string(out)))
@@ -391,10 +451,13 @@ func isNotExist(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "no such process")
 }
 
-// Stop halts the router, systemd-first. In direct mode it SIGTERMs the
-// pidfile pid, waits up to grace, then SIGKILLs. A missing or stale pidfile
-// is cleaned and is not an error.
+// Stop halts the router through its service when it has one. In direct mode it
+// SIGTERMs the pidfile pid, waits up to grace, then SIGKILLs. A missing or
+// stale pidfile is cleaned and is not an error.
 func Stop(ctx context.Context, opts Options, grace time.Duration) error {
+	if launchdManaged(opts) {
+		return stopLaunchd(ctx, opts, grace)
+	}
 	if systemdManaged(ctx, opts) {
 		if out, err := opts.execFn()(ctx, opts.systemctl(), "--user", "stop", opts.unit()); err != nil {
 			return fmt.Errorf("stop %s: %v: %s", opts.unit(), err, strings.TrimSpace(string(out)))
@@ -440,10 +503,17 @@ func stopDirect(opts Options, grace time.Duration) error {
 	return nil
 }
 
-// Restart stops then starts the router, systemd-first. The direct-mode
-// stop grace is DefaultStopGrace; the systemd path delegates to unit
-// stop/start so readiness polling applies to both modes.
+// Restart stops then starts the router, through its service when it has one.
+// The stop grace is DefaultStopGrace outside systemd. Readiness polling
+// applies to every mode.
 func Restart(ctx context.Context, opts Options, waitReady time.Duration) error {
+	if launchdManaged(opts) {
+		// The router drains for up to DefaultStopGrace, so allow for more.
+		if err := stopLaunchd(ctx, opts, 2*DefaultStopGrace); err != nil {
+			return err
+		}
+		return startLaunchd(ctx, opts, waitReady)
+	}
 	if systemdManaged(ctx, opts) {
 		if out, err := opts.execFn()(ctx, opts.systemctl(), "--user", "restart", opts.unit()); err != nil {
 			return fmt.Errorf("restart %s: %v: %s", opts.unit(), err, strings.TrimSpace(string(out)))

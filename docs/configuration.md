@@ -2,6 +2,22 @@
 
 This reference documents the CLI flags, exit codes, configuration sections, discovery behavior, usage accounting, opt-in search replacement, and operational checks for the Go model router.
 
+## First-run setup
+
+`router setup` prepares a new installation:
+
+1. It writes `~/.config/router/router.toml` with a random API key and commented provider examples. The router accepts only clients that send the key, because otherwise any web page you open could send requests to it.
+2. It creates a service that starts the router when you log in and restarts it after a crash: the systemd user unit `router.service` on Linux, or the launchd agent `io.github.arhammahajan.router` on macOS. On Linux without systemd it creates none, and you run `router start` yourself.
+3. It starts the router.
+
+Setup never changes a config or service that exists, so you can run it again. It follows `ROUTER_CONFIG` and `ROUTER_BIN` when they are set.
+
+The service does not see variables from your shell. Put provider keys in `~/.config/ai/credentials.env`, one `NAME=value` per line, and name them with `api_key_env`.
+
+On a server, systemd stops your services when you log out. To keep the router running, and start it at boot, run `loginctl enable-linger`.
+
+`router start`, `stop`, `restart`, `status`, and `logs` use the service when there is one. They find the router through the host, port, and key in the config, unless `ROUTER_URL` or `ROUTER_API_KEY` is set.
+
 ## CLI flags and exit codes
 
 Build and run the router binary from the repository root:

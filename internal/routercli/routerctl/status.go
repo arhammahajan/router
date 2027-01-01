@@ -19,7 +19,7 @@ import (
 // the fields, never as an error: Livez/Ready flip on probe outcome, and a
 // 403 /diagnostics becomes DiagnosticsNote instead of a failure.
 type Status struct {
-	Managed         string          // "systemd", "direct", "none"
+	Managed         string          // "systemd", "launchd", "direct", "none"
 	URL             string          //
 	Livez           bool            //
 	Ready           bool            //
@@ -71,9 +71,12 @@ func doGet(ctx context.Context, client *http.Client, url, key string) (int, []by
 	return resp.StatusCode, body, nil
 }
 
-// managedMode reports "systemd" when the user unit exists, "direct" when
-// the pidfile names a live process, and "none" otherwise.
+// managedMode reports "systemd" or "launchd" when that service exists,
+// "direct" when the pidfile names a live process, and "none" otherwise.
 func managedMode(ctx context.Context, opts Options) string {
+	if launchdManaged(opts) {
+		return "launchd"
+	}
 	if systemdManaged(ctx, opts) {
 		return "systemd"
 	}

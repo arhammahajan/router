@@ -14,7 +14,15 @@ On Linux or macOS, x86-64 or ARM64:
 curl -fsSL https://raw.githubusercontent.com/arhammahajan/router/main/install.sh | sh
 ```
 
-This installs `routerd` and the `router` CLI in `~/.local/bin`, and example configs in `~/.local/share/router`. Run it again to upgrade; it never changes your config. Linux needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9), so Alpine is not supported. macOS needs version 13 or newer. See [Install and roll back](RELEASE.md) for versions, other locations, and removal.
+Then create a config and start the router, now and whenever you log in:
+
+```bash
+router setup
+```
+
+Setup prints the config's path and the API key your clients need. Add a provider to the config, run `router restart`, and check `router models`.
+
+The script installs `routerd` and the `router` CLI in `~/.local/bin`, and example configs in `~/.local/share/router`. Run it again to upgrade; it never changes your config. Linux needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9), so Alpine is not supported. macOS needs version 13 or newer. See [Install and roll back](RELEASE.md) for versions, other locations, and removal.
 
 ## Build from source
 
@@ -34,10 +42,11 @@ Flags `--host` and `--port` override `server.host` and `server.port`. On `SIGINT
 
 ## Companion tools
 
-The `router` CLI in `cmd/router` manages and inspects the router daemon (systemd-first with direct-spawn fallback), lists/picks models, validates configs offline, streams logs, and summarizes telemetry usage:
+The `router` CLI in `cmd/router` sets up, manages, and inspects the router daemon (through systemd or launchd, or directly without them), lists/picks models, validates configs offline, streams logs, and summarizes telemetry usage:
 
 ```bash
 go build -o router ./cmd/router
+./router setup
 ./router start [--config PATH] [--foreground] [--wait DURATION]
 ./router stop
 ./router restart [--wait DURATION]

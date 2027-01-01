@@ -49,6 +49,12 @@ func DefaultPaths() Paths {
 	}
 }
 
+// The endpoint when nothing configures one. Keyless routers accept any key.
+const (
+	DefaultURL    = "http://127.0.0.1:4000"
+	DefaultAPIKey = "unused"
+)
+
 // RouterSettings is the resolved router endpoint used by router status commands.
 type RouterSettings struct {
 	URL    string // no trailing slash
@@ -86,10 +92,10 @@ func RouterEnv(paths Paths) RouterSettings {
 	}
 	url = strings.TrimRight(strings.TrimSpace(url), "/")
 	if url == "" {
-		url = "http://127.0.0.1:4000"
+		url = DefaultURL
 	}
 	if key == "" {
-		key = "unused"
+		key = DefaultAPIKey
 	}
 	return RouterSettings{URL: url, APIKey: key}
 }

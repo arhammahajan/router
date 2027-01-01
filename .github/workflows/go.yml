@@ -68,9 +68,27 @@ jobs:
       - name: Install the archive with install.sh
         run: |
           go test -count=1 -run Install ./cmd/release
-          export HOME="$RUNNER_TEMP/home"
           ROUTER_DOWNLOAD_URL="file://$RUNNER_TEMP/router-release" sh install.sh
           test "$("$HOME/.local/bin/router" version)" = "router ${RELEASE_TAG#v}"
+      - name: Run it as a login service
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo loginctl enable-linger "$USER"
+            XDG_RUNTIME_DIR="/run/user/$(id -u)"
+            export XDG_RUNTIME_DIR
+          fi
+          PATH="$HOME/.local/bin:$PATH"
+          router setup
+          router status
+          router status | grep -qE '^managed: +(systemd|launchd)$'
+          router restart
+          router setup
+          router logs -n 20
+          router stop
+          if router status; then
+            echo "::error::the router still runs after router stop"
+            exit 1
+          fi
       - if: inputs.version
         uses: actions/upload-artifact@v7
         with:
