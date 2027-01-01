@@ -72,6 +72,9 @@ the output.
 **Shipped** for [Pi](../integrations/pi/router.ts) and
 [OpenCode](../integrations/opencode/router/server.ts).
 
+Install the Pi plugin from npm with `pi install npm:pi-llm-router`. Its
+[README](../integrations/pi/README.md) lists the settings.
+
 The plugins read the live model list from `/v1/models`, so neither harness needs
 a hand-written one. Each model gets its real display name, context and output
 limits, input types, and only the thinking levels its route accepts. Requests use

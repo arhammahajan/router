@@ -1,4 +1,4 @@
-// Run with: node --test integrations/pi/
+// Run with: npm test --prefix integrations/pi
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";

@@ -1,0 +1,33 @@
+{
+  "name": "pi-llm-router",
+  "version": "0.1.0",
+  "description": "Pi extension that adds every model served by a local router gateway as a provider",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "llm-gateway"
+  ],
+  "homepage": "https://github.com/arhammahajan/router/tree/main/integrations/pi#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arhammahajan/router.git",
+    "directory": "integrations/pi"
+  },
+  "files": [
+    "router.ts"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "prepublishOnly": "npm test"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./router.ts"
+    ]
+  }
+}
