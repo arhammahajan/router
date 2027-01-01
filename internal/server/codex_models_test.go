@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/arhammahajan/router/internal/config"
+	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/router"
 )
 
@@ -165,6 +166,10 @@ func TestCodexRouteFor(t *testing.T) {
 		return codexRouteFor(router.ListedModel{Source: source,
 			Provider: &config.Provider{DefaultDialect: dialect, Lossy: lossy}})
 	}
+	local := func(kind string) codexRoute {
+		return codexRouteFor(router.ListedModel{Source: "llama",
+			Provider: &config.Provider{Kind: kind, DefaultDialect: config.DialectOpenAIResponses}})
+	}
 	for _, tc := range []struct {
 		name string
 		got  codexRoute
@@ -173,7 +178,8 @@ func TestCodexRouteFor(t *testing.T) {
 		{"strict translation", route("static", config.DialectAnthropic, false), codexRoute{}},
 		{"lossy translation", route("catalog", config.DialectOpenAIChat, true), codexRoute{usable: true, customTools: true}},
 		{"native", route("static", config.DialectOpenAIResponses, false), codexRoute{usable: true, customTools: true}},
-		{"native on a local server", route("llama", config.DialectOpenAIResponses, true), codexRoute{usable: true}},
+		{"native on llama.cpp", local(provider.KindLlamaCpp), codexRoute{usable: true}},
+		{"native on Basalt", local(provider.KindBasalt), codexRoute{usable: true, customTools: true}},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, tc.got, tc.want)

@@ -304,18 +304,17 @@ func decodeResponsesObject(top map[string]json.RawMessage, lim Limits, dest *des
 			if rawT, ok := item["type"]; ok && !isNull(rawT) {
 				_ = json.Unmarshal(rawT, &typ)
 			}
-			if typ == "web_search" && len(item) == 2 &&
-				bytes.Equal(bytes.TrimSpace(item["external_web_access"]), []byte("false")) {
+			if typ == "web_search" && optionalWebSearch(item) {
 				var choice string
 				rawChoice := top["tool_choice"]
 				if droppedOptionalSearch || (len(rawChoice) != 0 && !isNull(rawChoice) &&
 					(json.Unmarshal(rawChoice, &choice) != nil || (choice != "auto" && choice != "none"))) {
 					return nil, nil, &RouterError{Status: 400, Code: CodeInvalidGeneration,
-						Msg: "Cached web search requires a native route when tool use is forced or restricted"}
+						Msg: "Web search requires a native route when tool use is forced or restricted"}
 				}
 				droppedOptionalSearch = true
 				nsPlan.dropPlainDeclaration(origin)
-				loseDrop(origin, "optional cached web search has no "+dest.name+" mapping")
+				loseDrop(origin, "optional web search has no "+dest.name+" mapping")
 				continue
 			}
 			if typ == "custom" {
@@ -1465,6 +1464,37 @@ func decodeResponsesArguments(prefix string, raw json.RawMessage, lim Limits) (j
 			Msg: fmt.Sprintf("'%s.arguments' must be valid JSON", prefix)}
 	}
 	return json.RawMessage(compact.Bytes()), nil
+}
+
+// optionalWebSearch reports whether item is the web_search tool as Codex sends
+// it: always with external_web_access, and with more options when the user
+// configures them. Codex offers it on every turn, so a route without search can
+// drop it. A bare web_search comes from a client that asked for search itself.
+func optionalWebSearch(item map[string]json.RawMessage) bool {
+	if access, ok := item["external_web_access"]; !ok || isNull(access) {
+		return false
+	}
+	for key, raw := range item {
+		var value any
+		switch key {
+		case "type":
+			continue
+		case "external_web_access", "indexed_web_access":
+			value = new(bool)
+		case "filters", "user_location":
+			value = new(map[string]json.RawMessage)
+		case "search_context_size":
+			value = new(string)
+		case "search_content_types":
+			value = new([]string)
+		default:
+			return false
+		}
+		if json.Unmarshal(raw, value) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // decodeResponsesTool validates the shared ordinary-function-tool
