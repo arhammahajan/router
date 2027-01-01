@@ -164,32 +164,48 @@ func TestResponsesDecodeLosses(t *testing.T) {
 	}
 }
 
-func TestResponsesOptionalCachedWebSearch(t *testing.T) {
-	const cachedSearch = `{"type":"web_search","external_web_access":false}`
+func TestResponsesOptionalWebSearch(t *testing.T) {
 	const function = `{"type":"function","name":"lookup","strict":false}`
-	for _, tools := range []string{cachedSearch, cachedSearch + "," + function} {
-		raw := `{"model":"m","input":"Hi","tool_choice":"auto","tools":[` + tools + `]}`
-		gen, losses := mustDecodeResponses(t, raw)
-		if len(losses) != 1 || losses[0].Field != "tools[0]" || losses[0].Action != "dropped" {
-			t.Fatalf("unexpected search losses: %v", losses)
+	// The Codex 0.180.0 forms: cached, live, indexed, and live with options.
+	searches := []string{
+		`{"type":"web_search","external_web_access":false}`,
+		`{"type":"web_search","external_web_access":true}`,
+		`{"type":"web_search","external_web_access":true,"indexed_web_access":true}`,
+		`{"type":"web_search","external_web_access":true,"filters":{"allowed_domains":["go.dev"]},"user_location":{"type":"approximate","country":"IN"},"search_context_size":"high","search_content_types":["text"]}`,
+	}
+	for _, search := range searches {
+		for _, tools := range []string{search, search + "," + function} {
+			raw := `{"model":"m","input":"Hi","tool_choice":"auto","tools":[` + tools + `]}`
+			gen, losses := mustDecodeResponses(t, raw)
+			if len(losses) != 1 || losses[0].Field != "tools[0]" || losses[0].Action != "dropped" {
+				t.Fatalf("unexpected search losses for %s: %v", tools, losses)
+			}
+			if _, rerr := EnforcePolicy(losses, false); rerr == nil || rerr.Code != CodeTranslationLoss {
+				t.Fatalf("strict route must reject the search loss: %v", rerr)
+			}
+			body, rerr := EncodeChatRequest(gen, AbsentEffort(), "upstream")
+			if rerr != nil || strings.Contains(string(body), "web_search") ||
+				strings.Contains(string(body), "lookup") != (tools != search) {
+				t.Fatalf("wrong set of upstream tools: %s, %v", body, rerr)
+			}
 		}
-		if _, rerr := EnforcePolicy(losses, false); rerr == nil || rerr.Code != CodeTranslationLoss {
-			t.Fatalf("strict route must reject the search loss: %v", rerr)
-		}
-		body, rerr := EncodeChatRequest(gen, AbsentEffort(), "upstream")
-		if rerr != nil || strings.Contains(string(body), "web_search") ||
-			strings.Contains(string(body), "lookup") != (tools != cachedSearch) {
-			t.Fatalf("wrong set of upstream tools: %s, %v", body, rerr)
+		for _, choice := range []string{`"required"`, `{"type":"web_search"}`} {
+			raw := `{"model":"m","input":"Hi","tool_choice":` + choice + `,"tools":[` + search + `,` + function + `]}`
+			if _, _, rerr := DecodeResponsesRequest([]byte(raw), DefaultLimits()); rerr == nil || rerr.Status != 400 {
+				t.Fatalf("search dropped despite tool_choice %s: %v", choice, rerr)
+			}
 		}
 	}
-	for _, raw := range []string{
-		`{"model":"m","input":"Hi","tool_choice":"required","tools":[` + cachedSearch + `,` + function + `]}`,
-		`{"model":"m","input":"Hi","tools":[{"type":"web_search","external_web_access":true}]}`,
-		`{"model":"m","input":"Hi","tools":[{"type":"web_search","external_web_access":"false"}]}`,
-		`{"model":"m","input":"Hi","tools":[{"type":"web_search","external_web_access":false,"filters":{}}]}`,
+	for _, tool := range []string{
+		`{"type":"web_search"}`,
+		`{"type":"web_search","external_web_access":null}`,
+		`{"type":"web_search","external_web_access":"false"}`,
+		`{"type":"web_search","external_web_access":true,"filters":[]}`,
+		`{"type":"web_search","external_web_access":true,"bogus":1}`,
 	} {
+		raw := `{"model":"m","input":"Hi","tools":[` + tool + `]}`
 		if _, _, rerr := DecodeResponsesRequest([]byte(raw), DefaultLimits()); rerr == nil || rerr.Status != 400 {
-			t.Fatalf("unexpected admission: %v", rerr)
+			t.Fatalf("search tool %s not refused: %v", tool, rerr)
 		}
 	}
 }
@@ -559,11 +575,11 @@ func TestResponsesDecodeUnknownNestedRejected(t *testing.T) {
 	}
 }
 
-func TestCachedSearchLossNamesDestination(t *testing.T) {
+func TestSearchLossNamesDestination(t *testing.T) {
 	body := []byte(`{"model":"m","input":"Hi","tools":[{"type":"web_search","external_web_access":false}]}`)
 	for to, name := range map[Dialect]string{DialectChat: "Chat", DialectAnthropic: "Anthropic", DialectGemini: "Gemini"} {
 		_, losses, rerr := CodecFor(DialectResponses).DecodeRequest(body, RequestOptions{To: to, Limits: DefaultLimits()})
-		if rerr != nil || len(losses) != 1 || losses[0].Reason != "optional cached web search has no "+name+" mapping" {
+		if rerr != nil || len(losses) != 1 || losses[0].Reason != "optional web search has no "+name+" mapping" {
 			t.Errorf("%s: losses=%+v err=%v", name, losses, rerr)
 		}
 	}

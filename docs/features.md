@@ -26,7 +26,7 @@ Tracks shipped and planned work for `router`. Check the code for current behavio
 | RTR-2 | integrations | Rich coding agent harness plugins | Shipped | §2 |
 | RTR-3 | context-archive | Context Archive (lossless compaction + history replay MCP) | Proposed | §3 |
 | RTR-4 | telemetry | Live stream experience metrics (tok/s, TTFT vs. first-text, stall jitter) | Proposed | §4 |
-| RTR-5 | protocol | Codex `multi_agent_v1` namespace tool bridge | Proposed | §5 |
+| RTR-5 | protocol | Codex `multi_agent_v1` namespace tool bridge | Shipped | §5 |
 | RTR-6 | search | Unified hosted web search bridge and pluggable search backends | Proposed | §6 |
 | RTR-7 | router | OpenRouter session-sticky cheapest-endpoint routing | Proposed | §7 |
 | RTR-8 | server | Google Code Assist `v1internal` ingress | Shipped | §8 |
@@ -114,16 +114,18 @@ Codex caches the list for five minutes.
   `include`, and developer messages, which strict translation refuses.
 - Models that cannot serve Codex are marked hidden: strict translated routes,
   models that report no tool support, `gpt-image-*`, and `codex-auto-review`.
-- `apply_patch` is offered except on local servers that use their own
-  `/v1/responses`, which take only plain function tools. The model edits files
-  through the shell there.
+- `apply_patch` is offered except on local servers, other than Basalt, that use
+  their own `/v1/responses`. Those are not known to take freeform tools, so the
+  model edits files through the shell there.
 - An unknown context window is given as 128000. A known input limit below the
   context window is used instead, because Codex compacts against it.
 - The default effort is the published one, else medium, high, or the lowest.
 - Each entry carries a short router-written system prompt, because Codex
   requires one.
-- Translated routes drop Codex's hosted web search tool. If a native Responses
-  upstream rejects it, set `web_search = "disabled"` in `config.toml`.
+- Translated routes drop Codex's hosted web search tool in every mode (cached,
+  live, and indexed) and report the loss, so the model cannot search there. If a
+  native Responses upstream rejects the tool, set `web_search = "disabled"` in
+  `config.toml`.
 
 ## 3. Context Archive (lossless compaction + history replay MCP) (RTR-3)
 
@@ -165,22 +167,23 @@ or completion content):
 
 ## 5. Codex `multi_agent_v1` namespace tool bridge (RTR-5)
 
-**Proposed.**
+**Shipped.**
 
-Extend the tool-plan translation layer alongside the existing Codex
-`type: "custom"` `apply_patch` emulation
-([toolplan_responses_custom.go](../internal/protocol/toolplan_responses_custom.go)) so newer
-Codex CLI/App multi-agent requests work on non-OpenAI destinations under `lossy`
-compatibility:
+Codex sends its multi-agent tools (`spawn_agent`, `wait_agent`, `send_input`,
+`resume_agent`, `close_agent`) inside a `type: "namespace"` tool, which only the
+Responses API has. Translated routes handle every namespace, not just
+`multi_agent_v1` ([toolplan.go](../internal/protocol/toolplan.go)):
 
-- Flatten `type: "namespace", name: "multi_agent_v1"` tool declarations
-  (`spawn_agent`, `wait_agent`, `send_input`, `resume_agent`, `close_agent`)
-  into standard `multi_agent_v1_<tool>` function tools on egress.
-- Translate corresponding `tool_choice` targets and conversation history items
-  outbound, and remap streamed and non-streamed tool calls/outputs back to the
-  client's expected namespace shape on ingress.
-- Record the rewrite as a diagnosed translation loss so `strict` routes remain
-  unaffected.
+- Each function goes upstream as a plain function tool named `ns_<hash>`, which
+  cannot collide with another tool.
+- `tool_choice` and earlier calls in the history use the same name. Calls in the
+  answer, streamed or not, return under their original namespace and name.
+- Only the namespace's own description is lost, and it is reported. Each
+  function keeps its description.
+
+Checked on 2027-01-01 with Codex 0.180.0 on a translated Chat route to
+`opencode-go/deepseek-v4.1-flash`: one agent spawned, awaited, and reported. The
+request fixture is in `internal/server/testdata/codex/`.
 
 ## 6. Unified hosted web search bridge and pluggable search backends (RTR-6)
 

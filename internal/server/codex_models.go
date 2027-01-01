@@ -12,6 +12,7 @@ import (
 	"github.com/arhammahajan/router/internal/capability"
 	"github.com/arhammahajan/router/internal/config"
 	"github.com/arhammahajan/router/internal/protocol"
+	"github.com/arhammahajan/router/internal/provider"
 	"github.com/arhammahajan/router/internal/router"
 )
 
@@ -44,8 +45,9 @@ func codexRouteFor(lm router.ListedModel) codexRoute {
 		lossy := lm.Provider.IsLossy()
 		return codexRoute{usable: lossy, customTools: lossy}
 	}
-	// Local servers' own /v1/responses only take plain function tools.
-	return codexRoute{usable: true, customTools: lm.Source != "llama"}
+	// Of the local servers, only Basalt is known to take freeform tools on its
+	// own /v1/responses.
+	return codexRoute{usable: true, customTools: lm.Source != "llama" || lm.Provider.Kind == provider.KindBasalt}
 }
 
 type codexEffort struct {

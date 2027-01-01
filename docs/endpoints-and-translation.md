@@ -121,7 +121,7 @@ Set [`server.response_store_ttl`](configuration.md#server-settings) to keep tran
 - **Anything not listed above** returns HTTP 404 in the closest ingress error shape. This includes OpenAI and Anthropic organization administration, and Gemini tuned-model management.
 - **Relayed APIs are never translated.** An embeddings request for an Anthropic model fails, because there is no equivalent.
 - **On translated routes**, these have no equivalent the router could honor:
-  - Hosted tools that run on the original provider's servers, except the opt-in [search replacement](configuration.md#opt-in-search-replacement).
+  - Hosted tools that run on the original provider's servers, except the opt-in [search replacement](configuration.md#opt-in-search-replacement). The `web_search` tool that Codex offers on every turn is dropped as a reported loss, unless `tool_choice` forces or restricts tool use.
   - References to stored objects: `file_id`, `conversation`, `prompt`, `background`, Gemini `cachedContent` and `continuationToken`.
   - Chat's deprecated `functions`, `function_call`, and `function` role. Use `tools`.
   - Gemini partial call arguments (`partialArgs`, `willContinue`). `streamFunctionCallArguments` is accepted, but arguments arrive whole.
