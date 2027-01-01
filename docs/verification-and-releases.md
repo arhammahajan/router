@@ -1,6 +1,6 @@
 # Verification and release archives
 
-This document covers local verification commands and development release archive builds.
+This document covers local verification commands, publishing a release, and development release archive builds.
 
 ## Local checks
 
@@ -52,6 +52,22 @@ go test ./internal/protocol -run TestAgentgatewayCorpus -update
 ## Toolchain notes
 
 The router root module and CLIProxyAPI v8 SDK dependency require Go 1.27.4 or later. Building the `opencode-go-cliproxyapi` shared library and loading dynamic plugins in embedded mode require CGO (`CGO_ENABLED=1`). Native release archives built with `go run ./cmd/release build` default to `CGO_ENABLED=1` for the host target so embedded CLIProxyAPI plugins work out of the box; pass `--no-cgo` if you need static cross-compilation without a C cross-compiler.
+
+## Publish a release
+
+Push a version tag on a commit that is already on `main`:
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+The [release workflow](../.github/workflows/release.yml) then runs the full test workflow on that commit, which also builds, starts, and installs an archive on a native runner for each target. If everything passes, it publishes a GitHub release with the four archives, `SHA256SUMS`, and the commit subjects since the previous release. [install.sh](../install.sh) picks it up at once.
+
+A tag with a suffix, such as `v0.2.0-rc.1`, becomes a prerelease. The install script skips it unless `ROUTER_VERSION` names it.
+
+The archive check fails when a binary needs a newer glibc or macOS than promised. The limits are in [platform.go](../cmd/release/platform.go).
+
 ## Development release archives
 
 Build development archives separately from deployment:
@@ -63,6 +79,6 @@ go run ./cmd/release check --version 0.1.0-dev dist/0.1.0-dev/routerd-0.1.0-dev-
 
 The release tool uses cached dependencies only. By default it builds a CGO-enabled archive for the host OS/architecture, along with `SHA256SUMS` and a source and toolchain manifest. Pass `--no-cgo` to cross-compile all Linux and macOS targets (`amd64` and `arm64`) without CGO, or pass `--target OS/ARCH` to select specific targets. Use a separate output directory for each version and target set. The tool rejects mixed outputs instead of leaving stale archives behind.
 
-Run `go run ./cmd/release check` with the archive that matches your host platform. The smoke checker extracts and executes the packaged binary with an isolated `HOME` and `XDG` environment and a dummy configuration. The Linux amd64 archive passed this check locally, and repeated builds produced identical archive bytes. Other targets cross-compile. CI defines runtime smoke checks for those targets, and those checks have not run locally. Windows is outside the current Unix-cache platform contract.
+Run `go run ./cmd/release check` with the archive that matches your host platform. The smoke checker extracts and executes the packaged binary with an isolated `HOME` and `XDG` environment and a dummy configuration. Repeated builds produce identical archive bytes. CI runs this check natively on every target. Windows is outside the current Unix-cache platform contract.
 
 See [installation and rollback](../RELEASE.md) for deployment and rollback instructions.

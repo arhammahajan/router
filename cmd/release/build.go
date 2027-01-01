@@ -25,6 +25,7 @@ var (
 	supportedTargets = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64"}
 	licensePrefixes  = []string{"LICENSE", "LICENCE", "COPYING", "NOTICE"}
 	versionPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,95}$`)
+	releaseBinaries  = []string{"router", "routerd"}
 )
 
 type multiFlag []string
@@ -158,6 +159,10 @@ func runBuild(args []string) error {
 	if err != nil {
 		return err
 	}
+	license, err := os.ReadFile(filepath.Join(root, "LICENSE"))
+	if err != nil {
+		return err
+	}
 
 	staging, err := os.MkdirTemp(out, ".release-*")
 	if err != nil {
@@ -179,7 +184,8 @@ func runBuild(args []string) error {
 	for _, target := range targets {
 		parts := strings.SplitN(target, "/", 2)
 		goos, goarch := parts[0], parts[1]
-		targetEnv := withEnv(baseEnv, "GOOS="+goos, "GOARCH="+goarch, "GOAMD64=v1")
+		// Without a deployment target, CGO builds need the builder's own macOS.
+		targetEnv := withEnv(baseEnv, "GOOS="+goos, "GOARCH="+goarch, "GOAMD64=v1", "MACOSX_DEPLOYMENT_TARGET="+minMacOS.String())
 
 		modules, err := collectLinkedModules(root, targetEnv, *goBin)
 		if err != nil {
@@ -193,33 +199,36 @@ func runBuild(args []string) error {
 			allDeps[mod.Path] = mod.Version
 		}
 
-		binaryPath := filepath.Join(staging, "routerd")
-		ldflags := fmt.Sprintf("-s -w -buildid= -X github.com/arhammahajan/router/internal/server.BuildVersion=%s", *version)
-		cmd := exec.Command(*goBin, "build", "-trimpath", "-buildvcs=false", "-ldflags", ldflags, "-o", binaryPath, "./cmd/routerd")
-		cmd.Dir = root
-		cmd.Env = targetEnv
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("go build %s: %w", target, err)
+		files := map[string]archiveEntry{
+			"config.example.toml":      {Data: exampleConfig, Mode: 0o600},
+			"cliproxyapi.example.yaml": {Data: exampleProxyConfig, Mode: 0o600},
+			"bifrost.example.json":     {Data: exampleBifrostConfig, Mode: 0o600},
+			"README.md":                {Data: releaseReadme, Mode: 0o644},
+			"LICENSE":                  {Data: license, Mode: 0o644},
+			"THIRD_PARTY_NOTICES":      {Data: notices, Mode: 0o644},
 		}
-		binaryBytes, err := os.ReadFile(binaryPath)
-		if err != nil {
-			return err
+		ldflags := fmt.Sprintf("-s -w -buildid= -X github.com/arhammahajan/router/internal/server.BuildVersion=%s", *version)
+		for _, name := range releaseBinaries {
+			binaryPath := filepath.Join(staging, name)
+			cmd := exec.Command(*goBin, "build", "-trimpath", "-buildvcs=false", "-ldflags", ldflags, "-o", binaryPath, "./cmd/"+name)
+			cmd.Dir = root
+			cmd.Env = targetEnv
+			cmd.Stdout = os.Stdout
+			cmd.Stderr = os.Stderr
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("go build %s %s: %w", name, target, err)
+			}
+			binaryBytes, err := os.ReadFile(binaryPath)
+			if err != nil {
+				return err
+			}
+			files[name] = archiveEntry{Data: binaryBytes, Mode: 0o755}
 		}
 
 		prefix := fmt.Sprintf("routerd-%s-%s-%s", *version, goos, goarch)
 		archiveName := prefix + ".tar.gz"
 		archivePath := filepath.Join(staging, archiveName)
-		err = writeDeterministicTarGz(archivePath, prefix, map[string]archiveEntry{
-			"routerd":                  {Data: binaryBytes, Mode: 0o755},
-			"config.example.toml":      {Data: exampleConfig, Mode: 0o600},
-			"cliproxyapi.example.yaml": {Data: exampleProxyConfig, Mode: 0o600},
-			"bifrost.example.json":     {Data: exampleBifrostConfig, Mode: 0o600},
-			"README.md":                {Data: releaseReadme, Mode: 0o644},
-			"THIRD_PARTY_NOTICES":      {Data: notices, Mode: 0o644},
-		})
-		if err != nil {
+		if err := writeDeterministicTarGz(archivePath, prefix, files); err != nil {
 			return err
 		}
 		packedBytes, err := os.ReadFile(archivePath)
@@ -381,7 +390,11 @@ func runCmd(dir string, env []string, name string, args ...string) (string, erro
 }
 
 func collectLinkedModules(root string, env []string, goBin string) ([]linkedModule, error) {
-	raw, err := runCmd(root, env, goBin, "list", "-deps", "-json", "./cmd/routerd")
+	args := []string{"list", "-deps", "-json"}
+	for _, name := range releaseBinaries {
+		args = append(args, "./cmd/"+name)
+	}
+	raw, err := runCmd(root, env, goBin, args...)
 	if err != nil {
 		return nil, err
 	}
