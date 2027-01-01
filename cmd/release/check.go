@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -25,11 +26,13 @@ import (
 const maxArchiveMemberBytes = 128 * 1024 * 1024
 
 var allowedArchiveFiles = map[string]bool{
+	"router":                   true,
 	"routerd":                  true,
 	"config.example.toml":      true,
 	"cliproxyapi.example.yaml": true,
 	"bifrost.example.json":     true,
 	"README.md":                true,
+	"LICENSE":                  true,
 	"THIRD_PARTY_NOTICES":      true,
 }
 
@@ -70,7 +73,13 @@ func runCheck(args []string) error {
 		"PATH=/usr/bin:/bin",
 	}
 
-	invoke := func(wantCode int, cliArgs ...string) (string, error) {
+	for _, name := range releaseBinaries {
+		if err := checkPlatformFloor(filepath.Join(home, name)); err != nil {
+			return err
+		}
+	}
+
+	run := func(binary string, wantCode int, cliArgs ...string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, binary, cliArgs...)
@@ -93,6 +102,17 @@ func runCheck(args []string) error {
 			return "", fmt.Errorf("CLI %v: exit %d, expected %d (stderr: %s)", cliArgs, code, wantCode, strings.TrimSpace(stderr.String()))
 		}
 		return strings.TrimSpace(stdout.String()), nil
+	}
+	invoke := func(wantCode int, cliArgs ...string) (string, error) {
+		return run(binary, wantCode, cliArgs...)
+	}
+
+	cliVersion, err := run(filepath.Join(home, "router"), 0, "version")
+	if err != nil {
+		return err
+	}
+	if cliVersion != "router "+*version {
+		return fmt.Errorf("archive CLI has wrong version %q, want %q", cliVersion, "router "+*version)
 	}
 
 	gotVersion, err := invoke(0, "--version")
@@ -328,7 +348,7 @@ func extractAndVerifyArchive(archivePath, destDir string) error {
 			return fmt.Errorf("archive entry %q exceeds size limit", hdr.Name)
 		}
 		mode := os.FileMode(0o600)
-		if name == "routerd" {
+		if slices.Contains(releaseBinaries, name) {
 			mode = 0o700
 		}
 		if err := os.WriteFile(filepath.Join(destDir, name), data, mode); err != nil {

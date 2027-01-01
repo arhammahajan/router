@@ -1,8 +1,33 @@
 # Install and roll back routerd
 
-These development archives contain a standalone Go executable, dummy-key
+## Install script
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/arhammahajan/router/main/install.sh | sh
+```
+
+The script downloads the latest release for your system, checks its SHA256,
+and runs the binaries once before it installs them. If a step fails, the
+installed version stays as it was. After an upgrade, run `router restart`.
+
+Settings go in front of `sh`, for example `| ROUTER_VERSION=0.2.0 sh`:
+
+| Variable | Meaning |
+| --- | --- |
+| `ROUTER_VERSION` | Release to install. Use an older one to roll back. Default: the latest |
+| `ROUTER_INSTALL_DIR` | Where the binaries go. Default: `~/.local/bin` |
+| `ROUTER_DOWNLOAD_URL` | Where `SHA256SUMS` and the archives are, instead of GitHub |
+
+To uninstall, run `router stop`, then delete `routerd` and `router` from
+`~/.local/bin`, and `~/.local/share/router`. Your config stays in
+`~/.config/router`.
+
+## Archive contents
+
+The archives contain the `routerd` and `router` executables, dummy-key
 router, CLIProxyAPI, and Bifrost configuration examples (`config.example.toml`,
-`cliproxyapi.example.yaml`, and `bifrost.example.json`), this guide, and bundled upstream notices. Native Linux and macOS builds target amd64 and
+`cliproxyapi.example.yaml`, and `bifrost.example.json`), this guide, the
+license, and bundled upstream notices. Native Linux and macOS builds target amd64 and
 arm64 with CGO enabled by default so embedded CLIProxyAPI mode can load dynamic plugins in-process. Windows is not declared supported: the discovery cache
 requires Unix file ownership and no-follow semantics. Cross-compiled `--no-cgo` archives disable dynamic plugin loading in embedded CLIProxyAPI mode and can connect to a separately running CLIProxyAPI instance instead; embedded Bifrost mode runs in pure Go and requires no CGO.
 

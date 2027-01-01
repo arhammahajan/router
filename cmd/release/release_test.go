@@ -36,11 +36,13 @@ func TestResolveTargets(t *testing.T) {
 func TestWriteDeterministicTarGzAndVerify(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]archiveEntry{
+		"router":                   {Data: []byte("cli"), Mode: 0o755},
 		"routerd":                  {Data: []byte("bin"), Mode: 0o755},
 		"config.example.toml":      {Data: []byte("cfg"), Mode: 0o600},
 		"cliproxyapi.example.yaml": {Data: []byte("yaml"), Mode: 0o600},
 		"bifrost.example.json":     {Data: []byte("{}\n"), Mode: 0o600},
 		"README.md":                {Data: []byte("readme"), Mode: 0o644},
+		"LICENSE":                  {Data: []byte("license"), Mode: 0o644},
 		"THIRD_PARTY_NOTICES":      {Data: []byte("notices"), Mode: 0o644},
 	}
 	p1 := filepath.Join(dir, "a.tar.gz")

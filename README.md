@@ -6,7 +6,17 @@ The repository builds with Go 1.27.4 or later. It embeds the CLIProxyAPI v8 SDK 
 
 This Go router daemon supersedes the previous Python implementation and is the production service.
 
-## Quick start
+## Install
+
+On Linux or macOS, x86-64 or ARM64:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/arhammahajan/router/main/install.sh | sh
+```
+
+This installs `routerd` and the `router` CLI in `~/.local/bin`, and example configs in `~/.local/share/router`. Run it again to upgrade; it never changes your config. Linux needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9), so Alpine is not supported. macOS needs version 13 or newer. See [Install and roll back](RELEASE.md) for versions, other locations, and removal.
+
+## Build from source
 
 Build and run the router binary from the repository root:
 

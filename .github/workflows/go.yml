@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # release.yml publishes the archives this builds.
+  workflow_call:
+    inputs:
+      version:
+        description: Release tag to build, such as v0.2.0
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -38,11 +45,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # One native runner per target, because plugins need CGO. These are
+        # the systems the archives are built on, so they are pinned.
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
-      RELEASE_VERSION: 0.1.0-ci.${{ github.sha }}
+      RELEASE_TAG: ${{ inputs.version || format('0.1.0-ci.{0}', github.sha) }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -52,6 +61,21 @@ jobs:
       - run: go mod download
       - name: Build and run the host archive
         run: |
+          version="${RELEASE_TAG#v}"
           target="$(go env GOOS)/$(go env GOARCH)"
-          go run ./cmd/release build --version "$RELEASE_VERSION" --out "$RUNNER_TEMP/router-release" --target "$target"
-          go run ./cmd/release check --version "$RELEASE_VERSION" "$RUNNER_TEMP"/router-release/*.tar.gz
+          go run ./cmd/release build --version "$version" --out "$RUNNER_TEMP/router-release" --target "$target"
+          go run ./cmd/release check --version "$version" "$RUNNER_TEMP"/router-release/*.tar.gz
+      - name: Install the archive with install.sh
+        run: |
+          go test -count=1 -run Install ./cmd/release
+          export HOME="$RUNNER_TEMP/home"
+          ROUTER_DOWNLOAD_URL="file://$RUNNER_TEMP/router-release" sh install.sh
+          test "$("$HOME/.local/bin/router" version)" = "router ${RELEASE_TAG#v}"
+      - if: inputs.version
+        uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.os }}
+          path: ${{ runner.temp }}/router-release/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

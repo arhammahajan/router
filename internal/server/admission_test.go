@@ -431,6 +431,14 @@ func TestAdmissionClientDisconnectWhileQueued(t *testing.T) {
 		close(release1)
 		t.Fatalf("cancelled request did not return promptly")
 	}
+	// The client returns before the server sees the disconnect. Free the slot
+	// only once the abandoned handler has exited, or it may still win the slot.
+	for deadline := time.Now().Add(3 * time.Second); len(h.server.conns) > 1; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			close(release1)
+			t.Fatal("server did not drop the disconnected request")
+		}
+	}
 
 	// Release slot holder; the abandoned request must never hit upstream.
 	close(release1)

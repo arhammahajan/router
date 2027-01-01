@@ -1,0 +1,65 @@
+# Pushing a tag such as v0.2.0 tests, builds and publishes that release.
+# A tag with a suffix, such as v0.2.0-rc.1, becomes a prerelease, which
+# install.sh only installs when asked for by version.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/go.yml
+    with:
+      version: ${{ github.ref_name }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          for target in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
+            test -f "dist/routerd-$version-$target.tar.gz"
+          done
+          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+
+          # A full release lists everything since the last full release.
+          release_flags=() describe_flags=(--exclude 'v*-*')
+          case "$version" in *-*) release_flags=(--prerelease) describe_flags=() ;; esac
+          previous="$(git describe --tags --abbrev=0 --match 'v*' "${describe_flags[@]}" "$TAG^" 2>/dev/null || true)"
+          {
+            echo 'Install or upgrade on Linux or macOS:'
+            echo
+            echo '```sh'
+            echo "curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | ROUTER_VERSION=$version sh"
+            echo '```'
+            if [ -n "$previous" ]; then
+              echo
+              echo "## Changes since $previous"
+              echo
+              git log --no-merges --format='- %s' "$previous..$TAG"
+            fi
+          } > notes.md
+
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md "${release_flags[@]}" dist/*
