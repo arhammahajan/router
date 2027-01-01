@@ -4,9 +4,13 @@
 // "router" provider, replacing a hand-written `provider.router.models` block
 // in opencode.json. Includes local llama.cpp, Strata, and Basalt engines.
 //
-// Install by linking this directory into OpenCode's plugin folder:
+// Install from npm:
 //
-//   ln -s "$PWD/integrations/opencode/router" ~/.config/opencode/plugins/router
+//   opencode plugin add opencode-llm-router@latest
+//
+// or, to run this checkout, link it into OpenCode's plugin folder instead:
+//
+//   ln -s "$PWD/integrations/opencode" ~/.config/opencode/plugins/router
 //
 // then delete the `provider.router` block from opencode.json: OpenCode merges
 // any models still listed there back in next to the discovered ones.

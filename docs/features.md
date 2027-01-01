@@ -70,10 +70,13 @@ the output.
 ## 2. Rich coding agent harness plugins (RTR-2)
 
 **Shipped** for [Pi](../integrations/pi/router.ts) and
-[OpenCode](../integrations/opencode/router/server.ts).
+[OpenCode](../integrations/opencode/server.ts).
 
-Install the Pi plugin from npm with `pi install npm:pi-llm-router`. Its
-[README](../integrations/pi/README.md) lists the settings.
+Both install from npm, and their READMEs list the settings:
+
+- Pi: `pi install npm:pi-llm-router` ([README](../integrations/pi/README.md))
+- OpenCode: `opencode plugin add opencode-llm-router@latest`
+  ([README](../integrations/opencode/README.md))
 
 The plugins read the live model list from `/v1/models`, so neither harness needs
 a hand-written one. Each model gets its real display name, context and output

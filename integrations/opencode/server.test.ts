@@ -1,4 +1,4 @@
-// Run with: node --test integrations/opencode/router/
+// Run with: npm test --prefix integrations/opencode
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
