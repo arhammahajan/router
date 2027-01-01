@@ -87,7 +87,7 @@ func TestInstallScript(t *testing.T) {
 	}
 	r.want(".local/bin/routerd", fakeRouterd)
 	r.want(".local/share/router/config.example.toml", "example")
-	for _, want := range []string{"Installed routerd 9.9.9", "is not in your PATH", "router start"} {
+	for _, want := range []string{"Installed routerd 9.9.9", "is not in your PATH", "router setup"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

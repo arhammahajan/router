@@ -114,11 +114,8 @@ main() {
 	if [ -f "$config" ]; then
 		echo "If the router is running, switch to this version with: router restart"
 	else
-		echo "Next, create a config and edit its keys and providers:"
-		echo "  mkdir -p \"$(dirname "$config")\""
-		echo "  cp \"$doc_dir/config.example.toml\" \"$config\""
-		echo "Then run: router start"
-		echo "Every setting: $repo/blob/main/docs/configuration.md"
+		echo "Next, run: router setup"
+		echo "It creates a config, and starts the router now and whenever you log in."
 	fi
 }
 

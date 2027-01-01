@@ -841,16 +841,18 @@ func TestLogsDirectWholeFile(t *testing.T) {
 	}
 }
 
-func TestLogsDirectFollowUnsupported(t *testing.T) {
+func TestLogsDirectFollow(t *testing.T) {
 	opts := directOpts(testPaths(t), "http://127.0.0.1:1")
-	opts.Exec = failingExec
-	opts.Stdout = &bytes.Buffer{}
-	err := Logs(context.Background(), opts, true, 10)
-	if err == nil {
-		t.Fatal("expected follow-unsupported error")
+	var got string
+	opts.RunOut = func(_ context.Context, _ io.Writer, name string, args ...string) error {
+		got = name + " " + strings.Join(args, " ")
+		return nil
 	}
-	if !strings.Contains(err.Error(), "follow") {
-		t.Fatalf("error must mention follow: %v", err)
+	if err := Logs(context.Background(), opts, true, 10); err != nil {
+		t.Fatal(err)
+	}
+	if want := "tail -n 10 -F " + opts.LogPath; got != want {
+		t.Fatalf("ran %q, want %q", got, want)
 	}
 }
 

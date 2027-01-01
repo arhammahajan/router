@@ -10,10 +10,10 @@ import (
 )
 
 // Logs prints router logs to Options.Stdout. In systemd mode it runs
-// journalctl --user -u <unit> with -n N and optional -f. In direct mode it
-// prints the last N lines of LogPath; follow on a file is unsupported.
+// journalctl --user -u <unit> with -n N and optional -f. Otherwise it prints
+// the last N lines of LogPath, and follows it with tail.
 func Logs(ctx context.Context, opts Options, follow bool, lines int) error {
-	if systemdManaged(ctx, opts) {
+	if !launchdManaged(opts) && systemdManaged(ctx, opts) {
 		args := []string{"--user", "-u", opts.unit()}
 		if lines > 0 {
 			args = append(args, "-n", strconv.Itoa(lines))
@@ -27,7 +27,7 @@ func Logs(ctx context.Context, opts Options, follow bool, lines int) error {
 		return nil
 	}
 	if follow {
-		return fmt.Errorf("follow is not supported for direct-mode log files (re-run under the systemd unit for live logs)")
+		return opts.runOutFn()(ctx, opts.stdout(), "tail", "-n", strconv.Itoa(max(lines, 0)), "-F", opts.LogPath)
 	}
 	return printTail(opts, lines)
 }
